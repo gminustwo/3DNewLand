@@ -21,7 +21,7 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
   of the level, with the HUD kept at its shape in the corners (or within the middle 16:9). The
   world maps stay 16:9, with bars at the sides: their scenery ends a little beyond it.
-- **60 FPS as the game runs it, and 90, 120 or 144 FPS** by frame interpolation (pictures
+- **30 FPS as the game runs it, and 60, 90, 120 or 144 FPS** by frame interpolation (pictures
   between the game's frames, one frame behind).
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
   anisotropic filtering, video presets.
@@ -84,8 +84,8 @@ The settings menu (F1, Back + Start) has these tabs:
 - **GAME**: volume, quick save and load, restart, quit. In the launcher: the game file, the
   native code, the language (English, French, Spanish), saves import, updates.
 - **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, HDR, stereoscopic
-  3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (60, 90, 120,
-  144), V-Sync, the FPS counter, the menu's size.
+  3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90,
+  120, 144), V-Sync, the FPS counter, the menu's size.
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
   menus drawn over the game and how much the game behind them is darkened.
 - **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stands

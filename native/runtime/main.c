@@ -212,17 +212,19 @@ bad:
 
 static int exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 
-/* 60 (the game's own), 90, 120 or 144 FPS. Super Mario 3D Land advances by a fixed step a frame, a frame a VBlank in play
-   (two in its cutscenes): it keeps its own 60 frames a second (the VBlank stays at 60 Hz, main()'s loop: Samus Returns'
-   30 FPS mode, a VBlank every other tick, had run it at half speed), and above 60 the pictures between are made by frame
-   interpolation (frame_interp.c), at the rate of the loop's ticks. Returns the rate. */
+/* 30 (the game's own), 60, 90, 120 or 144 FPS. Super Mario 3D Land advances by a fixed step a frame and draws 30 frames
+   a second, two of the 3DS's 60 Hz VBlanks each, in play and in its cutscenes alike (measured 2026-12-05: 30 touch-screen
+   and 60 top-screen transfers a second, two eyes; until then this said 60 in play). The VBlank stays at 60 Hz (main()'s
+   loop: Samus Returns' 30 FPS mode, a VBlank every other tick, had run it at half speed); at 30 each frame shows as it is,
+   and from 60 up the pictures between are made by frame interpolation (frame_interp.c), at the rate of the loop's ticks.
+   Returns the rate. */
 static int power_saving;
 static unsigned fi_asked, fi_missed;   /* frame interpolation's pictures asked for and not made in time (the stats) */
 static int set_frame_rate(int fps) {
-    fps = fps > 60 ? fps : 60;
+    fps = fps >= 60 ? fps : 30;
     static int interp = -1; if (interp < 0) interp = getenv("PWR_NO_INTERP") == NULL;   /* PWR_NO_INTERP=1: no pictures between */
-    fi_set_enabled(interp && fps > 60);
-    fprintf(stderr, "native: %d FPS (the game's own 60%s)\n", fps, fps > 60 ? (interp ? ", the pictures between interpolated" : ", no interpolation: each frame shown longer") : "");
+    fi_set_enabled(interp && fps >= 60);
+    fprintf(stderr, "native: %d FPS (the game's own 30%s)\n", fps, fps >= 60 ? (interp ? ", the pictures between interpolated" : ", no interpolation: each frame shown longer") : "");
     return fps;
 }
 
@@ -275,7 +277,7 @@ static double next_tick(double next, int fps) {
 
 /* the settings overlay: the frame rate while playing, Restart (NL_EXIT_RESTART: the launcher starts it again) and Quit */
 static volatile int g_fps = 60, g_exit = -1;
-static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : 60; }   /* (60: the game's own) */
+static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : fps >= 60 ? 60 : 30; }   /* (30: the game's own) */
 void main_set_frame_rate(int fps) {
     fps = fps_choice(fps);
     g_fps = set_frame_rate(fps);

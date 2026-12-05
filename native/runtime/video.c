@@ -2085,6 +2085,24 @@ static void dump_write(float paper, float peak, float knee, float desat) {   /* 
     static int n;
     if (vk_wait_fences(dev, 1, &fence) != VK_SUCCESS) return;
     const size_t one = (size_t)target.w * target.h * 4;
+    {   /* PWR_HDR_DUMP_HOLD=<count>: the game's pictures kept in memory and written after the last of them, so a run of
+           pictures one per refresh keeps its timing (frame interpolation's, 2026-12-05) */
+        static long hold = -2; static uint8_t *kept; static int nk; static uint32_t kw, kh;
+        if (hold == -2) { const char *e = getenv("PWR_HDR_DUMP_HOLD"); hold = e ? atol(e) : 0; }
+        if (hold > 0) {
+            if (!kept) { kw = target.w; kh = target.h; kept = malloc(one * (size_t)hold); if (!kept) { hold = 0; return; } }
+            if (nk < hold && target.w == kw && target.h == kh) memcpy(kept + one * (size_t)nk++, dump_ptr, one);
+            if (nk == hold) {
+                for (int i = 0; i < nk; i++) {
+                    char fk[64]; snprintf(fk, sizeof fk, "hdr_dump_%d_game.rgba", i);
+                    FILE *f = fopen(fk, "wb"); if (f) { fwrite(kept + one * (size_t)i, 1, one, f); fclose(f); }
+                }
+                fprintf(stderr, "video: %d pictures written to hdr_dump_*_game.rgba (%ux%u)\n", nk, kw, kh);
+                nk++;   /* (once) */
+            }
+            return;
+        }
+    }
     char fn[64]; const char *part[2] = { "game", "ui" };
     for (int i = 0; i < 2; i++) {
         snprintf(fn, sizeof fn, "hdr_dump_%d_%s.rgba", n, part[i]);
@@ -2107,15 +2125,15 @@ static void dump_write(float paper, float peak, float knee, float desat) {   /* 
    before. Before the game's first swap (the boot logo, from the LCD registers) every tick presents.
    PWR_PRESENT_EVERY_TICK=1: every tick always (A/B). */
 static int present_wanted(void) {
-    extern unsigned g_gsp_top_swaps, g_gsp_bottom_swaps;
+    extern unsigned g_gsp_top_frames, g_gsp_bottom_swaps;   /* (the top: another framebuffer, a new frame; this game swaps twice a frame) */
     static int every_tick = -1; if (every_tick < 0) every_tick = getenv("PWR_PRESENT_EVERY_TICK") != NULL;
     static unsigned top, bottom; static double last; static int menus_were, toast_was;
-    const unsigned t = __atomic_load_n(&g_gsp_top_swaps, __ATOMIC_ACQUIRE), b = __atomic_load_n(&g_gsp_bottom_swaps, __ATOMIC_ACQUIRE);
+    const unsigned t = __atomic_load_n(&g_gsp_top_frames, __ATOMIC_ACQUIRE), b = __atomic_load_n(&g_gsp_bottom_swaps, __ATOMIC_ACQUIRE);
     const double now = now_s();
     const int menus = nl_overlay_visible() || nl_overlay_launcher_mode(), toast = toast_text && now < toast_until;
     extern volatile unsigned g_fi_pictures; static unsigned fi_seen;   /* frame interpolation's pictures (frame_interp.c) */
     const unsigned fi = g_fi_pictures;
-    if (!(every_tick || present_due || menus || menus != menus_were || toast != toast_was || toast_dirty || !t || t != top || b != bottom ||
+    if (!(every_tick || present_due || menus || menus != menus_were || toast != toast_was || toast_dirty || !t || t != top || (b != bottom && effective_layout() != L_SINGLE) ||
           fi != fi_seen || now - last >= 0.1)) return 0;
     fi_seen = fi;
     if (last > 0) {

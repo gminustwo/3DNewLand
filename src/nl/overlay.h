@@ -135,8 +135,8 @@ inline constexpr std::array<const char*, 3> StereoNames = {"Off", "Side by side 
                                                            "Side by side (full width)"};
 inline constexpr float StereoDepthMin = .1f;
 
-/// Frame rate choices, as FrameRate::Choices: the game's own 60, and 90, 120 and 144 by frame interpolation.
-inline constexpr std::array<const char*, 4> FrameRateNames = {"60 FPS (original)", "90 FPS", "120 FPS", "144 FPS"};
+/// Frame rate choices, as FrameRate::Choices: the game's own 30, and 60, 90, 120 and 144 by frame interpolation.
+inline constexpr std::array<const char*, 5> FrameRateNames = {"30 FPS (original)", "60 FPS", "90 FPS", "120 FPS", "144 FPS"};
 
 /// The damage multipliers' choices, as Cheats::DamageTakenChoices and DamageDealtChoices.
 inline constexpr std::array<const char*, 6> DamageTakenNames = {"25%", "50%", "75%", "100% (the game's)", "150%", "200%"};
@@ -169,12 +169,12 @@ struct VideoPreset {
     int resolution;     ///< Internal resolution factor (at most EmulatorSettings::max_resolution)
     int aniso;          ///< One of AnisoChoices
     bool fsr;           ///< Upscaling with FSR 1, else linear
-    int frame_rate;     ///< At least this (60, the game's own), so a faster rate chosen for a faster display stays
+    int frame_rate;     ///< At least this, so a faster rate chosen for a faster display stays (Minimum: the game's own 30)
     bool only_3ds_view; ///< (Samus Returns' camera: unused here, false)
     bool power_saving;  ///< Turns power-saving waits on; false leaves them as they are (they follow the processor)
 };
 inline constexpr std::array<VideoPreset, 4> VideoPresets{{
-    {"Minimum", 2, 1, false, 60, false, true},
+    {"Minimum", 2, 1, false, 30, false, true},
     {"Medium", 4, 1, true, 60, false, false}, // the launcher's defaults
     {"High", 6, 8, true, 60, false, false},
     {"Ultra", 9, 16, true, 60, false, false},
