@@ -1037,6 +1037,46 @@ int pica_top_ui(void) {
     const uint32_t tex = R(0x085) << 3;
     return !((R(0x080) & 1) && tex >= 0x18000000u && tex < 0x18600000u);   /* not a copy of a render target (VRAM) */
 }
+/* The interface's groups: a course's title card ("WORLD 1-1") is drawn a glyph sheet at a time, its letters in three or
+   four draws, and each went to an edge by its own place ("W ORLD   1-1" at 16:9, 2026-12-05). Draws on one line (their
+   heights overlapping by half the smaller, the gap across within 2.5% of the screen) make a group, kept from one frame
+   to the next (the frame ends at the touch screen's transfer: pica.c g_pica_ui_frame), and a draw goes left, right or
+   stays by the middle of the group it lay in last frame (up and down still by its own); one new this frame, by its own.
+   The HUD's corners stay apart (the coins and the time, the world map's course name, medals and lives), and so do the
+   title's logo and its copyright line beside it; a line of text in the middle stays together. */
+unsigned g_pica_ui_frame;
+typedef struct { float x0, x1, y0, y1; } UiBox;
+#define UI_BOXES 256
+static UiBox ui_now[UI_BOXES], ui_groups[UI_BOXES];
+static int ui_nnow, ui_ngroups;
+static unsigned ui_frame_seen;
+static void ui_frame_end(void) {   /* this frame's boxes -> groups (connected when within the gap), for the next frame */
+    const float gap = .05f;
+    int parent[UI_BOXES];
+    for (int i = 0; i < ui_nnow; i++) parent[i] = i;
+    for (int i = 0; i < ui_nnow; i++) for (int j = i + 1; j < ui_nnow; j++) {
+        const UiBox *a = &ui_now[i], *b = &ui_now[j];   /* (x runs down the screen, y across) */
+        const float lap = fminf(a->x1, b->x1) - fmaxf(a->x0, b->x0), h = fminf(a->x1 - a->x0, b->x1 - b->x0);
+        if (lap < .5f * h || a->y0 > b->y1 + gap || b->y0 > a->y1 + gap) continue;
+        int ra = i, rb = j;
+        while (parent[ra] != ra) ra = parent[ra];
+        while (parent[rb] != rb) rb = parent[rb];
+        if (ra != rb) parent[rb] = ra;
+    }
+    ui_ngroups = 0;
+    int slot[UI_BOXES];
+    for (int i = 0; i < ui_nnow; i++) {
+        int r = i; while (parent[r] != r) r = parent[r];
+        if (r == i) { slot[i] = ui_ngroups; ui_groups[ui_ngroups++] = ui_now[i]; }
+    }
+    for (int i = 0; i < ui_nnow; i++) {
+        int r = i; while (parent[r] != r) r = parent[r];
+        UiBox *g = &ui_groups[slot[r]]; const UiBox *b = &ui_now[i];
+        if (b->x0 < g->x0) g->x0 = b->x0; if (b->x1 > g->x1) g->x1 = b->x1;
+        if (b->y0 < g->y0) g->y0 = b->y0; if (b->y1 > g->y1) g->y1 = b->y1;
+    }
+    ui_nnow = 0;
+}
 void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy) {
     /* its box on the screen (x/w, y/w: Super Mario 3D Land draws its HUD through a perspective camera, w about 290, for
        the stereoscopic 3D's depth); clip x runs down the screen, y across (the top screen is turned). Its vertices at one
@@ -1056,14 +1096,24 @@ void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count,
     /* the edges the HUD keeps to (clip units from the middle): the view's, or with "HUD within 16:9" its middle 16:9's */
     float ex = 1.f, ey = 1.f;
     nl_ui_edges(&ex, &ey);
-    const float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
+    float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
+    {   /* its group's middle (last frame's groups), and its box for this frame's (not the pictures frame interpolation
+           makes: the game's own frames) */
+        extern int g_fi_replaying;
+        if (ui_frame_seen != g_pica_ui_frame) { ui_frame_seen = g_pica_ui_frame; ui_frame_end(); }
+        for (int i = 0; i < ui_ngroups; i++) {
+            const UiBox *g = &ui_groups[i];
+            if (cx >= g->x0 && cx <= g->x1 && cy >= g->y0 && cy <= g->y1) { cy = (g->y0 + g->y1) * .5f; break; }
+        }
+        if (!g_fi_replaying && ui_nnow < UI_BOXES) ui_now[ui_nnow++] = (UiBox){ x0, x1, y0, y1 };
+    }
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
-    /* PWR_NL_UIDBG=<n>: the boxes of 400 interface draws after the first n */
-    static long dbg = -2, seen;
-    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; }
-    if (dbg >= 0 && seen++ >= dbg && seen <= dbg + 400) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
+    /* PWR_NL_UIDBG=<n>[,<count>]: the boxes of <count> (400) interface draws after the first n */
+    static long dbg = -2, seen, dbg_n = 400;
+    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; if (e && strchr(e, ',')) dbg_n = atol(strchr(e, ',') + 1); }
+    if (dbg >= 0 && seen++ >= dbg && seen <= dbg + dbg_n) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
 }
 static void job_raster(int id, int n) {
     for (size_t i = 0; i < ntris; i++) raster(&tris[3 * i], &tris[3 * i + 1], &tris[3 * i + 2], id, n);
