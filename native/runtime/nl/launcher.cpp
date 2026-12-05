@@ -2623,9 +2623,9 @@ std::vector<Snapshot::SessionLog> ScanLogs() {
         l.name = name;
         l.current = name == current;
         std::string time;
-        if (name.size() >= 30) {   // 3dnewland_2026-11-22_13-08-20.log
-            const std::string date = name.substr(11, 10);
-            time = name.substr(22, 8);
+        if (name.size() >= 29) {   // 3dnewland_2026-11-22_13-08-20.log
+            const std::string date = name.substr(10, 10);
+            time = name.substr(21, 8);
             std::replace(time.begin(), time.end(), '-', ':');
             l.when = (date == today ? std::string("Today") : date == yesterday ? std::string("Yesterday") : date) + ", " + time;
         } else {
@@ -2701,7 +2701,7 @@ std::string IssueBody(const ReportFields& f, const std::vector<std::string>& lin
     const LogSummary summary = Summarize(lines);
     const bool live = f.log == CurrentLogName();   // sent from the game's menu, about the session still running
     const auto or_none = [](const std::string& s) { return s.empty() ? std::string("_No response_") : s; };
-    std::string started = f.log.size() >= 30 ? f.log.substr(11, 10) + " " + f.log.substr(22, 8) : f.log;
+    std::string started = f.log.size() >= 29 ? f.log.substr(10, 10) + " " + f.log.substr(21, 8) : f.log;   // (3dnewland_<date>_<time>)
     if (started.size() == 19) { started[13] = ':'; started[16] = ':'; }
     std::string body = "### 3DNewLand version\n\n" + (summary.version.empty() ? std::string(NL_NATIVE_VERSION) : summary.version) +
                        "\n\n### What happened?\n\n" + f.what +

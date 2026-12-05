@@ -368,6 +368,21 @@ void nl_memscan_tick(void) {
             }
         }
     }
+    {   /* PWR_NL_DUMP=<hex addr>:<bytes>@<s>: those bytes logged once, at that time */
+        static int dump = -1; static uint32_t da, dn; static double dt;
+        if (dump < 0) {
+            const char *p = getenv("PWR_NL_DUMP"); dump = 0;
+            if (p) { char *e; da = (uint32_t)strtoul(p, &e, 16); if (*e == ':') { dn = (uint32_t)strtoul(e + 1, &e, 0); if (*e == '@') dt = atof(e + 1); dump = dn > 0 && dn <= 4096; } }
+        }
+        if (dump == 1 && nl_test_clock(t0) >= dt) {
+            dump = 2;
+            for (uint32_t o = 0; o < dn; o += 16) {
+                fprintf(stderr, "dump: %08x:", da + o);
+                for (uint32_t k = 0; k < 16 && o + k < dn; k++) fprintf(stderr, " %02x", g_mem[da + o + k]);
+                fprintf(stderr, "\n");
+            }
+        }
+    }
     if (state != 1) return;
     const double t = nl_test_clock(t0);
     /* the step due: the next entry of the script */
