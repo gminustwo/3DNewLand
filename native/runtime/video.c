@@ -1376,6 +1376,20 @@ static void pad_thread_stop(void) {}
 #endif
 
 int video_init(int scale) {
+#ifndef __ANDROID__
+    /* Steam's shader pre-caching layer (Fossilize, VK_LAYER_VALVE_steam_fossilize), which Steam turns on for what it
+       starts: it records every pipeline made for Steam's own games' caches, of no use to a shortcut that keeps its own
+       (pica_vk.c's pipeline cache), and it slowed this one's first start from Steam: its saved pipelines took 8.8 s to
+       load where they take 0.07 (2026-12-05). Left out by the variable its manifest names; Steam's overlay stays. */
+    if (getenv("ENABLE_VK_LAYER_VALVE_steam_fossilize_1") && !getenv("DISABLE_VK_LAYER_VALVE_steam_fossilize_1")) {
+#ifdef _WIN32
+        _putenv_s("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1");
+#else
+        setenv("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1", 1);
+#endif
+        fprintf(stderr, "video: Steam's shader pre-caching layer left out (the game keeps its own pipeline cache)\n");
+    }
+#endif
     /* every pad's face buttons by position (A = bottom), as input.c, glyphs.cpp and the settings take them: SDL 2 names a
        Nintendo pad's by label unless told (its A, on the right, came as SDL's A, the bottom button) */
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
