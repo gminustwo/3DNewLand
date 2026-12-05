@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include "nl.h"
@@ -154,7 +155,6 @@ extern "C" void nl_bottom_frame(void) {}
 extern "C" int nl_skip_bottom_draw(int) { return 0; }
 extern "C" void nl_trigger(int) {}
 extern "C" void nl_trigger_hold(int, int) {}
-extern "C" int nl_injected_touch(unsigned, int*, int*) { return 0; }
 extern "C" int nl_footer_input(uint32_t*, uint32_t, int*, int*, int*, int*, int*) { return 0; }
 extern "C" int nl_touch_active(void) { return 0; }
 extern "C" void nl_touch_toggle(void) {}
@@ -212,17 +212,77 @@ extern "C" int nl_overlay_wanted(void) {
         for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return 1;
     return 0;
 }
-// Placed in the middle of the top screen's buffer (240 across, 400 along), 90% of its height, at its own shape in the
-// view (the squeeze the top screen's 2D takes: nl_ui_scale), over the game's picture dimmed by half.
+// Placed in the middle of the top screen's buffer (240 across, 400 along), 90% of its height at the HUD tab's size 1
+// ("Touch-screen menus' size": PlayerSettings::panel_scale), at its own shape in the view (the squeeze the top screen's
+// 2D takes: nl_ui_scale), over the game's picture darkened as "Behind the menus" says (menu_backdrop).
 extern "C" int nl_overlay_place(float place[4], float* dim) {
     float sx = 1.f, sy = 1.f;
     nl_ui_scale(&sx, &sy);
-    const float k = 0.9f;
+    const float k = 0.9f * std::clamp(P::panel_scale.load(std::memory_order_relaxed), .5f, 1.f);
     place[2] = k * sx;                  // across: 240 -> 240 * k
     place[3] = k * sy;                  // along: the touch screen's 320 at the top screen's scale, squeezed to its shape
     place[0] = (240.f - 240.f * place[2]) * .5f;
     place[1] = (400.f - 320.f * place[3]) * .5f;
-    *dim = .5f;
+    *dim = std::clamp(P::menu_backdrop.load(std::memory_order_relaxed), 0.f, 1.f);
     return 1;
+}
+
+// ---- the course's touch-screen controls on buttons ----
+// In a course the touch screen holds the stocked item's ring (touched: the item drops in) and two arrows that turn the
+// camera while one is held (it eases back when let go; a short tap does nothing). Never shown here, they are buttons:
+// the game's Select (the pad's Back, Backspace) touches the ring, and the D-pad's Left or Right (the right stick by
+// default) holds an arrow down. Only while the touch screen draws the course's HUD (its textures' keys, pica.c tex_key)
+// and no menu: elsewhere the buttons are the game's (it pauses on Select as on Start).
+namespace {
+constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x10172107,
+                                   0x43275a89, 0x5916e48d, 0x0142d26e, 0xee662e1e};
+constexpr uint32_t kSelect = 1u << 2, kRight = 1u << 4, kLeft = 1u << 5;
+constexpr int kRingX = 160, kRingY = 128;                  // the stocked item's ring (touch-screen pixels)
+constexpr int kTurnRightX = 290, kTurnRightY = 165;        // the arrow pointing right
+constexpr int kTurnLeftX = 240, kTurnLeftY = 205;          // the arrow pointing left
+bool CourseHud() {
+    std::lock_guard<std::mutex> g(keys_lock);
+    int found = 0;
+    for (int i = 0; i < frame_key_count; i++) {
+        for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return false;
+        for (uint32_t k : kCourseHud) found += frame_keys[i] == k;
+    }
+    return found >= 2;
+}
+double Seconds() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+}
+extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
+    static int turn_dir;                 // the arrow held: -1 left, 1 right, 0 none
+    static double ring_until, lift_until;  // the ring's touch (at least 0.12 s); a lifted finger between two touches
+    static int item_was;
+    const double now = Seconds();
+    const bool course = !nl_overlay_visible() && !nl_overlay_menu_shown() && CourseHud();
+    const uint32_t b = *buttons;
+    if (!course) {
+        turn_dir = 0;
+        item_was = (b & kSelect) != 0;   // (a Select held into a course does not drop the item)
+        return 0;
+    }
+    const int item = (b & kSelect) != 0, dir = (b & kRight) ? 1 : (b & kLeft) ? -1 : 0;
+    *buttons = b & ~(kSelect | kLeft | kRight);   // (in a course the game does nothing else with them, and turns no
+                                                  // camera while the D-pad is held)
+    if (item && !item_was) {
+        ring_until = now + 0.12;
+        if (turn_dir) lift_until = now + 0.05;
+        std::fprintf(stderr, "[input] stocked item (Select: a touch on its ring)\n");
+    }
+    item_was = item;
+    if (dir != turn_dir) {
+        if (dir) std::fprintf(stderr, "[input] camera turn %s (its arrow held)\n", dir > 0 ? "right" : "left");
+        if (dir && turn_dir) lift_until = now + 0.05;
+        turn_dir = dir;
+    }
+    if (now < lift_until) return 0;
+    if (item || now < ring_until) { *x = kRingX; *y = kRingY; return 1; }
+    if (dir) { *x = dir > 0 ? kTurnRightX : kTurnLeftX; *y = dir > 0 ? kTurnRightY : kTurnLeftY; return 1; }
+    return 0;
 }
 
