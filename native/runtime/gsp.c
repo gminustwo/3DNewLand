@@ -674,6 +674,8 @@ static void gx_exec(const uint32_t *w, uint8_t *snap, int irqs[2]) {
         }
         break;
     case 0x03: {
+        { void pica_order_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim); pica_order_transfer(w[1], w[2], w[3], w[4]); }
+        { void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim); pica_overlay_transfer(w[1], w[3], w[4]); }   /* the touch screen's menu on the top screen (pica.c) */
         uint32_t in_end = w[1] + (w[3] & 0xffff) * (w[3] >> 16) * 4, out_end = w[2] + (w[4] & 0xffff) * (w[4] >> 16) * 4;
         pica_vk_gx_reads(w[1], in_end);
         if (pica_vk_transfer_gpu(w[1], w[2], w[3], w[4], w[5])) { irq = GSP_IRQ_PPF; break; }   /* the bloom chain, on the GPU */
@@ -933,6 +935,7 @@ void gsp_hang_report(void) {
         fprintf(stderr, "hang:  gsp thread %d: interrupt queue header %08x, GX queue header %08x, event %s\n", t,
                 rd32(sh() + 0x40u * (uint32_t)t), rd32(sh() + 0x800u + 0x200u * (uint32_t)t), events[t] ? (events[t]->signaled ? "signaled" : "clear") : "none");
     extern void dsp_hang_report(void); dsp_hang_report();
+    { extern void state_find_strings(void); state_find_strings(); }   /* PWR_NL_FINDSTR (state.c) */
     const char *e = getenv("PWR_HANG_DUMP");   /* <hex addr>:<hex bytes>[,...]: guest memory words (mapped ones only!) */
     if (e) {
         for (const char *p = e; *p; ) {

@@ -272,3 +272,29 @@ void nl_state_quick_load(void) {
     free(data);
     say(bad ? "Loaded, but the quick save was damaged" : "Loaded");
 }
+
+/* PWR_NL_FINDSTR=<text>[|<text>...] (a test, with the hang report: PWR_HANG_AT): where those ASCII strings lie in the
+   guest's memory (its committed pages), up to 40 each, with the 32 bytes before and after */
+void state_find_strings(void) {
+    const char *e = getenv("PWR_NL_FINDSTR");
+    if (!e) return;
+    static Range rs[8192];
+    const int n = memory_ranges(rs, 8192);
+    char list[512]; snprintf(list, sizeof list, "%s", e);
+    for (char *tok = strtok(list, "|"); tok; tok = strtok(NULL, "|")) {
+        const size_t len = strlen(tok); int found = 0;
+        for (int i = 0; i < n && found < 40; i++) {
+            if (rs[i].addr < 0x00400000u) continue;   /* (not the code and its data) */
+            const uint8_t *p = g_mem + rs[i].addr, *end = p + rs[i].size;
+            for (const uint8_t *q = p; q + len <= end && found < 40; q++) {
+                if (*q != (uint8_t)tok[0] || memcmp(q, tok, len)) continue;
+                const uint32_t at = rs[i].addr + (uint32_t)(q - p);
+                fprintf(stderr, "findstr: \"%s\" at %08x:", tok, at);
+                for (int k = -32; k < (int)len + 32; k += 4) if (at + (uint32_t)k >= rs[i].addr && at + (uint32_t)k + 4 <= rs[i].addr + rs[i].size) fprintf(stderr, " %08x", rd32(at + (uint32_t)k));
+                fprintf(stderr, "\n");
+                found++;
+            }
+        }
+        if (!found) fprintf(stderr, "findstr: \"%s\" not found\n", tok);
+    }
+}
