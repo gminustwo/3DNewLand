@@ -29,7 +29,7 @@ static int pad_cl, pad_cr, pad_cu, pad_cd;   /* the circle pad from pad buttons 
 static unsigned char pad_held[SDL_CONTROLLER_BUTTON_MAX];   /* each held pad button's control + 1 as at its press (0: none) */
 static unsigned char trigger_held[2];                        /* the same for the triggers as buttons (PAD_TRIGGER_LEFT, _RIGHT) */
 static unsigned char raw_held[12];           /* each held raw joystick button's control + 1 as at its press */
-static int rstick_dpad;                      /* the option: the right stick is the D-pad, the pad's D-pad the circle pad */
+static int rstick_dpad = 1;                  /* the option: the right stick is the D-pad (the camera), the pad's D-pad the circle pad */
 static uint32_t rstick_bits;                 /* the D-pad direction the right stick holds */
 static int pad_x, pad_y;                     /* gamepad stick, -32768..32767 */
 static int mouse_fire, mouse_aim;            /* the mouse in play (video.c): Y, and L with the circle pad toward aim_x/y */
@@ -37,25 +37,23 @@ static float aim_x, aim_y;
 
 void input_bind(KObject *mem, KObject *pad0) { pthread_mutex_lock(&I); shmem = mem; pad_event = pad0; pthread_mutex_unlock(&I); }
 
-/* The 3DS buttons the player binds (the settings overlay's Controls tab, as the emulator-based build's rows): a key
- * (SDL keycode) and a gamepad button (SDL_GameControllerButton) each, -1 for none. The keyboard's defaults are a PC
- * layout for playing with the mouse (2026-11-03, the user's: "the jump is space, move is classic WASD ... L R become
- * Q E, TAB is the start menu ... left Shift is LT and the C button or the mouse wheel cycles the weapons"): WASD = the
- * circle pad, Space = B (jump), Q/E = L/R, Left Shift = ZL (Morph Ball), C = ZR (the next beam), Tab = Start,
- * Backspace = Select (the settings); F = A (Aeion, confirm), R = X (melee counter), V = Y (shoot; the mouse too),
- * 1/2/3/4 = D-pad up/left/right/down (the Aeion abilities in the order the game gives them). Arrows are the circle pad
- * too and Enter is A where they are not bound. The pad by position (east = A, south = B, north = X, west = Y) in play,
- * the menus' layout below in menus and dialogs, its triggers ZL and ZR, its left stick the circle pad. The left mouse
- * button on the bottom screen touches; in play the left button elsewhere shoots, the right one aims and the wheel
- * changes beams (video.c). ZL and ZR are the triggers' taps (Morph Ball, next beam: nl_trigger); Select opens the
- * settings (the game takes Select as Start), unless video.c's select_layout says otherwise. The right stick can be
- * the D-pad, the pad's D-pad then the circle pad (rstick_dpad, below). */
-static const char *const ctrl_label[C_COUNT] = { "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Start", "Select (settings)",
-                                                 "D-pad up", "D-pad down", "D-pad left", "D-pad right",
+/* The 3DS buttons the player binds (the settings overlay's Controls tab): a key (SDL keycode) and a gamepad button
+ * (SDL_GameControllerButton) each, -1 for none. Super Mario 3D Land's controls: the circle pad moves, A and B jump,
+ * X and Y run (and throw), L and R crouch (and ground-pound in the air, roll and long-jump with a jump), the D-pad
+ * moves the camera, Start pauses and Select uses the stocked item. The keyboard: WASD (and the arrows where they are
+ * not bound) the circle pad, Space = B (jump), F = A, R = X, V = Y (run), Q / E and Left Shift / C = L and R (crouch),
+ * 1 / 2 / 3 / 4 = the D-pad (camera), Tab = Start, Backspace = Select (F1 opens the settings). The pad by position
+ * (east = A, south = B, north = X, west = Y) in play, the menus' layout (video.c) in menus; LB / RB and LT / RT are
+ * L and R (ZL and ZR: the 3DS of 2011 has none, so here they are a second L and R), its left stick the circle pad and,
+ * by default, its right stick the D-pad: the camera (rstick_dpad, below; the pad's D-pad then moves too). */
+static const char *const ctrl_label[C_COUNT] = { "A (jump)", "B (jump)", "X (run)", "Y (run)", "L (crouch)", "R (crouch)",
+                                                 "L, second button", "R, second button", "Start (pause)",
+                                                 "Select (stocked item)", "D-pad up (camera)", "D-pad down (camera)",
+                                                 "D-pad left (camera)", "D-pad right (camera)",
                                                  "Circle Pad up", "Circle Pad down", "Circle Pad left", "Circle Pad right" };
 static const char *const ctrl_key[C_COUNT] = { "a", "b", "x", "y", "l", "r", "zl", "zr", "start", "select", "up", "down", "left", "right",
                                                "circle_up", "circle_down", "circle_left", "circle_right" };
-static const uint32_t ctrl_bit[C_COUNT] = { B_A, B_B, B_X, B_Y, B_L, B_R, 0, 0, B_START, B_SELECT, B_UP, B_DOWN, B_LEFT, B_RIGHT, 0, 0, 0, 0 };
+static const uint32_t ctrl_bit[C_COUNT] = { B_A, B_B, B_X, B_Y, B_L, B_R, B_L, B_R, B_START, B_SELECT, B_UP, B_DOWN, B_LEFT, B_RIGHT, 0, 0, 0, 0 };
 #define KEY_DEFAULTS { SDLK_f, SDLK_SPACE, SDLK_r, SDLK_v, SDLK_q, SDLK_e, SDLK_LSHIFT, SDLK_c, SDLK_TAB, SDLK_BACKSPACE, \
                        SDLK_1, SDLK_4, SDLK_2, SDLK_3, SDLK_w, SDLK_s, SDLK_a, SDLK_d }
 #define PAD_DEFAULTS { SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_X, \
@@ -291,17 +289,28 @@ int input_stick_active(void) {
                                     abs(pad_x) > 6000 || abs(pad_y) > 6000; pthread_mutex_unlock(&I);
     return a;
 }
-static uint32_t mouse_buttons(void) { return (mouse_fire ? B_Y : 0) | (mouse_aim ? B_L : 0); }
+static uint32_t mouse_buttons(void) { return 0; }   /* (Samus Returns' mouse aiming: none in Super Mario 3D Land) */
 uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | pad_keys | rstick_bits | mouse_buttons(); pthread_mutex_unlock(&I); return b; }
 
 /* PWR_TEST_TOUCH=<s>:<x>:<y>,...: a test finger on the touch screen (its pixels) from that run time on, going in a
    straight line to the next point, and <s>:- lifting it, e.g. "22:75:228,22.5:140:120,22.8:-" (tests of the touch
    screen without a mouse: a background window's posted clicks do not reach it, 2026-11-17). 1 while it is down. */
+/* PWR_TEST_FROM_LOAD=1: the test pad's and touches' times count from PWR_QUICK_LOAD_AT's load (main.c), nothing
+   before it; else from their first frame */
+static double test_loaded_at;
+void nl_test_mark_loaded(void) { test_loaded_at = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+double nl_test_clock(double t0) {
+    const double now = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+    static int from_load = -1;
+    if (from_load < 0) from_load = getenv("PWR_TEST_FROM_LOAD") != NULL;
+    if (!from_load) return now - t0;
+    return test_loaded_at > 0 ? now - test_loaded_at : -1.0;
+}
 static int test_touch(int *x, int *y) {
     static int state = -1; static const char *script; static double t0;
     if (state < 0) { script = getenv("PWR_TEST_TOUCH"); state = script != NULL; t0 = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
     if (!state) return 0;
-    const double t = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() - t0;
+    const double t = nl_test_clock(t0);
     double pt = -1, px = 0, py = 0; int down = 0;
     for (const char *p = script; p && *p; ) {
         char *end; const double at = strtod(p, &end);
@@ -333,7 +342,6 @@ void input_update(void) {
     const int ay = abs(pad_x) > 6000 || abs(pad_y) > 6000 ? pad_y * CIRCLE_MAX / 32768 : 0;
     int cx = dx * CIRCLE_MAX, cy = dy * CIRCLE_MAX;
     if (!cx && !cy) { cx = ax; cy = ay; }
-    if (mouse_aim) { cx = (int)lrintf(aim_x * CIRCLE_MAX); cy = (int)lrintf(aim_y * CIRCLE_MAX); }
     uint32_t btn = keys | pad_keys | rstick_bits | mouse_buttons();
     /* A Teleport Station's area map (#69; 2026-11-22, the user: "the mouse does work but the wasd keys do not work on
        that"): the game chooses the station with the D-pad's Left and Right only, its circle pad moving the map, while
@@ -353,7 +361,7 @@ void input_update(void) {
     int test_x = 0, test_y = 0;
     const int test_down = test_touch(&test_x, &test_y);
     if (nl_footer_input(&btn, dpad, &take_dpad, &cx, &cy, &tx, &ty)) td = 1;   /* Samus Returns: the menus' touch buttons on the D-pad */
-    else if (nl_injected_touch(btn, &tx, &ty)) td = 1;   /* Samus Returns: a beam, missile or Morph Ball tap (nl/compositor.cpp) */
+    else if (nl_injected_touch(&btn, &tx, &ty)) td = 1;   /* the stocked item, the camera's turns (nl/screen.cpp) */
     else if (test_down) { td = 1; tx = test_x; ty = test_y; }
     else { tx = touch_x; ty = touch_y; }
     if (take_dpad) {   /* the D-pad is the menu's (the pause map's toolbar): the game keeps the stick and the WASD keys */

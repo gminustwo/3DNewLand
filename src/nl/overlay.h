@@ -45,7 +45,7 @@ struct PlayerSettings {
     bool hud_within_16_9 = false; ///< Ultrawide: the HUD at the corners of the view's middle 16:9
     float panel_scale = 1.f;
     bool fit_pause = true;  ///< The pause screen laid out over the whole window, its pieces keeping their shape
-    float menu_backdrop = .75f; ///< Opacity of the card behind the title menus
+    float menu_backdrop = .5f; ///< How dark the game behind the touch-screen menus is (nl_overlay_place)
     bool control_hints = true;  ///< Help text beside the pause menu, file select and touch mode
     float menu_scale = 1.34f;
     bool show_fps = false;
@@ -111,21 +111,17 @@ struct PlayerSettings {
     PlayerSettings AsPlayed() const;
 };
 
-/// The languages the North American game has text for, by 3DS system language (cfg block 0x000A0002). The game keeps
-/// the system language only where the console's region has it (0x1007D6): German, Italian and Dutch need Europe, which
-/// 3dnewland's cfg service then reports (native/runtime/services.c), as the emulator-based 1.x did.
+/// The languages the North American game (revision 1) has text for, by 3DS system language (cfg block 0x000A0002):
+/// English, French and Spanish (its LocalizedData: UsEnglish, UsFrench, UsSpanish).
 struct Language {
     const char* name;
     int value;
     bool european;
 };
-inline constexpr std::array<Language, 6> Languages{{
+inline constexpr std::array<Language, 3> Languages{{
     {"English", 1, false},
     {"Fran\xC3\xA7" "ais", 2, false},
     {"Espa\xC3\xB1" "ol", 5, false},
-    {"Deutsch", 3, true},
-    {"Italiano", 4, true},
-    {"Nederlands", 8, true},
 }};
 
 /// Camera zoom range: the widest and the closest view in play (1 is the game's).
@@ -137,9 +133,8 @@ inline constexpr std::array<const char*, 3> StereoNames = {"Off", "Side by side 
                                                            "Side by side (full width)"};
 inline constexpr float StereoDepthMin = .1f;
 
-/// Frame rate choices, as FrameRate::Choices.
-inline constexpr std::array<const char*, 5> FrameRateNames = {"30 FPS (original)", "60 FPS",
-                                                              "90 FPS", "120 FPS", "144 FPS"};
+/// Frame rate choices, as FrameRate::Choices: the game's own 60, and 90, 120 and 144 by frame interpolation.
+inline constexpr std::array<const char*, 4> FrameRateNames = {"60 FPS (original)", "90 FPS", "120 FPS", "144 FPS"};
 
 /// The damage multipliers' choices, as Cheats::DamageTakenChoices and DamageDealtChoices.
 inline constexpr std::array<const char*, 6> DamageTakenNames = {"25%", "50%", "75%", "100% (the game's)", "150%", "200%"};
@@ -172,12 +167,12 @@ struct VideoPreset {
     int resolution;     ///< Internal resolution factor (at most EmulatorSettings::max_resolution)
     int aniso;          ///< One of AnisoChoices
     bool fsr;           ///< Upscaling with FSR 1, else linear
-    int frame_rate;     ///< 30: the original rate; above: at least this, so a faster rate chosen for a faster display stays
-    bool only_3ds_view; ///< The game draws only what the 3DS's view shows (PlayerSettings::wide_culling off), as in 1.x
+    int frame_rate;     ///< At least this (60, the game's own), so a faster rate chosen for a faster display stays
+    bool only_3ds_view; ///< (Samus Returns' camera: unused here, false)
     bool power_saving;  ///< Turns power-saving waits on; false leaves them as they are (they follow the processor)
 };
 inline constexpr std::array<VideoPreset, 4> VideoPresets{{
-    {"Minimum", 2, 1, false, 30, true, true},
+    {"Minimum", 2, 1, false, 60, false, true},
     {"Medium", 4, 1, true, 60, false, false}, // the launcher's defaults
     {"High", 6, 8, true, 60, false, false},
     {"Ultra", 9, 16, true, 60, false, false},

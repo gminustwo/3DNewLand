@@ -1223,6 +1223,7 @@ int main(int argc, char **argv) {
                 static int quick_loaded;   /* PWR_QUICK_LOAD_AT=<s>: the quick state loaded at that run time (F8 without a keyboard: tests) */
                 if (getenv("PWR_QUICK_LOAD_AT") && !quick_loaded && t - t0 >= atof(getenv("PWR_QUICK_LOAD_AT"))) {
                     extern void nl_state_quick_load(void); quick_loaded = 1; nl_state_quick_load();
+                    extern void nl_test_mark_loaded(void); nl_test_mark_loaded();
                 }
                 if (getenv("PWR_TEST_CRASH") && t - t0 >= atof(getenv("PWR_TEST_CRASH"))) {   /* a crash on purpose at that run time: the crash report's test */
                     fprintf(stderr, "native: PWR_TEST_CRASH: crashing on purpose\n");

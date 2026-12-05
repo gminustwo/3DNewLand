@@ -18,7 +18,7 @@
 namespace NL::FrameRate {
 
 /// The rates offered to the player.
-inline constexpr std::array<int, 5> Choices{30, 60, 90, 120, 144};
+inline constexpr std::array<int, 4> Choices{60, 90, 120, 144};   // (Super Mario 3D Land: 60 is its own; frame_interp.c above)
 
 /// Frames per second chosen by the player; 0 leaves the emulator as upstream.
 inline std::atomic<int> target{0};

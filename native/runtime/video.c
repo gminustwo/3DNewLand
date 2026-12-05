@@ -160,8 +160,10 @@ static const char *renderer_names[3] = { "auto", "vulkan", "opengl" };
 static int opt_renderer = R_AUTO;   /* the graphics API (video_init): auto = Vulkan with 1.3, else OpenGL, else Vulkan without 1.3 */
 static int opt_layout = L_STACKED, opt_filter = F_NEAREST, opt_aspect = 0, opt_fs = 0, opt_auto_gameplay = L_LARGE;
 static int opt_res = 1, opt_aniso = 1, opt_fps = 0, opt_vsync = 1, opt_res_match = 0; static float opt_sharp = 0.25f;
-static int opt_select_layout = 2;   /* the gamepad's Back/Select button: 0 3DS Select, 1 the next screen layout, 2 these settings (F1),
-                                       as the emulator-based build's Select (the game takes Select as Start) */
+static int opt_select_layout = 0;   /* the gamepad's Back/Select button: 0 3DS Select (Super Mario 3D Land's stocked item; Back + Start
+                                       opens the settings), 1 the next screen layout, 2 these settings (F1) */
+static double select_tap_until;     /* a combo's Select let go without a combo: the game's Select held until then (select_tap) */
+static int select_tap_button = -1;
 static int opt_free_look = 0;       /* right stick orbits the chase camera (freelook.c) */
 /* The Android app's game: a GPU driver the player installed (--gpu-driver=<its folder's name>, from the launcher's GPU
    driver; vk_load.c), else the system's. gpu_driver_off: it could not open the graphics, the system's opens them. */
@@ -1503,13 +1505,25 @@ static int combo_event(const SDL_Event *e) {   /* 1: a combo went off, the event
         bit = input_combo_bit(t ? PAD_TRIGGER_RIGHT : PAD_TRIGGER_LEFT); down = combo_trig[t]; which = e->caxis.which;
     } else return 0;
     if (which != combo_pad) { combo_pad = which; combo_held = combo_fired = 0; }   /* another pad: its own buttons */
+    const unsigned menu_combo = input_combo_bit(SDL_CONTROLLER_BUTTON_BACK) | input_combo_bit(SDL_CONTROLLER_BUTTON_START);
     if (!down) {
         combo_held &= ~bit;
         for (int i = 0; i < COMBO_COUNT; i++) if (input_combo(i) & bit) combo_fired &= ~(1u << i);
+        if (bit & menu_combo) combo_fired &= ~(1u << 31);
         return 0;
     }
     combo_held |= bit;
     if (g_input_none || nl_overlay_visible() || nl_overlay_capturing() || nl_overlay_launcher_mode()) return 0;
+    /* Back + Start: the settings in game (the user's ports: F1, or Back + Start on a pad); Start goes no further, and
+       Back, the game's Select, waits for its way up as in the combos below, then does nothing */
+    if ((bit & menu_combo) && (combo_held & menu_combo) == menu_combo && !(combo_fired >> 31 & 1)) {
+        combo_fired |= 1u << 31;
+        if (select_waiting) select_spent = 1;
+        input_pad_sdl(SDL_CONTROLLER_BUTTON_START, 0);
+        fprintf(stderr, "native: settings (gamepad Back + Start)\n");
+        nl_overlay_toggle();
+        return 1;
+    }
     for (int i = 0; i < COMBO_COUNT; i++) {
         const unsigned m = input_combo(i);
         if (!(m & bit) || (combo_held & m) != m || (combo_fired >> i & 1)) continue;
@@ -1547,7 +1561,9 @@ static void test_pad_frame(void) {
     if (state != 1) return;
     static const char *const names[] = { "a", "b", "x", "y", "back", "guide", "start", "l3", "r3", "lb", "rb", "up", "down", "left", "right" };
     static const char *const sticks[] = { "sright", "sleft", "sup", "sdown" };   /* (bits 26-29) */
-    unsigned want = held; const double t = now_s() - t0;
+    static const char *const rsticks[] = { "rright", "rleft", "rup", "rdown" };  /* the right stick (bits 16-19) */
+    extern double nl_test_clock(double t0);
+    unsigned want = held; const double t = nl_test_clock(t0);
     for (const char *p = script; p && *p; ) {   /* the last entry whose time has come */
         char *end; const double at = strtod(p, &end);
         if (end == p || *end != ':' || at > t) break;
@@ -1558,6 +1574,7 @@ static void test_pad_frame(void) {
             if (n == 2 && !strncmp(p, "lt", 2)) want |= 1u << 24;
             if (n == 2 && !strncmp(p, "rt", 2)) want |= 1u << 25;
             for (int k = 0; k < 4; k++) if (strlen(sticks[k]) == n && !strncmp(p, sticks[k], n)) want |= 1u << (26 + k);
+            for (int k = 0; k < 4; k++) if (strlen(rsticks[k]) == n && !strncmp(p, rsticks[k], n)) want |= 1u << (16 + k);
             p += n; if (*p == '+') p++;
         }
         if (*p == ',') p++;
@@ -1572,6 +1589,10 @@ static void test_pad_frame(void) {
         SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_LEFTX, (Sint16)((want >> 26 & 1 ? 32767 : 0) - (want >> 27 & 1 ? 32767 : 0)));
         SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_LEFTY, (Sint16)((want >> 29 & 1 ? 32767 : 0) - (want >> 28 & 1 ? 32767 : 0)));
     }
+    if ((want ^ held) >> 16 & 0xF) {   /* the right stick */
+        SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_RIGHTX, (Sint16)((want >> 16 & 1 ? 32767 : 0) - (want >> 17 & 1 ? 32767 : 0)));
+        SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_RIGHTY, (Sint16)((want >> 19 & 1 ? 32767 : 0) - (want >> 18 & 1 ? 32767 : 0)));
+    }
     fprintf(stderr, "native: PWR_TEST_PAD at %.1f s: %#x\n", t, want);
     held = want;
 #endif
@@ -1579,7 +1600,7 @@ static void test_pad_frame(void) {
 static int select_in_combo(int button) {   /* the Select button is in a combo with others: it acts when it comes up */
     const unsigned bit = input_combo_bit(button);
     for (int i = 0; i < COMBO_COUNT; i++) { const unsigned m = input_combo(i); if ((m & bit) && m != bit) return 1; }
-    return 0;
+    return button == SDL_CONTROLLER_BUTTON_BACK;   /* (Back + Start: the settings) */
 }
 /* the Select button's settings or layout action: now (down), or on its way up when it is in a combo */
 static int select_acts(int button, int down) {
@@ -1864,7 +1885,7 @@ static void mouse_frame(Rect rt) {
     static SDL_Cursor *cross, *arrow; static int shown = -1, crossed = -1;
     if (!cross) { cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR); arrow = SDL_GetDefaultCursor(); }
     const int over = mouse.x >= rt.x && mouse.x < rt.x + rt.w && mouse.y >= rt.y && mouse.y < rt.y + rt.h;
-    const int want_cross = play && over, want_shown = !(play && nl_input_pad_active() && now_s() - mouse.moved > 2.0);
+    const int want_cross = 0 && play && over, want_shown = !(play && nl_input_pad_active() && now_s() - mouse.moved > 2.0);
     if (cross && want_cross != crossed) { SDL_SetCursor(want_cross ? cross : arrow); crossed = want_cross; }
     if (want_shown != shown) { SDL_ShowCursor(want_shown ? SDL_ENABLE : SDL_DISABLE); shown = want_shown; }
 #ifndef __ANDROID__
@@ -2226,9 +2247,18 @@ int video_frame(void) {
             }
             if (opt_select_layout == 1 && input_pad_control_now(e.cbutton.button) == C_SELECT) {
                 if (select_acts(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN)) next_layout(); break; }
+            if (opt_select_layout == 0 && input_pad_control_now(e.cbutton.button) == C_SELECT && select_in_combo(e.cbutton.button)) {
+                /* the game's Select (the stocked item) on a button in a combo (Back: the save states, Back + Start): a
+                   tap as it comes up, if no combo went off while it was down (select_tap) */
+                if (select_acts(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN)) {
+                    input_pad_sdl(e.cbutton.button, 1);
+                    select_tap_button = e.cbutton.button; select_tap_until = now_s() + 0.12;
+                }
+                break;
+            }
             {   /* ZL and ZR bound to a button: the triggers' taps */
                 int c = input_pad_control_now(e.cbutton.button);
-                if (c == C_ZL || c == C_ZR) { nl_trigger_hold(c == C_ZR, e.type == SDL_CONTROLLERBUTTONDOWN); if (e.type == SDL_CONTROLLERBUTTONDOWN) nl_trigger(c == C_ZR); break; }
+                (void)c;   /* (Samus Returns' ZL and ZR were taps on its HUD; here input.c makes them L and R) */
             }
             input_pad_sdl(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN); break;
         case SDL_CONTROLLERAXISMOTION: if (!g_input_none) {
@@ -2246,8 +2276,8 @@ int video_frame(void) {
                 const int on = input_trigger_pulled(t, e.caxis.value, &trig[t]);
                 if (on != was) {
                     const int button = t ? PAD_TRIGGER_RIGHT : PAD_TRIGGER_LEFT, c = input_pad_control_now(button);
-                    if (c == C_ZL || c == C_ZR) { nl_trigger_hold(c == C_ZR, on); if (on) nl_trigger(c == C_ZR); }
-                    else input_pad_sdl(button, on);
+                    (void)c;
+                    input_pad_sdl(button, on);
                 }
             }
             else pad_axes(); } break;
@@ -2278,7 +2308,7 @@ int video_frame(void) {
             if (e.key.repeat) break;
             {   /* ZL and ZR (Left Shift and C): the triggers' Morph Ball and next beam */
                 int c = input_key_control(e.key.keysym.sym);
-                if (c == C_ZL || c == C_ZR) { nl_trigger_hold(c == C_ZR, e.type == SDL_KEYDOWN); if (e.type == SDL_KEYDOWN) nl_trigger(c == C_ZR); break; }
+                (void)c;
             }
             input_key(e.key.keysym.sym, e.type == SDL_KEYDOWN); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: {
@@ -2309,11 +2339,12 @@ int video_frame(void) {
             acc += dy;
             if (fabsf(acc) < 1.f) break;
             const double t = now_s();
-            if (t - last >= 0.2) { nl_trigger(acc < 0 ? 1 : 2); last = t; }
+            if (t - last >= 0.2) last = t;   /* (Samus Returns' beams: nothing here) */
             acc = 0;
             break; }
         }
     }
+    if (select_tap_button >= 0 && now_s() >= select_tap_until) { input_pad_sdl(select_tap_button, 0); select_tap_button = -1; }
     stage_set(STAGE_MAIN, "reading the screens (the bottom screen's read-back)");
     if (opt_layout == L_AUTO) auto_update(now_s(), bottom_click);
     mouse_frame(rt);

@@ -469,7 +469,7 @@ inline std::string Keys(std::string_view text) {
             if (t == "Choose") return Rename("A", shown.load());
             if (t == "Back") return Rename("B", shown.load());
             if (t == "Tabs") return "LB / RB";
-            if (t == "Close") return "Select or F1";
+            if (t == "Close") return "Back + Start or F1";
             if (t == "Beams") return "ZR (right trigger)";
             if (t == "Morph") return "ZL (left trigger)";
             return std::string(t);
@@ -501,7 +501,7 @@ inline std::string Keys(std::string_view text) {
         if (t == "Tap" || t == "Choose") return role(PadChoose);
         if (t == "Leave" || t == "Back") return role(PadCancel);
         if (t == "Tabs") return std::string(role(PadL1)) + " / " + role(PadR1);
-        if (t == "Close") return std::string(pad(CSelect)) + " or F1";
+        if (t == "Close") return std::string(role(PadBack)) + " + " + pad(CStart) + " or F1";   // (video.c combo_event)
         if (t == "Beams") return pad(CZR);
         if (t == "Morph") return pad(CZL);
         return std::string(t);

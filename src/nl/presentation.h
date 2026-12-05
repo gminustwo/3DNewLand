@@ -99,7 +99,7 @@ inline std::atomic<bool> fit_pause{true};
 
 /// Opacity of the dark card behind the title menus (file select, gallery...), which are drawn
 /// without their backdrop over the game view.
-inline std::atomic<float> menu_backdrop{.75f};
+inline std::atomic<float> menu_backdrop{.5f};
 
 /// 3dnewland's picture: the game's glow (1 = as drawn), HDR output and its brightness (nits, 0 = the display's).
 inline std::atomic<float> bloom{.75f};
