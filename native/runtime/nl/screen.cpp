@@ -183,7 +183,16 @@ extern "C" void nl_touch_toggle(void) {}
 extern "C" void nl_touch_step(int, int) {}
 extern "C" void nl_touch_finger(int) {}
 extern "C" void nl_touch_close(void) {}
-extern "C" void nl_touch_frame(float, float, int) {}
+// Each frame (video.c): the settings keep the game's input while they show and until every button and the stick are
+// let go after they close (overlay.cpp SetVisible), so the button that closed them goes no further. Samus Returns'
+// touch navigation gave it back; without it here, the game never got its input again (2026-12-05, the user: "I made
+// some changes in the menu while the game was playing and i became unable to control mario").
+extern "C" void nl_touch_frame(float, float, int any_held) {
+    if (P::block_game_input.load(std::memory_order_relaxed) && !any_held && !nl_overlay_visible()) {
+        P::block_game_input = false;
+        std::fprintf(stderr, "[input] the game has the controls again (the settings closed, nothing held)\n");
+    }
+}
 extern "C" int nl_input_blocked(void) { return P::block_game_input.load(std::memory_order_relaxed); }
 extern "C" int nl_station_map(void) { return 0; }
 
