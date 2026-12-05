@@ -1534,7 +1534,13 @@ static int combo_event(const SDL_Event *e) {   /* 1: a combo went off, the event
         return 0;
     }
     combo_held |= bit;
-    if (g_input_none || nl_overlay_visible() || nl_overlay_capturing() || nl_overlay_launcher_mode()) return 0;
+    if (g_input_none || nl_overlay_visible() || nl_overlay_capturing() || nl_overlay_launcher_mode()) {
+        /* Back + Start closing the settings: the first of them closes them (overlay.cpp), and the second, coming down
+           once they are gone, does not open them again; the combo comes back once one of them is up */
+        if (bit & menu_combo) combo_fired |= 1u << 31;
+        return 0;
+    }
+    if ((bit & menu_combo) && (combo_fired >> 31 & 1)) return 1;   /* (that second one: not the game's Start either) */
     /* Back + Start: the settings in game (the user's ports: F1, or Back + Start on a pad); Start goes no further, and
        Back, the game's Select, waits for its way up as in the combos below, then does nothing */
     if ((bit & menu_combo) && (combo_held & menu_combo) == menu_combo && !(combo_fired >> 31 & 1)) {
