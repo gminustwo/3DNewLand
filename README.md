@@ -98,8 +98,9 @@ build that made them.
 
 ## Known issues
 
-- In very wide views (21:9, 32:9) the game still decides what to draw for the 3DS's own
-  view, so some things at the far left and right may appear late.
+- The game decides what to draw for the 3DS's own view, but it sends much beyond it (in World
+  1-1, a quarter to a third of its draws lie wholly outside), so 21:9 and 32:9 show the level
+  around it. Something that still appears late at the far left or right is worth a report.
 - The title screen's "Press A to Start!" and the HOME Menu line are on the touch screen and
   are not shown: press A or Start on the title.
 - Game mods and the save import are built in (from msr2ds) but have not been tried with this
