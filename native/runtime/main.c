@@ -1051,6 +1051,7 @@ int main(int argc, char **argv) {
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
         nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
+        { extern void nl_font_glyphs_frame(void); nl_font_glyphs_frame(); }   /* the pad's symbols in the game's text (nl/font_glyphs.cpp) */
         { extern void nl_memscan_tick(void); nl_memscan_tick(); }   /* PWR_NL_MEMSCAN, PWR_NL_POKE: tests (state.c) */
         { extern void nl_watch_tick(void); nl_watch_tick(); }   /* PWR_NL_WATCH: a test (dispatch.cpp) */
         nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
