@@ -73,6 +73,7 @@ struct PlayerSettings {
     bool infinite_missiles = false; ///< Super Missiles and Power Bombs too
     bool infinite_aeion = false;
     bool stop_timer = false;   ///< 3DNewLand: a course's timer stands still (Cheats::StopTimer)
+    bool infinite_lives = false;   ///< 3DNewLand: no life is lost (Cheats::InfiniteLives)
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
     int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)

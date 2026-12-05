@@ -27,8 +27,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
-  controller rebinding, save states (Back + LB to save, Back + RB to load), a cheat to stop
-  the timer, a log of every play session, in-game updates.
+  controller rebinding, save states (Back + LB to save, Back + RB to load), cheats (infinite
+  lives, stop the timer), a log of every play session, in-game updates.
 
 ## Play
 
@@ -81,7 +81,8 @@ The settings menu (F1, Back + Start) has these tabs:
   144), V-Sync, the FPS counter, the menu's size.
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
   menus drawn over the game and how much the game behind them is darkened.
-- **CHEATS**: Stop the timer (a course's timer stands still).
+- **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stands
+  still).
 - **CONTROLS**, **MODS**, **TEXTURES** and **REPORT** (your session logs, and the bug report
   form).
 

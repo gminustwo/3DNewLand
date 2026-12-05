@@ -344,16 +344,21 @@ void nl_memscan_tick(void) {
     {   /* PWR_NL_POKE */
         static int poke = -1; static char list[512];
         if (poke < 0) { const char *p = getenv("PWR_NL_POKE"); poke = p != NULL; if (p) snprintf(list, sizeof list, "%s", p); }
-        if (poke) {
+        if (poke) {   /* (an entry ending in ! is written once, at its time) */
+            static unsigned done;
             const double t = nl_test_clock(t0);
-            for (const char *p = list; *p;) {
+            int index = 0;
+            for (const char *p = list; *p; index++) {
                 char *e; const uint32_t a = (uint32_t)strtoul(p, &e, 16); char k[8] = ""; double v = 0, at = 0;
                 if (*e != ':') break;
                 p = e + 1; int n = 0; while (*p && *p != ':' && n < 7) k[n++] = *p++; k[n] = 0;
                 if (*p == ':') { v = strtod(p + 1, &e); p = e; }
                 if (*p == '@') { at = strtod(p + 1, &e); p = e; }
+                const int once = *p == '!';
+                if (once) p++;
                 if (*p == ',') p++;
                 if (t < at || a < 0x00100000u) continue;
+                if (once) { if (index < 32 && (done >> index & 1)) continue; if (index < 32) done |= 1u << index; }
                 switch (mem_kind(k)) {
                 case 0: g_mem[a] = (uint8_t)v; break;
                 case 1: { uint16_t x = (uint16_t)v; memcpy(g_mem + a, &x, 2); break; }
