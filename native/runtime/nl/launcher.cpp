@@ -1,6 +1,6 @@
 // 3dnewland's launcher: what the program shows when it is started on its own (no options). It is the settings menu
 // (src/nl/overlay.cpp, the same as in play) with Play, the game file and the native code on its Game tab:
-//   - the game file: the player's decrypted Samus Returns dump (USA, Europe or Japan), typed in or chosen with the system's file dialog,
+//   - the game file: the player's decrypted Super Mario 3D Land dump (USA, revision 1), typed in or chosen with the system's file dialog,
 //     kept in user/nl/game-path.txt;
 //   - the native code: the game's code recompiled from that dump (tools/nl/recomp/build_module.py, shipped in recomp/),
 //     built once into user/nl/recomp/. The build tools (Python on Windows, or on Linux when the system has none; Zig;
@@ -663,7 +663,7 @@ std::string CheckGame(const std::string& path) {
     std::uint64_t program = 0;
     for (int i = 7; i >= 0; i--) program = program << 8 | h[0x118 + i];
     const int release = dump_release_of(program);
-    if (release < 0) return "This is another 3DS game, not Metroid: Samus Returns.";
+    if (release < 0) return "This is another 3DS game, or another release of it: 3DNewLand takes Super Mario 3D Land (USA, revision 1).";
     if (!plain) return "This game file is encrypted: decrypt it first (the readme says how).";
     g_release = release;   // (the native code must be built from this release: CheckCode)
     return {};
@@ -739,8 +739,8 @@ bool CodeReadable(std::string& note) {
         told = seen;
     }
     if (denied)
-        note = "Android doesn't let 3dnewland read the recomp-android folder copied in. From the PC, delete that folder: "
-               "3dnewland then makes an empty one of its own in its place (press F5 on the PC to see it). Copy the two "
+        note = "Android doesn't let 3DNewLand read the recomp-android folder copied in. From the PC, delete that folder: "
+               "3DNewLand then makes an empty one of its own in its place (press F5 on the PC to see it). Copy the two "
                "files from the PC's recomp-android folder, libnl_aot.so and module.json, into that one.";
     return seen.empty();
 }
@@ -1150,7 +1150,7 @@ std::string Build(const std::string& game, bool android) {
     if (scripts.empty()) return Fail("The recompiler is missing from this installation (the recomp folder).");
     std::error_code e;
     fs::create_directories(KitFolder(), e);
-    Log("\n=== 3dnewland " NL_NATIVE_VERSION ": the native code from " + game + "\n");
+    Log("\n=== 3DNewLand " NL_NATIVE_VERSION ": the native code from " + game + "\n");
     std::string python;
     if (!KitReady(python)) {
         const fs::path downloads = KitFolder() / "downloads";
@@ -1348,7 +1348,7 @@ HWND DialogOwner() {   // the launcher's window, so the dialog stays in front of
 #endif
 
 // the file dialog's title: the releases 3dnewland runs
-#define DUMP_TITLE "Metroid: Samus Returns (USA, Europe or Japan), decrypted"
+#define DUMP_TITLE "Super Mario 3D Land (USA, revision 1), decrypted"
 constexpr const char* DumpTitle = DUMP_TITLE;
 
 std::string Browse(const std::string& current) {
@@ -1475,23 +1475,22 @@ void OpenFolder(const fs::path& dir) {
 }
 
 // ---- saves: brought from a 3DS backup or another emulator ----
-// Samus Returns keeps its three files (A, B, C) in one save archive: profile0, profile1 and profile2, each holding
-// samus.bmssv, common.bmssv and pkprfl.bmssv. They are the game's own files, kept as they are everywhere: Azahar,
-// Citra and Lime3DS in sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/001bb200/data/00000001/ (beside a
-// 00000001.metadata, the archive's format, which is not needed here), Checkpoint and JKSM in their backups' folders,
-// and the game here in <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the
-// player chooses for one holding profileN folders, 12 folders deep at most (a worker thread), and offers the first:
-// this game's title folder first, then an installation's saves before its save-backups, then the newest; when there
-// are none there, the user folder it is in is searched (an emulator's empty save folder in 3DNewLand 1.x, whose saves
-// were in its native-save folder). Once the player confirms, a copy of that folder takes the place of
-// the saves here, which go to <user>/nl/save-backups/<date-time>/ first. Only before the game starts (the launcher is
-// hidden while it runs), as the emulator-based build's launcher did (its src/nl/saves.cpp).
+// Super Mario 3D Land keeps its files in one save archive: GameData.bin (its three files and the game's own settings),
+// the game's own file, kept as it is everywhere: Azahar, Citra and Lime3DS in
+// sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/00054000/data/00000001/ (beside a 00000001.metadata, the archive's
+// format, which is not needed here), Checkpoint and JKSM in their backups' folders, and the game here in
+// <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
+// holding GameData.bin, 12 folders deep at most (a worker thread), and offers the first: this game's title folder
+// first, then an installation's saves before its save-backups, then the newest; when there are none there, the user
+// folder it is in is searched. Once the player confirms, a copy of that folder takes the place of the saves here,
+// which go to <user>/nl/save-backups/<date-time>/ first. Only before the game starts (the launcher is hidden while it
+// runs).
 struct FoundSave {
     fs::path folder;                 // holds the profileN folders
-    int files = 0;                   // profileN folders with the game's files
+    int files = 0;                   // the game's save files there (GameData.bin: 1)
     fs::file_time_type modified = fs::file_time_type::min();   // the newest file (libstdc++'s file_clock starts in
                                                                // 2174: today is negative, below a zero time_point)
-    bool this_game = false;          // under the game's title folder (an emulator's 001bb200, Checkpoint's 0x01BB2; Europe 001bfb00, 0x01BFB; Japan 001bfc00, 0x01BFC)
+    bool this_game = false;          // under the game's title folder (an emulator's 00054000, Checkpoint's 0x00540; Europe 00053f00, 0x0053F; Japan 00054100, 0x00541)
     bool backup = false;             // in a launcher's save-backups folder: saves an import replaced
 };
 
@@ -1534,32 +1533,21 @@ std::time_t TimeOf(fs::file_time_type t) {   // file_clock to the system's (file
                                    duration_cast<system_clock::duration>(t - fs::file_time_type::clock::now()));
 }
 
-// The save in `folder`: its profileN folders that hold the game's files (files 0: none)
+// The save in `folder`: the game's GameData.bin there (files 0: none)
 FoundSave SaveAt(const fs::path& folder) {
     FoundSave save{folder};
     constexpr auto skip = fs::directory_options::skip_permission_denied;
     std::error_code e;
     for (fs::directory_iterator it(folder, skip, e), end; !e && it != end; it.increment(e)) {
-        const std::string name = Utf8(it->path().filename());
-        std::error_code d;
-        if (name.size() != 8 || Lower(name.substr(0, 7)) != "profile" || !std::isdigit(static_cast<unsigned char>(name[7])) ||
-            !it->is_directory(d)) {
-            continue;
-        }
-        bool any = false;
-        std::error_code f;
-        for (fs::directory_iterator file(it->path(), skip, f), fend; !f && file != fend; file.increment(f)) {
-            std::error_code r;
-            if (Lower(Utf8(file->path().extension())) != ".bmssv" || !file->is_regular_file(r)) continue;
-            any = true;
-            save.modified = std::max(save.modified, file->last_write_time(r));
-        }
-        save.files += any;
+        std::error_code r;
+        if (Lower(Utf8(it->path().filename())) != "gamedata.bin" || !it->is_regular_file(r)) continue;
+        save.files = 1;
+        save.modified = std::max(save.modified, it->last_write_time(r));
     }
     return save;
 }
 
-// Samus Returns saves under `start`, at any depth up to 12 folders (20000 folders at most, so choosing a whole drive
+// Super Mario 3D Land saves under `start`, at any depth up to 12 folders (20000 folders at most, so choosing a whole drive
 // cannot take long): this game's title first, then saves in use before backups, then the newest. Never the saves here.
 std::vector<FoundSave> FindSaves(const fs::path& start) {
     constexpr int MaxFolders = 20000, MaxDepth = 12;
@@ -1569,7 +1557,7 @@ std::vector<FoundSave> FindSaves(const fs::path& start) {
         if (Inside(save.folder, own)) return;
         const std::string where = Lower(Utf8(save.folder));
         save.this_game = false;
-        for (const char* id : {"001bb200", "0x01bb2", "001bfb00", "0x01bfb", "001bfc00", "0x01bfc"})   // each release's
+        for (const char* id : {"00054000", "0x00540", "00053f00", "0x0053f", "00054100", "0x00541"})   // each release's
             save.this_game = save.this_game || where.find(id) != std::string::npos;
         save.backup = where.find("save-backups") != std::string::npos;
         found.push_back(std::move(save));
@@ -1590,7 +1578,7 @@ std::vector<FoundSave> FindSaves(const fs::path& start) {
             if (it->is_directory(d) && !it->is_symlink(d)) pending.emplace_back(it->path(), depth + 1);
         }
     }
-    if (found.empty()) {   // a folder inside a save (profile0, as the dialog left it chosen): the save around it
+    if (found.empty()) {   // a folder inside a save (as the dialog left it chosen): the save around it
         fs::path folder = start;
         for (int level = 0; level < 3 && folder.has_relative_path(); ++level) {
             folder = folder.parent_path();
@@ -1707,7 +1695,7 @@ void ChooseSaves() {
         if (S.playing || S.saves == Snapshot::Saves::Searching) return;
     }
     const std::string chosen =
-        SavesFromUserFolder ? Utf8(S.user) : BrowseFolder("Select the folder with your Samus Returns saves");
+        SavesFromUserFolder ? Utf8(S.user) : BrowseFolder("Select the folder with your Super Mario 3D Land saves");
     if (chosen.empty()) return;
     std::fprintf(stderr, "launcher: saves: looking in %s\n", chosen.c_str());
     {
@@ -1734,10 +1722,10 @@ void ChooseSaves() {
             std::fprintf(stderr, "launcher: saves: none found\n");
             S.saves = Snapshot::Saves::Failed;
             S.saves_note = SavesFromUserFolder
-                ? "No Samus Returns saves were found in the user folder. Copy the save folder of a Checkpoint or JKSM "
+                ? "No Super Mario 3D Land saves were found in the user folder. Copy the save folder of a Checkpoint or JKSM "
                   "backup, or of a 3DS emulator (Azahar, Citra, Lime3DS) that has played the game, anywhere into "
                   "Android/data/io.github.gminustwo.newland/files/user, then Find saves again."
-                : "No Samus Returns saves were found in " + chosen + ". Choose a Checkpoint or JKSM backup "
+                : "No Super Mario 3D Land saves were found in " + chosen + ". Choose a Checkpoint or JKSM backup "
                   "of the game, or the folder of a 3DS emulator (Citra, Lime3DS, Azahar) that has played it.";
             return;
         }
@@ -2043,20 +2031,20 @@ bool ReadOffer(const std::string& text, bool apply) {
         }
     }
     if (!best) {
-        if (apply) UpdateLog("3dnewland " NL_NATIVE_VERSION " is the newest");
+        if (apply) UpdateLog("3DNewLand " NL_NATIVE_VERSION " is the newest");
         return false;
     }
     std::string version = best->Str("tag_name");
     if (!version.empty() && (version[0] == 'v' || version[0] == 'V')) version.erase(0, 1);
     const bool installable = Installable();
     if (!apply) {   // (only one that Update now can put in place: a download page alone is not worth the launcher)
-        if (installable) std::fprintf(stderr, "launcher: 3dnewland %s waits (the last look found it)\n", version.c_str());
+        if (installable) std::fprintf(stderr, "launcher: 3DNewLand %s waits (the last look found it)\n", version.c_str());
         return installable;
     }
     std::string sha256 = best_asset->Str("digest");
     if (sha256.rfind("sha256:", 0) == 0) sha256.erase(0, 7);
     else sha256.clear();
-    UpdateLog("offered: 3dnewland " + version + " (" + best_asset->Str("name") + ")" + (installable ? "" : ", not here: the page"));
+    UpdateLog("offered: 3DNewLand " + version + " (" + best_asset->Str("name") + ")" + (installable ? "" : ", not here: the page"));
     std::scoped_lock lock{S.lock};
     S.update = Snapshot::Update::Available;
     S.update_version = version;
@@ -2160,7 +2148,7 @@ std::string InstallWindows(const fs::path& zip) {
         for (const auto& entry : fs::directory_iterator(unpacked, e))
             if (fs::is_regular_file(entry.path() / "3dnewland.exe", e)) root = entry.path();
     if (root.empty() || !fs::is_regular_file(root / "recomp" / "tools" / "nl" / "recomp" / "build_module.py", e))
-        return "The download is not an 3dnewland package.";
+        return "The download is not a 3DNewLand package.";
     std::vector<fs::path> files;   // relative to the package
     for (const auto& entry : fs::recursive_directory_iterator(root, e))
         if (entry.is_regular_file(e)) files.push_back(fs::relative(entry.path(), root, e));
@@ -2223,7 +2211,7 @@ std::string InstallMac(const fs::path& zip) {
                 if (is_package(inner.path())) { app = inner.path(); break; }
         if (!app.empty()) break;
     }
-    if (app.empty()) return "The download is not an 3dnewland package.";
+    if (app.empty()) return "The download is not a 3DNewLand package.";
     UpdateStatus(Snapshot::Update::Working, "Putting the new version in place");
     fs::path old = bundle;
     old += ".updating-old";
@@ -2591,7 +2579,7 @@ struct LogSummary {
 LogSummary Summarize(const std::vector<std::string>& lines) {
     LogSummary s;
     for (const auto& line : lines) {
-        if (s.version.empty() && line.rfind("native: 3dnewland ", 0) == 0) {
+        if (s.version.empty() && line.rfind("native: 3DNewLand ", 0) == 0) {
             const std::size_t end = line.find(',', 19);
             s.version = line.substr(19, end == std::string::npos ? std::string::npos : end - 19);
         } else if (line.rfind("exit: ", 0) == 0) {
@@ -2687,7 +2675,7 @@ std::string LogForUpload(const std::string& text) {
 
 // The log's own lines on the build, the game, the PC, the graphics, the display, the controllers and the end
 std::string LogHighlights(const std::vector<std::string>& lines) {
-    static constexpr const char* Wanted[] = {"native: 3dnewland ", "start: started by", "game: ", "pc: ", "native: running at",
+    static constexpr const char* Wanted[] = {"native: 3DNewLand ", "start: started by", "game: ", "pc: ", "native: running at",
                                              "video: Vulkan device ", "video: presenting with", "video: OpenGL", "video: display:",
                                              "video: HDR output", "pwr: controller opened:", "pwr: audio output opened", "exit: "};
     int count[std::size(Wanted)] = {};
@@ -2733,7 +2721,7 @@ std::string IssueBody(const ReportFields& f, const std::vector<std::string>& lin
             "- [x] The log I attached is from the play session where the problem happened, not from a later start of "
             "the game (I checked its date and time)\n\n"
             "<sub>Sent from 3DNewLand's REPORT tab, in " + std::string(S.in_game ? "the game's menu" : "the launcher") +
-            " (3dnewland " NL_NATIVE_VERSION ").</sub>\n";
+            " (3DNewLand " NL_NATIVE_VERSION ").</sub>\n";
     return body;
 }
 
@@ -2889,7 +2877,7 @@ std::string DirectContent() {
     for (char c : Utf8(bundle.filename())) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
     quoted += "'";
     return "#!/bin/sh\n"
-           "# 3dnewland without its launcher (the launcher wrote this once the native code was built)\n"
+           "# 3DNewLand without its launcher (the launcher wrote this once the native code was built)\n"
            "exec \"$(cd \"$(dirname \"$0\")/../../..\" && pwd)\"/" + quoted + "/Contents/MacOS/3dnewland --direct\n";
 #else
     // the AppImage (or the program) by its name, from the script's own folder: the folder can move
@@ -2898,7 +2886,7 @@ std::string DirectContent() {
     for (char c : Utf8((image && *image ? FromUtf8(image) : ExePath()).filename())) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
     quoted += "'";
     return "#!/bin/sh\n"
-           "# 3dnewland without its launcher (the launcher wrote this once the native code was built)\n"
+           "# 3DNewLand without its launcher (the launcher wrote this once the native code was built)\n"
            "exec \"$(dirname \"$(readlink -f \"$0\")\")\"/" + quoted + " --direct\n";
 #endif
 }
@@ -3039,7 +3027,7 @@ void Publish() {
         if (!S.dirty) return;
         S.dirty = false;
         s.active = true;
-        s.version = "3dnewland " NL_NATIVE_VERSION;
+        s.version = "3DNewLand " NL_NATIVE_VERSION;
         s.game = S.game;
         s.game_note = S.game_note;
         s.code = S.code;
@@ -3326,7 +3314,7 @@ void Setup() {
 #endif
         setvbuf(stderr, nullptr, _IONBF, 0);
     }
-    std::fprintf(stderr, "launcher: 3dnewland %s, user folder %s\n", NL_NATIVE_VERSION, Utf8(S.user).c_str());
+    std::fprintf(stderr, "launcher: 3DNewLand %s, user folder %s\n", NL_NATIVE_VERSION, Utf8(S.user).c_str());
 #ifdef _WIN32
     _putenv("PYTHONUNBUFFERED=1"); _putenv("PYTHONUTF8=1"); _putenv("PYTHONDONTWRITEBYTECODE=1");
     _putenv("PYTHONHOME="); _putenv("PYTHONPATH=");

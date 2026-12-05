@@ -177,7 +177,7 @@ static bool create_instance_for_panel(void) {
     };
     uint32_t n = sizeof ext / sizeof *ext;
     if (!have_instance_exts(ext, n)) return false;
-    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "3dnewland second display",
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "3DNewLand second display",
                              .apiVersion = VK_API_VERSION_1_1};
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n, .ppEnabledExtensionNames = ext};

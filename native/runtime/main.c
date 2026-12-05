@@ -1,4 +1,4 @@
-/* 3dnewland: Metroid: Samus Returns without an emulator, in the style of Woohoo! Flight School.
+/* 3dnewland: Super Mario 3D Land without an emulator, built as msr2ds (Metroid: Samus Returns) is.
  * The game's ARM code runs from the module the launcher builds from the player's own dump (tools/nl/recomp,
  * nl_aot.dll / libnl_aot.so); the 3DS kernel, services, GPU and DSP are this runtime (from Woohoo! Flight School).
  *
@@ -134,7 +134,7 @@ static int load_dump(const char *path) {
     if (!(h[0x188 + 7] & 4)) fprintf(stderr, "native: the dump is decrypted, though its NCCH header still says it is encrypted (its ExHeader matches the header's hash)\n");
     {   /* which release: USA, Europe or Japan (dump.h) */
         const int r = dump_release_of(le64(h + 0x118));
-        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Samus Returns\n", (unsigned long long)le64(h + 0x118));
+        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Super Mario 3D Land (USA, revision 1)\n", (unsigned long long)le64(h + 0x118));
         else g_release = r;
     }
     uint8_t ex[0x800];
@@ -408,7 +408,7 @@ static void gpu_lost_end(const char *how, int message) {
     if (message && quiet) fprintf(stderr, "native: (the message, left out: PWR_NO_MESSAGE_BOX) %s\n", text);
     log_finish(how);   /* the log's last line (log.c) */
     fflush(NULL);
-    if (message && !quiet) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "3dnewland: the graphics stopped", text, NULL);
+    if (message && !quiet) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "3DNewLand: the graphics stopped", text, NULL);
     _exit(1);
 }
 
@@ -929,9 +929,7 @@ int main(int argc, char **argv) {
     }
     if (!settings) settings = exists("user/nl/settings.ini") ? "user/nl/settings.ini" : "../nl/settings.ini";
     nl_settings_load(settings);
-    if (nl_original_3ds_start()) video_option("layout", "stacked");   /* 3DS mode: both screens as the console has them, in
-                                                                          place of the launcher's --layout=single */
-    else if (nl_settings_aspect_4_3()) video_option("window_aspect", "4:3");   /* 4:3 mode: a window of its shape */
+    /* (msr2ds's 3DS mode, both screens, and its 4:3 mode: not in 3DNewLand, which shows the top screen alone) */
     nl_discord_start(0);   /* Discord Rich Presence, when the player's setting has it (nl/discord.cpp) */
     {   /* the game mods and texture packs, found as the launcher finds them: <user>/mods, <user>/nl/settings.ini */
         char nl_dir[4096], user_dir[4096];

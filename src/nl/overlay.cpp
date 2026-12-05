@@ -1,4 +1,4 @@
-// Copyright 2026 Samus Returns port
+// Copyright 2026 3DNewLand
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
@@ -1520,7 +1520,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
 #if defined(NL_NATIVE) && !defined(__ANDROID__)
         row("Skip the launcher");
         player_changed |= OnOff("##skiplauncher", &p.skip_launcher);
-        Note("From the next start, 3dnewland goes straight into the game. Quit to the launcher in the game's menu "
+        Note("From the next start, 3DNewLand goes straight into the game. Quit to the launcher in the game's menu "
              "comes back here; so does an update waiting, or the game failing to start or crashing. Off by default.");
 #endif
     };
@@ -2059,7 +2059,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     // A newer release (3dnewland's launcher looks when it starts): put in place here, or its page
     if (l.update != Update::None) {
         ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored(accent, "3dnewland %s is available.", l.update_version.c_str());
+        ImGui::TextColored(accent, "3DNewLand %s is available.", l.update_version.c_str());
         ImGui::PopTextWrapPos();
         const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) / 2.f;
         if (l.update == Update::Working) {
@@ -2111,7 +2111,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     Label("Game file", label_width);
     const float browse = l.can_browse ? ImGui::CalcTextSize("Browse...").x + style.FramePadding.x * 2.f : 0.f;
     ImGui::SetNextItemWidth(l.can_browse ? -(browse + style.ItemSpacing.x) : -FLT_MIN);
-    ImGui::InputTextWithHint("##game", "Samus Returns (USA), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
+    ImGui::InputTextWithHint("##game", "Super Mario 3D Land (USA, revision 1), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
                              game_input.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Act(OverlayAction::Kind::LauncherGame, 0, game_input.data());
@@ -2154,7 +2154,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
         // 3dnewland's Android app: the native code comes from a PC (its launcher's Build for Android)
         if (l.code != Code::Ready) {
             ImGui::PushTextWrapPos(0.f);
-            Note("Build it on a PC: in 3dnewland for Windows or Linux, choose the same game file and click Build for "
+            Note("Build it on a PC: in 3DNewLand for Windows or Linux, choose the same game file and click Build for "
                  "Android on its Game tab. Then copy the recomp-android folder it makes (in its user/nl folder) into "
                  "this app's user/nl folder, shown below.");
             ImGui::PopTextWrapPos();
@@ -2187,7 +2187,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
         }
         ImGui::EndDisabled();
         ImGui::PushTextWrapPos(0.f);
-        Note(l.android_note.empty() ? "The native code for 3dnewland's Android app, from the same game file: a few "
+        Note(l.android_note.empty() ? "The native code for 3DNewLand's Android app, from the same game file: a few "
                                       "minutes, then copied to the phone or handheld."
                                     : l.android_note.c_str());
         ImGui::PopTextWrapPos();
