@@ -132,6 +132,8 @@ int  nl_panel_visible(void);
 void nl_world_scale(float *sx, float *sy);
 /* pica_sw.c: the same for the game's interface on the top screen, without the zoom (its own shape in a wider view) */
 void nl_ui_scale(float *sx, float *sy);
+/* pica_sw.c: the edges the HUD keeps to in a wider view (clip units from the middle: 1 the view's; less with "HUD within 16:9") */
+void nl_ui_edges(float *ex, float *ey);
 int nl_world_in_play(void);   /* the compositor's "in play" (the zoom applies) */
 void nl_camera_frame(double now);   /* each VBlank: the game's camera gets the field of view the zoomed view needs (camera_fov.cpp) */
 float nl_fov_gain(float px);   /* the renderer: how much wider than the game's that field of view is, for a draw with the camera's projection (x scale px) */

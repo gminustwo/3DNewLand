@@ -133,3 +133,7 @@ void pica_logic_op_unsupported(uint32_t op) {
     static uint32_t told;
     if (op < 16 && !(told >> op & 1)) { told |= 1u << op; fprintf(stderr, "pica: logic op %u drawn as Copy\n", op); }
 }
+
+/* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
+static int overlay_replaying;
+int pica_overlay_replaying(void) { return overlay_replaying; }
