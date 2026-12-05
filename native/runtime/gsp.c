@@ -789,7 +789,13 @@ static void gsp_fi_replay(double t) {
             snap = malloc(cmds[i].size); if (!snap) continue;
             memcpy(snap, arena + cmds[i].off, cmds[i].size);
         }
-        if (i == ncmd - 1 && (w[0] & 0xff) == 0x03) w[2] = FI_OUT_VA;   /* the left eye's transfer: the picture */
+        if (i == ncmd - 1 && (w[0] & 0xff) == 0x03) {   /* the left eye's transfer: the picture */
+            w[2] = FI_OUT_VA;
+            /* from the shadow copy the run again drew, always: moved only when the frame's list of what it writes held
+               it, a frame without it (after the file select) copied the game's own target, which the touch screen's
+               menu shares, and the menu blinked through the fade (2026-12-05) */
+            if (w[1] >= 0x1F000000u && w[1] < 0x1F600000u) w[1] += FI_SHADOW;
+        }
         int irqs[2]; gx_exec(w, snap, irqs);   /* (no interrupts: these are not the game's) */
     }
     { SRd r = { live.p, live.n, 0, 0 }; pica_state_load(&r); }

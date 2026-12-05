@@ -53,9 +53,19 @@ float ViewAspectWanted(float ww, float wh) {
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
     const float lo = P::fill_16_10.load(std::memory_order_relaxed) ? P::TallAspect : P::WideAspect;
-    // a world map: at most 16:9 (its scenery ends a little beyond 16:9: wider, the clear color showed at its left)
-    const float hi = P::ultrawide.load(std::memory_order_relaxed) && !MapFrame() ? P::UltraAspect : P::WideAspect;
+    // (a world map as wide as the rest: zoomed in to its 16:9 width, MapZoom)
+    const float hi = P::ultrawide.load(std::memory_order_relaxed) ? P::UltraAspect : P::WideAspect;
     return std::clamp(ww / wh, lo, hi);
+}
+
+// A world map's scenery ends a little beyond 16:9: wider, the game's clear color (blue) showed past its sky at the
+// first course's end. It was shown at 16:9 between bars, a smaller picture in an ultrawide view (2026-12-05, the user:
+// "in the stage select screen it goes back to a smaller resolution"). Now it fills the view, its 3D zoomed in by the
+// view's width over 16:9's, so it reaches as far across as at 16:9 (less of it up and down); its HUD stays in place.
+// PWR_NL_MAP_UW=1: no zoom (a test: the wider map with its edges).
+float MapZoom(float aspect) {
+    static const bool off = std::getenv("PWR_NL_MAP_UW") != nullptr;
+    return !off && MapFrame() && aspect > P::WideAspect ? aspect / P::WideAspect : 1.f;
 }
 
 void Layout(float ww, float wh, float top[4]) {
@@ -124,6 +134,15 @@ extern "C" void nl_world_scale(float* sx, float* sy) {
     *sy = P::ViewScale() * zoom;
 }
 
+// The world's shift with its zoom (a world map's, MapZoom): zoomed about a point near the view's bottom (clip x -0.8; x runs
+// up the screen from -1), so what is cut is mostly sky and Mario, low in the map's view, stays whole (zoomed about the
+// middle, 32:9's 2x cut him off at the bottom)
+extern "C" void nl_world_shift(float* ox, float* oy) {
+    const float zoom = P::world_zoom.load(std::memory_order_relaxed);
+    *ox = .8f * (zoom - 1.f);   // x' = (x - f) zoom + f, f = -0.8
+    *oy = 0.f;
+}
+
 extern "C" void nl_ui_scale(float* sx, float* sy) {
     *sx = P::ViewScaleV();
     *sy = P::ViewScale();
@@ -158,7 +177,16 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
         view_aspect = view_aspect < want ? std::min(want, view_aspect + step) : std::max(want, view_aspect - step);
     }
     P::view_aspect.store(view_aspect, std::memory_order_relaxed);
-    P::world_zoom.store(1.f, std::memory_order_relaxed);   // (msr2ds's camera zoom is not offered here: always the game's)
+    {   // a world map's zoom (MapZoom), eased as the view's aspect is; otherwise the game's own camera
+        static float zoom = 1.f;
+        const float want_zoom = MapZoom(view_aspect);
+        if (dt <= 0.0) zoom = want_zoom;
+        else if (zoom != want_zoom) {
+            const float step = static_cast<float>(dt / 0.3) * std::fabs(want_zoom - zoom) + 0.002f;
+            zoom = zoom < want_zoom ? std::min(want_zoom, zoom + step) : std::max(want_zoom, zoom - step);
+        }
+        P::world_zoom.store(zoom, std::memory_order_relaxed);
+    }
     // the pad's layout: an Xbox or PlayStation pad chooses with its bottom face button where the game waits for a
     // choice (the title, the files, a world map, the menus the overlay shows), and plays with the game's layout in a
     // course (its bottom button B: jump, its right one A: jump too)

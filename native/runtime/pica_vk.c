@@ -2086,9 +2086,8 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
         if (!src || c->use_seq > src->use_seq) src = c;
     }
     {   /* PWR_FI_TRACE=1: frame interpolation's pictures, copied here or not (the first 200) */
-        extern int g_fi_replaying; static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
-        if (tr && g_fi_replaying && n < 200) {
-            n++;
+        extern int g_fi_replaying; extern int fi_trace(int *count, int cap); static int n;
+        if (g_fi_replaying && fi_trace(&n, 200)) {
             int any = 0, synced = 0; for (int i = 0; i < nsurf; i++) if (!surfs[i].depth && surfs[i].addr == in) { any++; synced += surfs[i].synced; }
             fprintf(stderr, "fi: transfer %08x -> %08x: %s (targets at that address %d, synced %d)\n", in, out, src ? "on the GPU" : "not on the GPU", any, synced);
         }
@@ -2248,8 +2247,8 @@ static int ensure_pass(void) {
     int cfmt = (int)((R(0x117) >> 16) & 7), dfmt = (int)(R(0x116) & 3);
     if (cfmt > 4) cfmt = 0;
     {   /* PWR_FI_TRACE=1: the targets frame interpolation's runs again draw into (the first 100) */
-        extern int g_fi_replaying; static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
-        if (tr && g_fi_replaying && n < 100) { n++; fprintf(stderr, "fi: pass into %08x (%ux%u, format %d), depth %08x\n", caddr, w, h, cfmt, daddr); }
+        extern int g_fi_replaying; extern int fi_trace(int *count, int cap); static int n;
+        if (g_fi_replaying && fi_trace(&n, 100)) { fprintf(stderr, "fi: pass into %08x (%ux%u, format %d), depth %08x\n", caddr, w, h, cfmt, daddr); }
     }
     if (!caddr || !w || !h) return -1;
     if (recording && cur_c && cur_c->addr == caddr && cur_c->w == w && cur_c->h == h && cur_c->fmt == cfmt &&
@@ -2378,6 +2377,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
        menus' backdrop quads on the bottom screen are left out, and the top screen's world draws (its 240x400
        viewport, depth-tested, not shadows) are squeezed to 16:9 and zoomed in clip space (x runs down the screen) */
     float msx = 1, msy = 1, mox = 0, moy = 0;   /* clip-space scale, then offset (times w) */
+    int ui_draw = 0;   /* the game's interface, placed by pica_top_ui_scale: kept within the HUD's edges (below) */
     if (nl_single()) {
         uint32_t fw = R(0x11E) & 0x7ff, fh = ((R(0x11E) >> 12) & 0x3ff) + 1;
         if (fw == 240 && fh == 320) {
@@ -2411,11 +2411,13 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             }
             if (depth && !shadow) {
                 nl_world_scale(&msx, &msy);
+                nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
                 pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy);   /* the game's interface (pica_sw.c) */
+                ui_draw = 1;
             }
         }
     }
@@ -2590,6 +2592,23 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             if (bx >= (int)cur_c->w) bx = (int)cur_c->w - 1; if (by >= (int)cur_c->h) by = (int)cur_c->h - 1;
             int K = cur_scale;
             rc->sc = (VkRect2D){ { ax * K, ay * K }, { bx >= ax ? (uint32_t)((bx - ax + 1) * K) : 0, by >= ay ? (uint32_t)((by - ay + 1) * K) : 0 } };
+        }
+        if (ui_draw) {   /* the interface within the HUD's edges (the view's, or with "HUD within 16:9" its middle 16:9's): what the
+                            game keeps beside the 3DS's screen stays unseen, as there (the file select's yellow edge, waiting
+                            off the title screen's left, showed in an ultrawide view's margin; 2026-12-05). All of the 3DS's
+                            screen lands within those edges. */
+            float ex = 1.f, ey = 1.f;
+            nl_ui_edges(&ex, &ey);
+            if (ex < 1.f || ey < 1.f) {
+                const float x0 = ((float)vx + (1.f - ex) * vw) * S, x1 = ((float)vx + (1.f + ex) * vw) * S;
+                const float y0 = ((float)vy + (1.f - ey) * vh) * S, y1 = ((float)vy + (1.f + ey) * vh) * S;
+                int32_t sx0 = rc->sc.offset.x, sy0 = rc->sc.offset.y;
+                int32_t sx1 = sx0 + (int32_t)rc->sc.extent.width, sy1 = sy0 + (int32_t)rc->sc.extent.height;
+                if (sx0 < (int32_t)floorf(x0)) sx0 = (int32_t)floorf(x0); if (sx1 > (int32_t)ceilf(x1)) sx1 = (int32_t)ceilf(x1);
+                if (sy0 < (int32_t)floorf(y0)) sy0 = (int32_t)floorf(y0); if (sy1 > (int32_t)ceilf(y1)) sy1 = (int32_t)ceilf(y1);
+                if (sx0 < 0) sx0 = 0; if (sy0 < 0) sy0 = 0;
+                rc->sc = (VkRect2D){ { sx0, sy0 }, { sx1 > sx0 ? (uint32_t)(sx1 - sx0) : 0, sy1 > sy0 ? (uint32_t)(sy1 - sy0) : 0 } };
+            }
         }
         uint32_t kc = R(0x103);
         rc->bc[0] = (kc & 255) / 255.f; rc->bc[1] = (kc >> 8 & 255) / 255.f; rc->bc[2] = (kc >> 16 & 255) / 255.f; rc->bc[3] = (kc >> 24) / 255.f;

@@ -2050,7 +2050,9 @@ static int dump_wanted(void) {   /* 1 when a dump time has come (each once) */
     static const char *list; static int checked, done; static double t0;
     if (!checked) { checked = 1; list = getenv("PWR_HDR_DUMP"); t0 = now_s(); }
     if (!list) return 0;
-    const double t = now_s() - t0; const char *p = list;
+    extern double nl_test_clock(double t0);   /* (PWR_TEST_FROM_LOAD=1: from the quick load, as the test pad) */
+    const double t = nl_test_clock(t0); const char *p = list;
+    if (t < 0) return 0;
     for (int i = 0; *p; i++) {
         char *end; const double at = strtod(p, &end);
         if (end == p) break;
