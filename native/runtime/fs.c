@@ -28,6 +28,8 @@ void nl_romfs_note_read(uint64_t offset, uint64_t length);   /* nl/layered_fs.cp
 #define RES_EXISTS      0xC82044BEu
 #define RES_ARCH_NOT_FOUND 0xC8804464u
 #define RES_UNSUPPORTED 0xE0C04702u
+#define RES_NOT_FORMATTED 0xC8A04554u   /* save data never formatted (GetFormatInfo) */
+static uint32_t fs_priority;           /* SetPriority / GetPriority */
 
 const char *g_romfs_path;          /* the dump */
 uint64_t g_romfs_offset, g_romfs_size; /* its RomFS level-3 image */
@@ -71,10 +73,25 @@ static uint32_t open_archive(uint32_t id, uint32_t ptype, uint32_t psize, uint32
     for (int i = 1; i < MAX_ARCH; i++) if (!archives[i].id) { slot = i; break; }
     if (slot < 0) return RES_UNSUPPORTED;
     Archive *a = &archives[slot]; a->id = id; a->root[0] = 0;
+    if (id == 0x2345678Au && ptype == 2 && psize >= 8) {   /* NCCH: a system title's RomFS, by its title id (binary path) */
+        const uint64_t title = rd32(pptr) | (uint64_t)rd32(pptr + 4) << 32;
+        extern int sysdata_path(const char *name, char *out, size_t n);
+        /* the system data the game opens: the Mii data (Super Mario 3D Land opens it at the start, and stops when it
+           cannot), the NG bad word list; the open-source ones (externals/open_source_archives, sysdata.c's search) */
+        const char *file = title == 0x0004009B00010202ull ? "mii.app.romfs" : title == 0x000400DB00010302ull ? "bad_word_list.app.romfs" : NULL;
+        if (file && sysdata_path(file, a->root, sizeof a->root)) {
+            *handle = (uint64_t)slot;
+            k_trace("fs: OpenArchive NCCH %016llx -> %s", (unsigned long long)title, a->root);
+            return RES_OK;
+        }
+        a->id = 0;
+        fprintf(stderr, "svc: fs: system title %016llx not available\n", (unsigned long long)title);
+        return RES_ARCH_NOT_FOUND;
+    }
     if (id != 3) {
         char sub[512]; fs_path(ptype, psize, pptr, sub, sizeof sub);
         const char *kind = id == 4 ? "savedata" : id == 9 ? "sdmc" : (id == 6 || id == 7) ? "extdata" : NULL;
-        if (!kind) { a->id = 0; fprintf(stderr, "svc: fs: archive id %#x not supported\n", id); return RES_UNSUPPORTED; }
+        if (!kind) { a->id = 0; fprintf(stderr, "svc: fs: archive id %#x (path %s) not supported\n", id, sub); return RES_UNSUPPORTED; }
         snprintf(a->root, sizeof a->root, "%s/%s%s%s", save_root(), kind, sub[0] ? "/" : "", sub);
         mkdirs(a->root);
     }
@@ -91,7 +108,11 @@ static const Service dir_service = { "fs:dir", dir_handle };
 /* open a file in an archive; returns result and a session handle */
 static uint32_t open_file(Archive *a, uint32_t ptype, uint32_t psize, uint32_t pptr, uint32_t flags, uint32_t *out) {
     FsFile *ff = calloc(1, sizeof *ff);
-    if (a->id == 3) {
+    if (a->id == 0x2345678Au) {   /* a system title's RomFS image (open_archive put its file in root); read-only */
+        ff->f = fopen(a->root, "rb");
+        snprintf(ff->path, sizeof ff->path, "%s", a->root);
+        if (!ff->f) { free(ff); return RES_NOT_FOUND; }
+    } else if (a->id == 3) {
         /* SelfNCCH: the binary file path selects RomFS (type 0); other NCCH parts are not needed by the game */
         ff->romfs = 1; ff->ropen = 1;
         if (!g_dump) { free(ff); fprintf(stderr, "svc: fs: cannot open the RomFS in %s\n", g_romfs_path ? g_romfs_path : "(no dump)"); return RES_NOT_FOUND; }
@@ -175,6 +196,33 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
     case 0x817: cmd[0] = HDR(0x817, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;                    /* IsSdmcDetected: no */
     case 0x818: cmd[0] = HDR(0x818, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;                    /* IsSdmcWritable */
     case 0x83F: cmd[0] = HDR(0x83F, 1, 0); cmd[1] = RES_OK; return;
+    case 0x845: {   /* GetFormatInfo(archive, path) -> total size, folders, files, duplicate data: the save data's, as its
+                       FormatSaveData left them (savedata/.format), else "not formatted" and the game formats it */
+        char p[1100]; uint32_t info[4] = {0}; FILE *f;
+        snprintf(p, sizeof p, "%s/savedata/.format", save_root());
+        if (cmd[1] != 4 || !(f = fopen(p, "rb"))) { cmd[0] = HDR(0x845, 1, 0); cmd[1] = RES_NOT_FORMATTED; return; }
+        const size_t got = fread(info, sizeof info, 1, f); fclose(f);
+        cmd[0] = HDR(0x845, 5, 0); cmd[1] = got ? RES_OK : RES_NOT_FORMATTED;
+        cmd[2] = info[0]; cmd[3] = info[1]; cmd[4] = info[2]; cmd[5] = info[3] & 0xFF; return;
+    }
+    case 0x84C: {   /* FormatSaveData(archive, path, block size, folders, files, folder buckets, file buckets, duplicate data):
+                       the save data emptied, its format kept for GetFormatInfo */
+        if (cmd[1] != 4) { fprintf(stderr, "svc: fs: FormatSaveData of archive %#x not supported\n", cmd[1]); cmd[0] = HDR(0x84C, 1, 0); cmd[1] = RES_UNSUPPORTED; return; }
+        char p[1100]; snprintf(p, sizeof p, "%s/savedata", save_root()); mkdirs(p);
+        DIR *d = opendir(p); struct dirent *e;
+        while (d && (e = readdir(d))) {   /* the files the old save had (the game writes no folders in it) */
+            if (e->d_name[0] == '.') continue;
+            char q[1400]; snprintf(q, sizeof q, "%s/%s", p, e->d_name); remove(q);
+        }
+        if (d) closedir(d);
+        const uint32_t info[4] = { cmd[4] * 0x200u, cmd[5], cmd[6], cmd[9] & 0xFF };   /* the size in blocks of 512 bytes */
+        snprintf(p + strlen(p), sizeof p - strlen(p), "/.format");
+        FILE *f = fopen(p, "wb"); if (f) { fwrite(info, sizeof info, 1, f); fclose(f); }
+        fprintf(stderr, "svc: fs: save data formatted (%u blocks, %u folders, %u files)\n", cmd[4], cmd[5], cmd[6]);
+        cmd[0] = HDR(0x84C, 1, 0); cmd[1] = RES_OK; return;
+    }
+    case 0x862: fs_priority = cmd[1]; cmd[0] = HDR(0x862, 1, 0); cmd[1] = RES_OK; return;          /* SetPriority */
+    case 0x863: cmd[0] = HDR(0x863, 2, 0); cmd[1] = RES_OK; cmd[2] = fs_priority; return;          /* GetPriority */
     default:
         fprintf(stderr, "svc: unhandled fs:USER command %08x (replying success)\n", cmd[0]);
         cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK;

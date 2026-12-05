@@ -162,6 +162,8 @@ void SetViewHook(CPU* c) {
 
 // Each VBlank (main.c), on the main thread: find the camera, choose the gain the zoom asks for.
 extern "C" void nl_camera_frame(double now) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     if (cam.supported < 0) {
         cam.supported = Vtable && SetViewFn && SetViewReturn && UpdateFn && ManagerFn ? 1 : 0;
         for (std::size_t i = 0; i < VtableWords.size(); ++i)
@@ -229,6 +231,8 @@ extern "C" void nl_camera_frame(double now) {
 // own current field of view's scale over the draw's, when that lies among the gains of the last frames (the projection
 // lags the fields by a frame or two); otherwise (the game's field of view changing) the gain of two frames before.
 extern "C" float nl_fov_gain(float px) {
+    return 1.f;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     const unsigned frame = g_gsp_top_swaps;
     float g2 = 1.f, lo = 4.f, hi = 1.f; unsigned best = 0; bool any = false;
     for (const auto& h : cam.history) {
@@ -256,6 +260,8 @@ extern "C" float nl_fov_gain(float px) {
 // (#31: the next one was tried whenever the position and the translation differed, and the aim then followed another
 // entity or froze). 0 outside play; PWR_AIM_TRACE=1 logs why, each time the reason changes.
 extern "C" int nl_samus_view(float* h, float* v) {
+    return 0;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     static const bool trace = std::getenv("PWR_AIM_TRACE") != nullptr;
     static const char* last = "";
     const auto result = [](const char* why) {

@@ -1,21 +1,21 @@
-# 3dnewland: Samus Returns on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
+# 3dnewland: Super Mario 3D Land on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
 # the launcher builds from the player's dump (tools/nl/recomp/build_module.py); this program contains none of it.
 #   cmake -S native -B build-native -G Ninja && cmake --build build-native
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "2.5.6")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.1.0")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
 # Discord Rich Presence (runtime/nl/discord.cpp): the project's application on Discord's developer portal (empty: none),
 # and its server's invite (the launcher's Join the Discord button)
-set(NL_DISCORD_APP_ID "1574171696209076305" CACHE STRING "Discord application ID for Rich Presence (empty: no Rich Presence)")
-set(NL_DISCORD_INVITE "https://discord.gg/u5SzfU66ZJ" CACHE STRING "The project's Discord invite (empty: no button)")
+set(NL_DISCORD_APP_ID "" CACHE STRING "Discord application ID for Rich Presence (empty: no Rich Presence)")
+set(NL_DISCORD_INVITE "" CACHE STRING "The project's Discord invite (empty: no button)")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on NL_UPDATE_REPO and makes the log's gist). Empty: the
 # REPORT tab opens the repository's bug report form instead.
-set(NL_REPORT_CLIENT_ID "Iv23li7RlomfomIysbBr" CACHE STRING "GitHub App client ID for the launcher's bug reports (empty: the web form)")
+set(NL_REPORT_CLIENT_ID "" CACHE STRING "GitHub App client ID for the launcher's bug reports (empty: the web form)")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 if(NOT CMAKE_BUILD_TYPE)
@@ -186,11 +186,11 @@ if (NL_OPENGL)
 endif()
 
 set(NL_NATIVE_SOURCES
-  runtime/main.c runtime/kernel.c runtime/services.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
+  runtime/main.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c
-  runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/compositor.cpp runtime/nl/cheats.cpp runtime/nl/gui_assets.cpp runtime/nl/gui_tree.cpp runtime/nl/camera_fov.cpp runtime/nl/draw_lists.cpp runtime/nl/minimap.cpp runtime/nl/glyphs.cpp
+  runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/compositor.cpp runtime/nl/cheats.cpp runtime/nl/gui_assets.cpp runtime/nl/gui_tree.cpp runtime/nl/camera_fov.cpp runtime/nl/draw_lists.cpp runtime/nl/minimap.cpp runtime/nl/glyphs.cpp
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/nl/touch_nav.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
@@ -212,6 +212,11 @@ if (ANDROID)
     target_compile_options(3dnewland PRIVATE -ffp-contract=off)
 else()
     add_executable(3dnewland ${NL_NATIVE_SOURCES})
+    # The open-source 3DS system data (externals/open_source_archives: the Mii data, the bad word list, the system font)
+    # in sysdata/ beside the program, where the packages put them (sysdata.c looks there after the player's user/sysdata/)
+    foreach(f mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs)
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/../externals/open_source_archives/${f} ${CMAKE_BINARY_DIR}/sysdata/${f} COPYONLY)
+    endforeach()
     if (NL_A64 AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # AArch64 Linux: the guest's floating point without fused multiply-adds, as on Android
         target_compile_options(3dnewland PRIVATE -ffp-contract=off)

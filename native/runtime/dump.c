@@ -234,7 +234,7 @@ int dump_ncch(DumpFile *d, uint8_t h[0x200], uint64_t *ncch_offset, int *plain) 
 }
 
 int g_release = NL_USA;
-static const uint64_t programs[NL_RELEASES] = { 0x00040000001BB200ull, 0x00040000001BFB00ull, 0x00040000001BFC00ull };
+static const uint64_t programs[NL_RELEASES] = { 0x0004000000054000ull, 0x0004000000053F00ull, 0x0004000000054100ull };
 int dump_release_of(uint64_t program) {
     for (int r = 0; r < NL_RELEASES; r++) if (programs[r] == program) return r;
     return -1;

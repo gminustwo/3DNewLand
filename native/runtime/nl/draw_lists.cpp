@@ -125,6 +125,8 @@ void DrawHook(CPU* c) {
 } // namespace
 
 extern "C" void nl_draw_lists_install(void) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     // this game's code: the builder's and draw loop's first words, the builder's 300 and 299, its offsets in G and the
     // material word, the draw loop's flag and lists, the render pass's call
     const u32 bl = rd32(BuilderCall);

@@ -499,6 +499,8 @@ static HeapScan heap_scan;
 static_assert(C::LockedValues.size() <= 8, "HeapScan::found");
 
 extern "C" void nl_cheats_frame(double now) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     u32 enabled = C::enabled.load(std::memory_order_relaxed);
     if (rd32(Hook) != HookOriginal && rd32(Hook) != HookTrap) return;   // not this game's code
     if (C::randomizer.load(std::memory_order_relaxed)) enabled &= ~static_cast<u32>(C::FusionSuit);
@@ -612,6 +614,8 @@ extern "C" float nl_item(uint32_t usa_key, const char* name) {
 // missiles), which the caller takes as no change; -1 when it cannot be told (out of play, another version of the game).
 // *morph: 1 in Morph Ball, 0 out of it, -1 when it cannot be told. Main thread, as nl_item.
 extern "C" int nl_samus_beam(int* morph) {
+    return -1;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     constexpr u32 StandingHandle = 0xF0, BallHandle = 0xF4, InPlayHandle = 0xFC;
     static constexpr GameAddr GunComponentVtable{0x6D28C0};   // (static: the lambda below uses it)
     constexpr u32 GunInUseOffset = 0x9C;
@@ -679,6 +683,8 @@ constexpr std::array<u32, 4> RadarSprites = {0x13C, 0x138, 0x134, 0x140};
 }   // namespace
 
 extern "C" int nl_metroid_radar(float rgba[4][4]) {
+    return 0;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     if (radar.object && !(Valid(radar.object + RadarSize) && rd32(radar.object) == RadarVtable)) radar.object = 0;
     if (!radar.object) {
         const auto now = std::chrono::steady_clock::now();
@@ -752,6 +758,8 @@ void EnemyDamageHook(CPU* c) {
 }   // namespace
 
 extern "C" void nl_damage_hooks_install(void) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     // the handlers' push {r4-r11, lr} and mov r4, r0, the method tables' slots holding them, the flags' literal
     const bool ours = PlayerDamage && EnemyDamage && PlayerLifeVtable && EnemyLifeVtable && BossLifeVtable && DifficultyKeepsWord &&
                       rd32(PlayerDamage) == 0xE92D4FF0u && rd32(PlayerDamage + 4) == 0xE1A04000u &&

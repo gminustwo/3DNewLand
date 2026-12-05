@@ -981,7 +981,7 @@ int main(int argc, char **argv) {
     if (load_dump(dump)) return 1;
     fps = g_fps = set_frame_rate(fps);
     video_set_fps(fps);
-    { extern uint32_t g_k_limiter_lr; g_k_limiter_lr = nl_addr(0x156498); }   /* the frame limiter's svcSleepThread returns there (the load line) */
+    { extern uint32_t g_k_limiter_lr; g_k_limiter_lr = 0; }   /* the frame limiter's svcSleepThread return address (the load line): not found yet in this game */
     nl_apply_patches();
     if (!exists(module)) { fprintf(stderr, "native: no recompiled code at %s: build it in the launcher (Native code)\n", module); return 1; }
 #ifdef __ANDROID__
@@ -994,7 +994,8 @@ int main(int argc, char **argv) {
         free(g_code_orig); free(g_code_mod); g_code_orig = g_code_mod = NULL;
     }
     nl_textures_start();
-    { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }   /* command lists copied as the game queues them (gsp.c) */
+    { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }
+    { extern void nl_gx_trace_install(void); nl_gx_trace_install(); }   /* PWR_NL_GXQ_TRACE (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
     nl_overlay_start(video_fullscreen(), video_resolution(), video_vsync(), g_mute ? 0 : volume, video_aniso(), video_filter_fsr(),
