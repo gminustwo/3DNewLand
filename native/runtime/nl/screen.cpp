@@ -352,11 +352,14 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
     if (item && !item_was) {
         ring_until = now + 0.12;
         if (turn_dir) lift_until = now + 0.05;
-        std::fprintf(stderr, "[input] stocked item (Select: a touch on its ring)\n");
+        static int told;   // (the log: the first 20)
+        if (told < 20 && ++told) std::fprintf(stderr, "[input] stocked item (Select: a touch on its ring)%s\n", told == 20 ? "; no more of these" : "");
     }
     item_was = item;
     if (dir != turn_dir) {
-        if (dir) std::fprintf(stderr, "[input] camera turn %s (its arrow held)\n", dir > 0 ? "right" : "left");
+        static int told;   // (the log: the first 10 turns)
+        if (dir && told < 10 && ++told)
+            std::fprintf(stderr, "[input] camera turn %s (its arrow held)%s\n", dir > 0 ? "right" : "left", told == 10 ? "; no more of these" : "");
         if (dir && turn_dir) lift_until = now + 0.05;
         turn_dir = dir;
     }
