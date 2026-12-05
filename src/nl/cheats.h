@@ -34,6 +34,7 @@ enum Flag : u32 {
     InfiniteAeion = 1 << 5,    ///< Aeion kept full
     HardMode = 1 << 6,   ///< The difficulty list (Normal, Hard) for a new file and every New Game
     StopTimer = 1 << 7,  ///< 3DNewLand: a course's timer stands still (nl/screen.cpp's hook on the game's time step)
+    InfiniteLives = 1 << 8,   ///< 3DNewLand: no life is lost (nl/screen.cpp's hook on the game's life step)
 };
 
 /// The flags chosen by the player.

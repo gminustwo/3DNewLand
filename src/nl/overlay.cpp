@@ -446,6 +446,7 @@ void PlayerSettings::Load(const QString& path) {
     fusion_suit = file.value(QStringLiteral("fusion_suit"), fusion_suit).toBool();
     infinite_energy = file.value(QStringLiteral("infinite_energy"), infinite_energy).toBool();
     stop_timer = file.value(QStringLiteral("stop_timer"), stop_timer).toBool();
+    infinite_lives = file.value(QStringLiteral("infinite_lives"), infinite_lives).toBool();
     infinite_missiles = file.value(QStringLiteral("infinite_missiles"), infinite_missiles).toBool();
     infinite_aeion = file.value(QStringLiteral("infinite_aeion"), infinite_aeion).toBool();
 }
@@ -489,6 +490,7 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("fusion_suit"), fusion_suit);
     file.setValue(QStringLiteral("infinite_energy"), infinite_energy);
     file.setValue(QStringLiteral("stop_timer"), stop_timer);
+    file.setValue(QStringLiteral("infinite_lives"), infinite_lives);
     file.setValue(QStringLiteral("infinite_missiles"), infinite_missiles);
     file.setValue(QStringLiteral("infinite_aeion"), infinite_aeion);
 }
@@ -549,7 +551,8 @@ void PlayerSettings::Publish() const {
                       (s.infinite_energy ? Cheats::InfiniteEnergy : 0u) |
                       (s.infinite_missiles ? Cheats::InfiniteMissiles : 0u) |
                       (s.infinite_aeion ? Cheats::InfiniteAeion : 0u) |
-                      (s.stop_timer ? Cheats::StopTimer : 0u);
+                      (s.stop_timer ? Cheats::StopTimer : 0u) |
+                      (s.infinite_lives ? Cheats::InfiniteLives : 0u);
     Cheats::damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices, s.damage_taken);
     Cheats::damage_dealt = Cheats::DamageChoice(Cheats::DamageDealtChoices, s.damage_dealt);
 }
@@ -1982,10 +1985,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("Cheats", 6)) {
+            row("Infinite lives");
+            player_changed |= OnOff("##lives", &p.infinite_lives);
+            default_focus();
+            Note("Mario loses no life when he falls, is hit or runs out of time: the count stays where it is.");
             row("Stop the timer");
             player_changed |= OnOff("##stoptimer", &p.stop_timer);
-            default_focus();
-            Note("A course's timer stands still while this is on: it neither runs down nor runs out. Off by default.");
+            Note("A course's timer stands still while this is on: it neither runs down nor runs out.");
             end_tab_item();
         }
         if (l.report_tab && tab_item("Report", 7)) {

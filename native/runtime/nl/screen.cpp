@@ -334,16 +334,49 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
 
 
 // ---- Super Mario 3D Land's cheats ----
-// Stop the timer (Cheats::StopTimer): the game takes time off a course's timer through one function (0x176a98: the
-// amount in r0; the timer is its course object's +0x18, in 22nds of a second, the time gone by at +0x1c), each frame:
-// on its entry the amount becomes 0. Installed only when the code there is the game's (push {r4, lr}; mov r4, r0).
+// Both hook the function the game changes a value through, found with the test tools (state.c PWR_NL_MEMSCAN, dispatch.cpp
+// PWR_NL_WATCH). Installed only when the code there is the game's.
+// - Stop the timer (Cheats::StopTimer): time is taken off a course's timer by 0x176a98, the amount in r0 (the timer is
+//   its course object's +0x18, in 22nds of a second; the time gone by at +0x1c), each frame: on its entry the amount
+//   becomes 0.
+// - Infinite lives (Cheats::InfiniteLives): a life is taken by 0x138c38, which decrements the current player's record
+//   +0x3e (16 bits; 0x138c7c adds). On its entry the record gets a life more, which the decrement then takes back. The
+//   record: the game's root (*0x28e68c's word, then +0x14, +0x1c, +0x90: 0x28e680, 0x28e670), +0x1b0, +0x20 (0x2913c4):
+//   P, and P+4's records, 96 bytes each, the one P+8 names (0x25bb48).
+namespace {
+uint32_t Deref(uint32_t a) { return a >= 0x00100000u && a < 0x20000000u ? rd32(a) : 0; }
+uint32_t PlayerRecord() {
+    uint32_t r = Deref(Deref(0x28e68c));
+    for (uint32_t off : {0x14u, 0x1cu, 0x90u, 0x1b0u, 0x20u}) {
+        if (!r) return 0;
+        r = Deref(r + off);
+    }
+    if (!r) return 0;
+    const uint32_t records = Deref(r + 4), index = Deref(r + 8);
+    return records && index < 8 ? records + index * 96 : 0;
+}
+}  // namespace
 extern "C" void nl_sm3dl_cheats_install(void) {
-    constexpr uint32_t TakeTime = 0x176a98;
+    constexpr uint32_t TakeTime = 0x176a98, TakeLife = 0x138c38;
     if (rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u) {
         std::fprintf(stderr, "[cheats] the timer's code is not where it was expected: Stop the timer is off\n");
+    } else {
+        rt_add_call_hook(TakeTime, [](CPU* c) {
+            if (NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::StopTimer) c->r[0] = 0;
+        });
+    }
+    // push {r4, lr}; ...; ldrsh r1, [r0, #0x3e]; the root's code: ldr r0, [pc, #4]; ldr r0, [r0]; ldr r0, [r0, #0x14]
+    if (rd32(TakeLife) != 0xE92D4010u || rd32(TakeLife + 0x14) != 0xE1D013FEu || rd32(0x28e680) != 0xE59F0004u ||
+        rd32(0x28e670) != 0xE5900014u) {
+        std::fprintf(stderr, "[cheats] the lives' code is not where it was expected: Infinite lives is off\n");
         return;
     }
-    rt_add_call_hook(TakeTime, [](CPU* c) {
-        if (NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::StopTimer) c->r[0] = 0;
+    rt_add_call_hook(TakeLife, [](CPU*) {
+        if (!(NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::InfiniteLives)) return;
+        const uint32_t record = PlayerRecord();
+        if (!record) return;
+        const int lives = static_cast<int16_t>(rd16(record + 0x3e));
+        wr16(record + 0x3e, static_cast<uint16_t>(lives + 1));
+        std::fprintf(stderr, "[cheats] a life kept (%d lives, record %08x)\n", lives, record);
     });
 }

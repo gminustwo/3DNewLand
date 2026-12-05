@@ -73,6 +73,7 @@ void PlayerSettings::Load(const std::string& path) {
     flag("fusion_suit", fusion_suit);
     flag("infinite_energy", infinite_energy);
     flag("stop_timer", stop_timer);
+    flag("infinite_lives", infinite_lives);
     flag("infinite_missiles", infinite_missiles);
     flag("infinite_aeion", infinite_aeion);
     damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices,
@@ -143,6 +144,7 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("fusion_suit", fusion_suit);
     flag("infinite_energy", infinite_energy);
     flag("stop_timer", stop_timer);
+    flag("infinite_lives", infinite_lives);
     flag("infinite_missiles", infinite_missiles);
     flag("infinite_aeion", infinite_aeion);
     number("damage_taken", damage_taken);
