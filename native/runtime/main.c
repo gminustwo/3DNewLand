@@ -1048,7 +1048,8 @@ int main(int argc, char **argv) {
         nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
         nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
         pt3 = now_s();
-        if (fi_enabled()) {   /* frame interpolation: the picture for this moment, made by the GX worker (gsp.c) */
+        if (fi_enabled() && !video_stereo()) {   /* frame interpolation: the picture for this moment, made by the GX worker
+                                                   (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
             stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
             const double t = fi_moment();
             /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up) */

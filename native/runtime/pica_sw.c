@@ -1038,15 +1038,19 @@ int pica_top_ui(void) {
     return !((R(0x080) & 1) && tex >= 0x18000000u && tex < 0x18600000u);   /* not a copy of a render target (VRAM) */
 }
 void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy) {
-    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;   /* clip x runs down the screen, y across (the top screen is turned) */
+    /* its box on the screen (x/w, y/w: Super Mario 3D Land draws its HUD through a perspective camera, w about 290, for
+       the stereoscopic 3D's depth); clip x runs down the screen, y across (the top screen is turned). Its vertices at one
+       depth (w within 15%): a draw whose w varies (the sky, an effect without depth test) is not the interface. */
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, w0 = 1e30f, w1 = 0.f;
     for (uint32_t i = 0; i < count; i++) {
         const Vtx *v = &shaded[slots[i]];
-        if (fabsf(v->pos.w - 1.f) > 1e-3f) return;   /* in perspective */
-        const float x = v->pos.x, y = v->pos.y;
+        if (!(v->pos.w > 1e-6f)) return;
+        const float x = v->pos.x / v->pos.w, y = v->pos.y / v->pos.w;
         if (x < x0) x0 = x; if (x > x1) x1 = x;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w;
     }
-    if (!count || (y0 <= -.98f && y1 >= .98f)) return;
+    if (!count || w1 > w0 * 1.15f || (y0 <= -.98f && y1 >= .98f)) return;
     float sx, sy;
     nl_ui_scale(&sx, &sy);
     /* the edges the HUD keeps to (clip units from the middle): the view's, or with "HUD within 16:9" its middle 16:9's */
@@ -1056,6 +1060,9 @@ void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count,
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
+    static int dbg = -1, told;
+    if (dbg < 0) dbg = getenv("PWR_NL_UIDBG") != NULL;
+    if (dbg && told < 40) { told++; fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f\n", x0, x1, y0, y1, sx, sy, ex, ey, *mox, *moy); }
 }
 static void job_raster(int id, int n) {
     for (size_t i = 0; i < ntris; i++) raster(&tris[3 * i], &tris[3 * i + 1], &tris[3 * i + 2], id, n);
