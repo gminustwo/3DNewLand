@@ -4,6 +4,9 @@
  * The list is padded so every command starts 8-byte aligned. Draws are triggered by writes to 0x22E (DrawArrays)
  * and 0x22F (DrawElements). Upload ports and draws are handed to the software pipeline in pica_sw.c. */
 #include "pica_int.h"
+#include "state.h"
+#include "nl/nl.h"
+#include <math.h>
 #include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -22,8 +25,29 @@ static pthread_mutex_t P = PTHREAD_MUTEX_INITIALIZER;
 
 static FILE *dump_f; static long dump_list = -1;
 
+/* PWR_NL_ORDER=<after s>[,<transfers>] (a test): from that run time on, the draws (runs of them by target and size) and
+   the display transfers, for that many transfers (default 9) */
+static int order_left = -2; static double order_at, order_t0;
+static uint32_t order_fb, order_dims, order_run;
+static int order_on(void) {
+    if (order_left == -2) { const char *e = getenv("PWR_NL_ORDER"); order_left = -1;
+        if (e) { order_at = atof(e); const char *c = strchr(e, ','); order_left = c ? atoi(c + 1) : 9; struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); order_t0 = ts.tv_sec + ts.tv_nsec * 1e-9; } }
+    if (order_left <= 0) return 0;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9 - order_t0 >= order_at;
+}
+static void order_flush(void) {
+    if (order_run) fprintf(stderr, "order: %u draws into %08x %ux%u\n", order_run, order_fb, order_dims & 0x7ff, ((order_dims >> 12) & 0x3ff) + 1);
+    order_run = 0;
+}
+static void pica_order_draw(void);
+static void pica_overlay_draw_note(void);
+/* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
+static int overlay_replaying;
+int pica_overlay_replaying(void) { return overlay_replaying; }
 static int jump_req = -1;   /* write_reg: the list jumps to command buffer 0 or 1 (0x23C, 0x23D) */
 static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
+    { extern void pica_overlay_rec(uint32_t id, uint32_t value, uint32_t mask); pica_overlay_rec(id, value, mask); }
     if (dump_f) fprintf(dump_f, "%03x %08x %x\n", id, value, mask);
     {   /* PWR_PICA_REGLOG=<hex reg>[,<hex reg>...]: log every write to those registers with the list number */
         static long rl[8]; static int nrl = -1;
@@ -57,6 +81,8 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
         uint32_t s0e0 = regs[0x0E0], s0e1 = regs[0x0E1], s105 = regs[0x105], s106 = regs[0x106];
         if (tfog && (regs[0x107] & 1)) { regs[0x0E0] = (regs[0x0E0] & ~7u) | 5; regs[0x0E1] = 0x0000ff; }   /* depth-tested (3D) draws only */
         if (tst) { regs[0x105] = 1 | 2 << 4 | 0xffu << 8 | 0u << 16 | 0xffu << 24; regs[0x106] = 3u << 8; }
+        pica_order_draw();
+        pica_overlay_draw_note();
         n_draws++; pica_sw_draw(id == 0x22F);
         if (tfog || tst) { regs[0x0E0] = s0e0; regs[0x0E1] = s0e1; regs[0x105] = s105; regs[0x106] = s106; }
     }
@@ -134,6 +160,262 @@ void pica_logic_op_unsupported(uint32_t op) {
     if (op < 16 && !(told >> op & 1)) { told |= 1u << op; fprintf(stderr, "pica: logic op %u drawn as Copy\n", op); }
 }
 
-/* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
-static int overlay_replaying;
-int pica_overlay_replaying(void) { return overlay_replaying; }
+static void pica_order_draw(void) {
+    if (!order_on()) return;
+    const uint32_t fb = pa_to_va((regs[0x11D] & 0x0fffffffu) << 3), dims = regs[0x11E];
+    if (fb != order_fb || dims != order_dims) { order_flush(); order_fb = fb; order_dims = dims; }
+    order_run++;
+}
+/* gsp.c: each display transfer, before it runs */
+void pica_order_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim) {
+    pthread_mutex_lock(&P);
+    if (order_on()) {
+        order_flush();
+        fprintf(stderr, "order: transfer %08x %ux%u -> %08x %ux%u\n", in, in_dim & 0xffff, in_dim >> 16, out, out_dim & 0xffff, out_dim >> 16);
+        order_left--;
+    }
+    pthread_mutex_unlock(&P);
+}
+
+/* float -> float24 (1.7.16, as f24 reads it) */
+static uint32_t to_f24(float f) {
+    uint32_t b; memcpy(&b, &f, 4);
+    uint32_t sign = b >> 31, e = (b >> 23) & 0xff, m = (b >> 7) & 0xffff;
+    if (e == 0 || (int)e - 64 <= 0) return sign << 23;
+    if ((int)e - 64 >= 0x7f) return sign << 23 | 0x7fu << 16;
+    return sign << 23 | (e - 64) << 16 | m;
+}
+
+/* ---- the touch screen's menus on the top screen, by the game's own draws ----
+   Super Mario 3D Land draws each frame's two eyes of the top screen into one color buffer (240 x 400, VRAM), each sent to
+   its framebuffer by a DisplayTransfer, then the touch screen into the last 320 lines of the same buffer, sent out by a
+   transfer of 240 x 320 (its input 80 lines in). Its menus there (the first start's notices, the title's prompt, the
+   file select, dialogs) exist only there, and the touch screen is never shown: the register writes of its draws (from the
+   last top-screen transfer to its own) are kept, and while screen.cpp wants a menu (nl_overlay_wanted), drawn again by the
+   same draws, with the game's textures and text at the renderer's resolution, into the top screen's buffer just before
+   its next (left eye's) transfer: each placed by its viewport and scissor (scaled about the screen's middle, at its own
+   shape in the view's aspect), over a dimmed picture of the game. A draw across the whole touch screen (its backdrop) is
+   left out (pica_overlay_skip). The PICA state is put back afterwards (pica_state_save / pica_state_load), so the game's
+   next lists find it as they left it. One frame late: the touch screen is drawn after the top screen. Nothing of the touch
+   screen's picture (its pixels or its framebuffer) is ever shown. */
+typedef struct { uint16_t id; uint8_t mask; uint32_t value; } RecWrite;
+static RecWrite *rec_cur, *rec_ready;
+static size_t rec_n, rec_cap, rec_ready_n, rec_ready_cap;
+static int rec_on, rec_draws, rec_ready_draws;
+static uint32_t rec_base_rows, rec_ready_base_rows;   /* the touch screen's first line in the buffer (80) */
+static uint32_t top_fb[5], top_fb_ok;                  /* the top screen's 0x116, 0x117, 0x11C, 0x11D, 0x11E at its last draw */
+static int last_was_bottom = 1;                        /* the last transfer was the touch screen's: the next top one is a left eye */
+static float ov_sx = 1.f, ov_sy = 1.f, ov_x0, ov_y0;   /* the placement in use while replaying */
+static void rec_push(uint32_t id, uint32_t value, uint32_t mask) {
+    if (rec_n == rec_cap) {
+        size_t cap = rec_cap ? rec_cap * 2 : 16384;
+        if (cap > (1u << 22)) { rec_on = 0; return; }   /* far more than a menu draws */
+        RecWrite *p = realloc(rec_cur, cap * sizeof *p); if (!p) { rec_on = 0; return; }
+        rec_cur = p; rec_cap = cap;
+    }
+    rec_cur[rec_n++] = (RecWrite){ (uint16_t)id, (uint8_t)mask, value };
+}
+/* The touch screen's frame told by its textures: each draw's texture 0 (its first level's bytes, size and format) as a
+   key (FNV-1a), the frame's keys kept (at most 64); screen.cpp decides from them which screen it is (nl_overlay_frame).
+   Content, not addresses: the same for every player and session. PWR_NL_OVSIG=1 logs a frame's keys when they change. */
+static uint32_t sig_cur[64], sig_ready[64]; static int sig_cur_n, sig_ready_n;
+static uint32_t tex_key(void) {
+    if (!(regs[0x080] & 1)) return 0;
+    static const uint8_t bits[16] = { 32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 0, 0 };
+    const uint32_t dim = regs[0x082], w = dim >> 16 & 0x7ff, h = dim & 0x7ff, fmt = regs[0x08E] & 15;
+    uint32_t size = w * h * bits[fmt] / 8;
+    if (!size) return 0;
+    if (size > 0x10000u) size = 0x10000u;
+    const uint32_t va = pa_to_va((regs[0x085] & 0x0fffffffu) << 3);
+    if (!va || va < 0x00100000u) return 0;
+    uint32_t hsh = 2166136261u ^ (w << 20 | h << 8 | fmt);
+    const uint8_t *p = g_mem + va;
+    for (uint32_t i = 0; i < size; i += 4) { uint32_t v; memcpy(&v, p + i, 4); hsh = (hsh ^ v) * 16777619u; }
+    return hsh ? hsh : 1;
+}
+static void pica_overlay_draw_note(void) {
+    if (overlay_replaying) return;
+    if (rec_on && sig_cur_n < 64) {
+        const uint32_t k = tex_key();
+        int seen = 0;
+        for (int i = 0; i < sig_cur_n; i++) seen |= sig_cur[i] == k;
+        if (k && !seen) sig_cur[sig_cur_n++] = k;
+    }
+    const uint32_t fh = ((regs[0x11E] >> 12) & 0x3ff) + 1, fw = regs[0x11E] & 0x7ff;
+    if (fw == 240 && fh == 400 && !rec_on) { top_fb[0] = regs[0x116]; top_fb[1] = regs[0x117]; top_fb[2] = regs[0x11C]; top_fb[3] = regs[0x11D]; top_fb[4] = regs[0x11E]; top_fb_ok = 1; }
+    if (rec_on) rec_draws++;
+}
+/* the touch screen's viewport and scissor registers placed in the top screen: scaled by ov_sx across the 240 and ov_sy
+   along the 400 and offset by (ov_x0, ov_y0). (Its viewport starts at 0: the PICA's buffers run bottom-up, so its 320
+   lines are the buffer's last, where the transfer reads them.) */
+static uint32_t overlay_reg(uint32_t id, uint32_t v) {
+    switch (id) {
+    case 0x041: return to_f24(f24(v) * ov_sx);
+    case 0x043: return to_f24(f24(v) * ov_sy);
+    case 0x068: case 0x066: case 0x067: {
+        int x = (int)(v & 0x3ff), y = (int)(v >> 16 & 0x3ff);
+        if (id == 0x068) { if (x & 0x200) x -= 0x400; if (y & 0x200) y -= 0x400; }
+        x = (int)lroundf(ov_x0 + (float)x * ov_sx); y = (int)lroundf(ov_y0 + (float)y * ov_sy);
+        if (id != 0x068) { if (x < 0) x = 0; if (y < 0) y = 0; if (x > 0x3ff) x = 0x3ff; if (y > 0x3ff) y = 0x3ff; }
+        return (v & ~0x03ff03ffu) | ((uint32_t)y & 0x3ff) << 16 | ((uint32_t)x & 0x3ff);
+    }
+    default: return v;
+    }
+}
+/* four f24 components in the attribute port's three words (as pica_sw.c's unpack_f24x4 reads them) */
+static void put_f24x4(float x, float y, float z, float w) {
+    const uint32_t X = to_f24(x), Y = to_f24(y), Z = to_f24(z), W = to_f24(w);
+    write_reg(0x233, W << 8 | Z >> 16, 0xf);
+    write_reg(0x234, (Z & 0xffff) << 16 | Y >> 8, 0xf);
+    write_reg(0x235, (Y & 0xff) << 24 | X, 0xf);
+}
+/* A rectangle of one color blended over the top screen (r: x0, y0, x1, y1 in its color buffer, 240 x 400): a shader of two
+   moves at the end of the program memory, immediate-mode vertices, the primary color through the combiner, alpha
+   blending, no textures, depth or culling (recomp-force's overlay card) */
+static void overlay_card(const float r[4], const float c[4]) {
+    if (!(c[3] > 0.f) || r[2] <= r[0] || r[3] <= r[1]) return;
+    static const uint32_t prog[3] = { 0x4C00007Fu,    /* mov o0, v0 */
+                                      0x4C20107Fu,    /* mov o1, v1 */
+                                      0x88000000u };  /* end */
+    write_reg(0x2CB, 4090, 0xf); for (int i = 0; i < 3; i++) write_reg(0x2CC, prog[i], 0xf);
+    write_reg(0x2D5, 127, 0xf); write_reg(0x2D6, 0x0006C36Fu, 0xf);
+    write_reg(0x2BA, 0x7FFF0000u | 4090, 0xf);
+    write_reg(0x2B9, 0xA0000001u, 0xf); write_reg(0x2BB, 0x76543210u, 0xf); write_reg(0x2BC, 0xFEDCBA98u, 0xf);
+    write_reg(0x242, 1, 0xf); write_reg(0x201, 0xFFu, 0xf); write_reg(0x202, 0x10000000u, 0xf);
+    write_reg(0x04F, 2, 0xf); write_reg(0x050, 0x03020100u, 0xf); write_reg(0x051, 0x0B0A0908u, 0xf);
+    for (uint32_t i = 0x052; i <= 0x056; i++) write_reg(i, 0x1F1F1F1Fu, 0xf);
+    write_reg(0x2BD, 3, 0xf); write_reg(0x229, 0, 0xf);
+    write_reg(0x041, to_f24(120.f), 0xf); write_reg(0x043, to_f24(200.f), 0xf); write_reg(0x068, 0, 0xf); write_reg(0x065, 0, 0xf);
+    write_reg(0x04D, to_f24(-1.f), 0xf); write_reg(0x04E, 0, 0xf);
+    write_reg(0x040, 0, 0xf); write_reg(0x080, 0, 0xf); write_reg(0x08F, 0, 0xf); write_reg(0x0E0, 0, 0xf);
+    static const uint16_t tev[6] = { 0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8 };
+    for (int t = 0; t < 6; t++) {   /* stage 0: the primary color; the others pass it on */
+        write_reg(tev[t], t ? 0x000F000Fu : 0, 0xf); write_reg(tev[t] + 1, 0, 0xf); write_reg(tev[t] + 2, 0, 0xf);
+        write_reg(tev[t] + 3, 0, 0xf); write_reg(tev[t] + 4, 0, 0xf);
+    }
+    write_reg(0x100, 0x00E40100u, 0xf); write_reg(0x101, 0x01760000u, 0xf);   /* src alpha, 1 - src alpha */
+    write_reg(0x104, 0, 0xf); write_reg(0x105, 0, 0xf); write_reg(0x107, 0x00000F00u, 0xf);
+    write_reg(0x112, 0xF, 0xf); write_reg(0x113, 0xF, 0xf); write_reg(0x114, 0, 0xf); write_reg(0x115, 0, 0xf);
+    write_reg(0x25E, regs[0x25E] & ~0x300u, 0xf);   /* a triangle list */
+    const float x0 = r[0] / 120.f - 1.f, y0 = r[1] / 200.f - 1.f, x1 = r[2] / 120.f - 1.f, y1 = r[3] / 200.f - 1.f;
+    const float vx[6] = { x0, x1, x1, x0, x1, x0 }, vy[6] = { y0, y0, y1, y0, y1, y1 };
+    write_reg(0x232, 0xF, 0xf);
+    for (int i = 0; i < 6; i++) { put_f24x4(vx[i], vy[i], 0.f, 1.f); put_f24x4(c[0], c[1], c[2], c[3]); }
+    write_reg(0x245, 1, 0xf);   /* back to configuration: the vertices are drawn */
+    write_reg(0x245, 0, 0xf);
+}
+/* pica_vk.c / pica_gl.c / pica_sw.c (while replaying): a draw across the whole touch screen is its backdrop, left out. The
+   box is the draw's, in its own clip space (before the viewport places it). */
+static int overlay_card_drawing;   /* the cards are the port's own, never left out */
+int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) {
+    if (!overlay_replaying || overlay_card_drawing || !shaded) return 0;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; i < count; i++) {
+        const Vtx *v = &shaded[slots[i]];
+        if (v->pos.w <= 1e-6f) return 0;
+        const float x = v->pos.x / v->pos.w, y = v->pos.y / v->pos.w;
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return count && x0 <= -.97f && x1 >= .97f && y0 <= -.97f && y1 >= .97f;
+}
+static void overlay_replay(void) {
+    float place[4], dim, sx, sy;   /* where the touch screen goes in the top screen's buffer (x0, y0 across, along), scale */
+    if (!nl_overlay_place(place, &dim)) return;
+    SBuf saved = { 0 };
+    pica_state_save(&saved);
+    overlay_replaying = 1;
+    static const uint16_t fbr[5] = { 0x116, 0x117, 0x11C, 0x11D, 0x11E };
+    for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
+    {   /* the game behind dimmed */
+        const float all[4] = { 0.f, 0.f, 240.f, 400.f }, c[4] = { 0.f, 0.f, 0.f, dim };
+        overlay_card_drawing = 1; overlay_card(all, c); overlay_card_drawing = 0;
+    }
+    {   /* the card's shader and settings undone: the touch screen's lists set only what they change */
+        SRd r = { saved.p, saved.n, 0, 0 };
+        pica_state_load(&r);
+        for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
+    }
+    sx = place[2]; sy = place[3];
+    ov_sx = sx; ov_sy = sy; ov_x0 = place[0]; ov_y0 = place[1];
+    /* its viewport and scissor as its lists set them; written, placed, at each draw */
+    uint32_t L041 = 0x45e000, L043 = 0x464000, L068 = 0, L065 = regs[0x065], L066 = regs[0x066], L067 = regs[0x067];
+    for (size_t i = 0; i < rec_ready_n; i++) {
+        const RecWrite *w = &rec_ready[i];
+        const uint32_t id = w->id, m = w->mask;
+        if (id >= 0x110 && id <= 0x11F) continue;   /* the top screen's color and depth buffers stay (and no flushes) */
+        const uint32_t M = (m & 1 ? 0xffu : 0) | (m & 2 ? 0xff00u : 0) | (m & 4 ? 0xff0000u : 0) | (m & 8 ? 0xff000000u : 0);
+        if (id == 0x041) { L041 = (L041 & ~M) | (w->value & M); continue; }
+        if (id == 0x043) { L043 = (L043 & ~M) | (w->value & M); continue; }
+        if (id == 0x068) { L068 = (L068 & ~M) | (w->value & M); continue; }
+        if (id == 0x065) { L065 = (L065 & ~M) | (w->value & M); continue; }
+        if (id == 0x066) { L066 = (L066 & ~M) | (w->value & M); continue; }
+        if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
+        if ((id == 0x22E || id == 0x22F) && (w->value & 1)) {
+            static int tr = -1, told; if (tr < 0) tr = getenv("PWR_NL_OVTRACE") != NULL;
+            if (tr && told < 12) { told++; fprintf(stderr, "ovtrace: draw vp %.1f x %.1f off %08x scissor %08x %08x %08x -> vp %.1f x %.1f off %08x (base %u, place %.1f %.1f %.3f %.3f)\n",
+                                                f24(L041), f24(L043), L068, L065, L066, L067, f24(overlay_reg(0x041, L041)), f24(overlay_reg(0x043, L043)), overlay_reg(0x068, L068),
+                                                rec_ready_base_rows, ov_x0, ov_y0, ov_sx, ov_sy); }
+            write_reg(0x041, overlay_reg(0x041, L041), 0xf);
+            write_reg(0x043, overlay_reg(0x043, L043), 0xf);
+            write_reg(0x068, overlay_reg(0x068, L068), 0xf);
+            write_reg(0x065, L065, 0xf);
+            write_reg(0x066, overlay_reg(0x066, L066), 0xf);
+            write_reg(0x067, overlay_reg(0x067, L067), 0xf);
+        }
+        write_reg(id, w->value, m);
+    }
+    pica_sw_imm_flush();
+    overlay_replaying = 0;
+    SRd r = { saved.p, saved.n, 0, 0 };
+    pica_state_load(&r);
+    free(saved.p);
+}
+/* gsp.c: a DisplayTransfer from the color buffer at in (in_dim, out_dim: height << 16 | width), before it runs: a top
+   screen's (240 x 400 out) or the touch screen's (240 x 320 out, its input the buffer's last 320 lines) */
+void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
+    const uint32_t w = out_dim & 0xffff, h = out_dim >> 16;
+    if ((in_dim & 0xffff) != 240 || w != 240 || (h != 400 && h != 320)) return;
+    pthread_mutex_lock(&P);
+    if (h == 400) {   /* a top screen (an eye): the touch screen's last frame drawn into the left eye's, then its next kept */
+        const uint32_t cb = pa_to_va((top_fb[3] & 0x0fffffffu) << 3);
+        const int left_eye = last_was_bottom;
+        int shown = 0;
+        if (left_eye && top_fb_ok && cb == in && rec_ready_n && rec_ready_draws && nl_overlay_wanted()) {
+            overlay_replay();
+            if (pica_vk_enabled()) pica_vk_flush();
+            shown = 1;
+        }
+        if (left_eye) nl_overlay_menu_set(shown);
+        last_was_bottom = 0;
+        rec_on = 1; rec_n = 0; rec_draws = 0;   /* the touch screen's writes come next (after the right eye's, if any) */
+        sig_cur_n = 0;
+    } else {   /* the touch screen: its writes since the last top transfer are its frame */
+        if (rec_on && rec_draws) {
+            RecWrite *t = rec_ready; size_t tc = rec_ready_cap;
+            rec_ready = rec_cur; rec_ready_cap = rec_cap; rec_ready_n = rec_n; rec_ready_draws = rec_draws;
+            rec_cur = t; rec_cap = tc;
+            rec_ready_base_rows = top_fb_ok ? (in - pa_to_va((top_fb[3] & 0x0fffffffu) << 3)) / (240u * 4u) : 80u;
+            if (rec_ready_base_rows > 400) rec_ready_base_rows = 80;
+            /* its textures' keys: logged when they change (PWR_NL_OVSIG), handed to screen.cpp */
+            static int log = -1; if (log < 0) log = getenv("PWR_NL_OVSIG") != NULL;
+            int same = sig_cur_n == sig_ready_n;
+            for (int i = 0; same && i < sig_cur_n; i++) { int f = 0; for (int j = 0; j < sig_ready_n; j++) f |= sig_cur[i] == sig_ready[j]; same = f; }
+            if (log && !same) {
+                fprintf(stderr, "ovsig: %d draws, %d textures:", rec_draws, sig_cur_n);
+                for (int i = 0; i < sig_cur_n; i++) fprintf(stderr, " %08x", sig_cur[i]);
+                fprintf(stderr, "\n");
+            }
+            memcpy(sig_ready, sig_cur, sizeof sig_cur); sig_ready_n = sig_cur_n;
+            nl_overlay_textures(sig_ready, sig_ready_n);
+        }
+        sig_cur_n = 0;
+        rec_on = 0; rec_n = 0; rec_draws = 0;
+        last_was_bottom = 1;
+    }
+    pthread_mutex_unlock(&P);
+}
+
+void pica_overlay_rec(uint32_t id, uint32_t value, uint32_t mask) {
+    if (rec_on && !overlay_replaying && (id < 0x238 || id > 0x23D)) rec_push(id, value, mask);   /* (jumps are followed: their targets' writes come in order) */
+}

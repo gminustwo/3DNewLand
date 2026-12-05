@@ -2390,6 +2390,8 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             }
         }
     }
+    { extern int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count);
+      if (pica_overlay_skip(vcache, vlist_slot, nvlist)) return; }   /* the touch screen's backdrop (pica.c) */
     for (int attempt = 0; attempt < 2; attempt++) {
         if (ensure_pass()) return;
         /* indices: lists, strips (alternate winding like pica_sw.c) and fans -> triangle list over the distinct vertices */

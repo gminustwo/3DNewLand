@@ -181,3 +181,48 @@ extern "C" void nl_ui_edges(float* ex, float* ey) {
     const float aspect = P::view_aspect.load(std::memory_order_relaxed);
     if (P::hud_within_16_9.load(std::memory_order_relaxed) && aspect > P::WideAspect) *ey = P::WideAspect / aspect;
 }
+
+// pica.c: the touch screen's frame, told by its textures' keys (kept for nl_overlay_wanted; nl_overlay_textures)
+namespace { std::mutex keys_lock; uint32_t frame_keys[64]; int frame_key_count; }
+extern "C" void nl_overlay_textures(const uint32_t* keys, int count) {
+    std::lock_guard<std::mutex> g(keys_lock);
+    frame_key_count = std::min(count, 64);
+    std::memcpy(frame_keys, keys, sizeof(uint32_t) * static_cast<size_t>(frame_key_count));
+}
+
+// ---- the touch screen's menus on the top screen (pica.c draws them again from the game's own draws) ----
+// Shown while the touch screen holds something to choose or read: told by the textures its frame draws with (pica.c
+// tex_key: their content, the same for every player): the yellow buttons of its menus (the files, the pause menu, the
+// first start's menus), its dialog windows (the notices, "The file has been created.") and the file select's backdrop.
+// Not the title's prompt and its controls guide (they lay over the title's logo; A or Start goes on). Never its HUD in a course (the course's name, the star medals, the lives, the item stock) or its
+// world maps' course list. PWR_NL_OVERLAY=1 shows it always, =0 never (tests).
+namespace {
+constexpr uint32_t kMenuTextures[] = {
+    0x4f79fdd0, 0x6f4d42ec, 0x0573b779, 0x4ea50f87, 0x9ff559b7, 0xad45bbfd, 0x171a67a3,   // the menus' buttons
+    0xca1f3915, 0xafe5f24b, 0x6eda0dd8,                                                   // dialog windows
+    0xc092a841, 0xe581d045,                                                               // the file select's backdrop
+};
+}
+extern "C" int nl_overlay_wanted(void) {
+    static int force = -2;
+    if (force == -2) { const char* e = std::getenv("PWR_NL_OVERLAY"); force = e ? std::atoi(e) : -1; }
+    if (force >= 0) return force;
+    std::lock_guard<std::mutex> g(keys_lock);
+    for (int i = 0; i < frame_key_count; i++)
+        for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return 1;
+    return 0;
+}
+// Placed in the middle of the top screen's buffer (240 across, 400 along), 90% of its height, at its own shape in the
+// view (the squeeze the top screen's 2D takes: nl_ui_scale), over the game's picture dimmed by half.
+extern "C" int nl_overlay_place(float place[4], float* dim) {
+    float sx = 1.f, sy = 1.f;
+    nl_ui_scale(&sx, &sy);
+    const float k = 0.9f;
+    place[2] = k * sx;                  // across: 240 -> 240 * k
+    place[3] = k * sy;                  // along: the touch screen's 320 at the top screen's scale, squeezed to its shape
+    place[0] = (240.f - 240.f * place[2]) * .5f;
+    place[1] = (400.f - 320.f * place[3]) * .5f;
+    *dim = .5f;
+    return 1;
+}
+
