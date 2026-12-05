@@ -2380,6 +2380,20 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             const V4 c3 = pica_vs_cf[3];
             const int camera = c3.x == 0.f && c3.y == 0.f && c3.z == -1.f && c3.w == 0.f, depth = R(0x107) & 1, shadow = (R(0x100) & 3) == 3;
             const float px = -pica_vs_cf[1].x;
+            if (depth && !shadow && vcache && getenv("PWR_NL_CULLCHECK")) {   /* (a test, with PWR_VK_CPU_VS=1): world draws
+                   wholly beside the game's own view (its clip space across: y/w), which a game culling to its view never sends */
+                static unsigned total, beside, partly; static double last;
+                float y0 = 1e9f, y1 = -1e9f; int ok = nvlist > 0;
+                for (uint32_t i = 0; i < nvlist && ok; i++) {
+                    const Vtx *v = &vcache[vlist_slot[i]];
+                    if (!(v->pos.w > 1e-6f)) { ok = 0; break; }
+                    const float y = v->pos.y / v->pos.w;
+                    if (y < y0) y0 = y; if (y > y1) y1 = y;
+                }
+                if (ok) { total++; if (y1 < -1.f || y0 > 1.f) beside++; else if (y0 < -1.f || y1 > 1.f) partly++; }
+                struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+                if (now - last > 2.0 && total) { last = now; fprintf(stderr, "cullcheck: %u world draws, %u wholly beside the game's view, %u partly\n", total, beside, partly); total = beside = partly = 0; }
+            }
             if (depth && !shadow) {
                 nl_world_scale(&msx, &msy);
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
