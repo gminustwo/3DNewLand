@@ -22,6 +22,8 @@ enum { B_A = 1 << 0, B_B = 1 << 1, B_SELECT = 1 << 2, B_START = 1 << 3, B_RIGHT 
 static pthread_mutex_t I = PTHREAD_MUTEX_INITIALIZER;
 static KObject *shmem, *pad_event;
 static uint32_t keys, prev_buttons;          /* digital buttons from keys */
+static uint32_t keys_second;                 /* the same from the keys bound to ZL and ZR: here a second L and R, kept
+                                                apart so letting go of one of two keys on a button leaves it held */
 static int stick_l, stick_r, stick_u, stick_d;   /* the circle pad from keys: bit 0 its bound keys, bit 1 the arrows */
 static int touch_down, touch_x, touch_y;
 static uint32_t pad_keys;                    /* digital buttons from a gamepad: what its held buttons pressed (pad_recount) */
@@ -216,6 +218,7 @@ void input_key(int sym, int down) {
     switch (c) {
     case C_CLEFT: set_bit(&stick_l, bit, down); break;  case C_CRIGHT: set_bit(&stick_r, bit, down); break;
     case C_CUP: set_bit(&stick_u, bit, down); break;    case C_CDOWN: set_bit(&stick_d, bit, down); break;
+    case C_ZL: case C_ZR: keys_second = down ? keys_second | ctrl_bit[c] : keys_second & ~ctrl_bit[c]; break;
     default: if (ctrl_bit[c]) keys = down ? keys | ctrl_bit[c] : keys & ~ctrl_bit[c]; break;
     }
     pthread_mutex_unlock(&I);
@@ -279,7 +282,7 @@ void input_touch(int down, int x, int y) {
 }
 
 void input_release_all(void) {
-    pthread_mutex_lock(&I); keys = pad_keys = 0; stick_l = stick_r = stick_u = stick_d = 0; pad_cl = pad_cr = pad_cu = pad_cd = 0;
+    pthread_mutex_lock(&I); keys = keys_second = pad_keys = 0; stick_l = stick_r = stick_u = stick_d = 0; pad_cl = pad_cr = pad_cu = pad_cd = 0;
     memset(pad_held, 0, sizeof pad_held); memset(raw_held, 0, sizeof raw_held); memset(trigger_held, 0, sizeof trigger_held); rstick_bits = 0;
     pad_x = pad_y = 0; touch_down = 0;
     mouse_fire = mouse_aim = 0; pthread_mutex_unlock(&I);
@@ -290,7 +293,7 @@ int input_stick_active(void) {
     return a;
 }
 static uint32_t mouse_buttons(void) { return 0; }   /* (Samus Returns' mouse aiming: none in Super Mario 3D Land) */
-uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | pad_keys | rstick_bits | mouse_buttons(); pthread_mutex_unlock(&I); return b; }
+uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | keys_second | pad_keys | rstick_bits | mouse_buttons(); pthread_mutex_unlock(&I); return b; }
 
 /* PWR_TEST_TOUCH=<s>:<x>:<y>,...: a test finger on the touch screen (its pixels) from that run time on, going in a
    straight line to the next point, and <s>:- lifting it, e.g. "22:75:228,22.5:140:120,22.8:-" (tests of the touch
@@ -342,7 +345,7 @@ void input_update(void) {
     const int ay = abs(pad_x) > 6000 || abs(pad_y) > 6000 ? pad_y * CIRCLE_MAX / 32768 : 0;
     int cx = dx * CIRCLE_MAX, cy = dy * CIRCLE_MAX;
     if (!cx && !cy) { cx = ax; cy = ay; }
-    uint32_t btn = keys | pad_keys | rstick_bits | mouse_buttons();
+    uint32_t btn = keys | keys_second | pad_keys | rstick_bits | mouse_buttons();
     /* A Teleport Station's area map (#69; 2026-11-22, the user: "the mouse does work but the wasd keys do not work on
        that"): the game chooses the station with the D-pad's Left and Right only, its circle pad moving the map, while
        the world map before it takes either. There the circle pad's digital Left and Right (WASD, the arrows, a pad's
