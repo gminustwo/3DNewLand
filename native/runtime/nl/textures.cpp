@@ -586,7 +586,7 @@ extern "C" void nl_textures_set_dump(int on) {
     if (const fs::path config = dump_dir / "pack.json"; !fs::exists(config, ec)) {
         std::ofstream file(config, std::ios::binary);
         file << "{\n    \"author\": \"3DNewLand\",\n    \"version\": \"1.0.0\",\n"
-                "    \"description\": \"Textures dumped from Metroid: Samus Returns\",\n    \"options\": {\n"
+                "    \"description\": \"Textures dumped from Super Mario 3D Land\",\n    \"options\": {\n"
              << "        \"flip_png_files\": " << (flip_png ? "true" : "false") << ",\n"
              << "        \"use_new_hash\": " << (use_new_hash ? "true" : "false") << "\n    }\n}\n";
     }
