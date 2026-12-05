@@ -17,6 +17,8 @@
 #include <vector>
 #include "nl.h"
 #include "nl/presentation.h"
+#include "nl/cheats.h"
+#include "cpu.h"
 
 extern "C" int nl_overlay_visible(void);   // overlay_host.cpp
 
@@ -330,3 +332,18 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
     return 0;
 }
 
+
+// ---- Super Mario 3D Land's cheats ----
+// Stop the timer (Cheats::StopTimer): the game takes time off a course's timer through one function (0x176a98: the
+// amount in r0; the timer is its course object's +0x18, in 22nds of a second, the time gone by at +0x1c), each frame:
+// on its entry the amount becomes 0. Installed only when the code there is the game's (push {r4, lr}; mov r4, r0).
+extern "C" void nl_sm3dl_cheats_install(void) {
+    constexpr uint32_t TakeTime = 0x176a98;
+    if (rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u) {
+        std::fprintf(stderr, "[cheats] the timer's code is not where it was expected: Stop the timer is off\n");
+        return;
+    }
+    rt_add_call_hook(TakeTime, [](CPU* c) {
+        if (NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::StopTimer) c->r[0] = 0;
+    });
+}

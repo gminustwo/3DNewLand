@@ -32,6 +32,29 @@ extern "C" void nl_gx_trace_install(void) {
     std::fprintf(stderr, "gxq: tracing the GPU request queue\n");
 }
 
+// PWR_NL_HOOKLOG=<hex addr>,... (a test, for finding the game's functions): each function's first 12 calls with
+// distinct r0, their r0-r3 and lr
+extern "C" void nl_hooklog_install(void) {
+    const char* e = std::getenv("PWR_NL_HOOKLOG");
+    if (!e) return;
+    for (const char* p = e; *p;) {
+        char* end;
+        const uint32_t a = static_cast<uint32_t>(std::strtoul(p, &end, 16));
+        if (end == p) break;
+        p = *end == ',' ? end + 1 : end;
+        rt_add_call_hook(a, [](CPU* c) {
+            static uint32_t seen[64][13];
+            const uint32_t a = c->r[15];   // (the hooked function's address)
+            const uint32_t slot = (a >> 2) & 63;
+            uint32_t* s = seen[slot];
+            if (s[0] >= 12) return;
+            for (uint32_t i = 1; i <= s[0]; i++) if (s[i] == c->r[0]) return;
+            s[++s[0]] = c->r[0];
+            std::fprintf(stderr, "hooklog: %06x r0 %08x r1 %08x r2 %08x r3 %08x lr %08x\n", a, c->r[0], c->r[1], c->r[2],
+                         c->r[3], c->r[14]);
+        });
+    }
+}
 // PWR_NL_VSYNC=<n> (a test): the game's frame controller (its frame wait, 0x1cee48: the object in r0) waits n vblanks a
 // frame (+0x5c; the game's own: 2, 30 FPS). Logged once with the controller's address and its value.
 extern "C" void nl_vsync_test_install(void) {
