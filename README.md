@@ -1,0 +1,201 @@
+# 3DNewLand
+
+[![release](https://img.shields.io/github/v/release/gminustwo/3DNewLand?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/3DNewLand/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/gminustwo/3DNewLand/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/3DNewLand/releases)
+[![Patreon](https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/rengar1)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
+
+*Super Mario 3D Land* (Nintendo 3DS) on PC, without an emulator: the game's own code,
+recompiled from your copy into a native program, on one screen. The 3DS's top screen
+fills your display at its shape (16:9, 16:10, 21:9 or 32:9) and the touch screen is never
+shown: its menus are drawn over the game and its buttons are on your controller.
+
+3DNewLand holds nothing from the game. You supply your own decrypted dump of
+*Super Mario 3D Land*; the launcher builds the native code from it once.
+
+## Features
+
+- **One screen** in every view: the game's menus, notices and file select appear in the
+  middle of the picture; the stocked item and the camera's turns are buttons.
+- **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
+  of the level, with the HUD kept at its shape in the corners (or within the middle 16:9).
+- **60 FPS as the game runs it, and 90, 120 or 144 FPS** by frame interpolation (pictures
+  between the game's frames, one frame behind).
+- **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
+  anisotropic filtering, video presets.
+- **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
+- Stereoscopic 3D (side by side), V-Sync, an FPS counter.
+- A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
+  controller rebinding, save states (Back + LB to save, Back + RB to load), a log of every
+  play session, in-game updates.
+
+## Play
+
+1. Download the newest release for your system from
+   [Releases](https://github.com/gminustwo/3DNewLand/releases/latest): the Windows zip, the
+   Linux AppImage (Steam Deck too) or the Android APK.
+2. Unpack it anywhere you can write to. Your saves, settings and logs go in a `user` folder
+   beside the program (beside the AppImage on Linux).
+3. Start `3dnewland.exe` (or the AppImage). In the launcher's GAME tab, choose your
+   decrypted dump of **Super Mario 3D Land (USA, revision 1)**: a `.3ds`, `.cci`, `.cxi` or
+   `.zcci` file. The launcher checks it and builds the native code (a few minutes, once).
+4. Press **Play**. `3dnewland-direct.exe`, which the launcher writes beside the program,
+   starts the game without the launcher; so does **Skip the launcher**.
+
+Other releases of the game (Europe, Japan, the first USA printing) are not supported yet:
+the launcher says so when it sees one.
+
+## Controls
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Move | Left stick (or the D-pad) | W A S D (or the arrows) |
+| Jump | A or B | Space (or F) |
+| Run, throw | X or Y (hold) | V (or R) |
+| Crouch; ground pound in the air | LB or RB, LT or RT | Q or E, Left Shift or C |
+| Turn the camera (it eases back) | Right stick left / right | 2 / 3 |
+| The game's 3D camera icons | Right stick up / down | 1 / 4 |
+| Use the stocked item | Back (View, Share, -) | Backspace |
+| Pause | Start | Tab |
+| Settings | Back + Start | F1 |
+| Save state / load state | Back + LB / Back + RB | F5 / F8 |
+| Fullscreen | | F11 |
+
+In menus, an Xbox or PlayStation controller chooses with its bottom button (A, Cross) and
+goes back with its right one; in play its buttons keep the game's layout by position. A
+Nintendo layout for menus, rebinding every control, the right stick's role and the trigger
+press point are on the settings' CONTROLS tab.
+
+On the 3DS the stocked item and the camera arrows are on the touch screen: here they are
+touches 3DNewLand makes for you while a course is on.
+
+## Settings
+
+The settings menu (F1, Back + Start) has these tabs:
+
+- **GAME**: volume, quick save and load, restart, quit. In the launcher: the game file, the
+  native code, the language (English, French, Spanish), saves import, updates.
+- **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, HDR, stereoscopic
+  3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (60, 90, 120,
+  144), V-Sync, the FPS counter, the menu's size.
+- **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
+  menus drawn over the game and how much the game behind them is darkened.
+- **CONTROLS**, **MODS**, **TEXTURES**, **CHEATS** (none for this game yet) and **REPORT**
+  (your session logs, and the bug report form).
+
+## Saves
+
+Saves are in `user/native-save/savedata/GameData.bin` (the game's own file: its three files
+and its settings). **Import saves...** in the launcher brings them from a 3DS backup
+(Checkpoint, JKSM) or a 3DS emulator's folder (Azahar, Citra, Lime3DS); the saves it replaces
+go to `user/nl/save-backups/` first. Save states are in `user/states/` and load only into the
+build that made them.
+
+## Known issues
+
+- In very wide views (21:9, 32:9) the game still decides what to draw for the 3DS's own
+  view, so some things at the far left and right may appear late.
+- The title screen's "Press A to Start!" and the HOME Menu line are on the touch screen and
+  are not shown: press A or Start on the title.
+- Texture packs, game mods and the save import are built in (from msr2ds) but have not been
+  tried with this game yet.
+- Only the USA release, revision 1, can be built.
+
+## Reporting a problem
+
+Open an issue on the [Issues](https://github.com/gminustwo/3DNewLand/issues/new/choose) page
+and pick **Bug report** (or **Feature request** for an idea): the form asks for what helps.
+Please check the open issues first, and report one problem per issue. The REPORT tab of the
+settings lists your session logs by date and time and opens the form. What to have at hand:
+
+- **3DNewLand's version**: at the bottom of the launcher's GAME tab and on the log's first
+  line, e.g. "3DNewLand 0.1.0". Newer versions may already fix it: the launcher offers
+  updates.
+- **What happened and where**: the world and course (or menu, cutscene, the launcher) and
+  the moment, whether it happens every time, and how to get there.
+- **The session log (required)**: a bug report needs the log of the play session where the
+  problem happened. Every start writes a new one, named by the date and time it started
+  (`3dnewland_2026-12-05_09-43-50.log`), and the newest 10 are kept, so a later start never
+  overwrites it: if you started the game again afterwards, pick the right one by its date
+  and time, and drag it into the issue. It's in the `logs` folder of your user folder
+  (**Open the user folder** in the launcher opens it):
+  - Windows: `user\logs` next to `3dnewland.exe` (or `%LOCALAPPDATA%\3dnewland\user\logs` if
+    that folder can't be written)
+  - Steam Deck / Linux: `user/logs` beside the AppImage (or
+    `~/.local/share/3dnewland/user/logs` if that folder can't be written)
+  - Android: `Android/data/io.github.gminustwo.newland/files/user/logs` (over USB from a PC)
+
+  It lists your settings, your PC, the frame rate every 30 seconds, where you were, and what
+  the game was doing in a freeze or a crash. Your home folder is written as `%USERPROFILE%`
+  or `~`, so you can attach it as it is.
+- **Your setup**: the controller (and whether you start 3DNewLand from Steam), your display
+  and aspect ratio, the frame rate, a texture pack or mods if you use them, your PC's CPU and
+  graphics card.
+- **A screenshot or a short video** for anything you can see.
+
+Please report problems and ideas on Issues only.
+
+## How it works
+
+`tools/nl/recomp/` translates the game's ARM code (its `code.bin`, from your dump) into C++,
+built into a library the program loads. `native/` runs it: the 3DS's operating system
+services, the graphics chip (PICA200) on Vulkan or OpenGL, the DSP's audio, the touch screen
+and buttons, all in the program, with no 3DS system files. The touch screen's draws are
+recorded and drawn again over the top screen when they hold a menu, and the game's frames are
+blended for the faster frame rates.
+
+## Build
+
+No dump is needed to build: the program holds nothing from the game. It needs CMake, Ninja,
+GCC or Clang, SDL2, the Vulkan headers and loader, glslc (or glslangValidator), zstd, and
+libpng with zlib. The version is `NL_NATIVE_VERSION` in `native/CMakeLists.txt`.
+
+### Windows (MSYS2 UCRT64)
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,SDL2,zstd,libpng,vulkan-headers,vulkan-loader,shaderc}
+cmake -S native -B build -G Ninja && cmake --build build -j 8
+build/3dnewland.exe                      # from the UCRT64 shell; its user folder is build/user
+python tools/package/windows.py build    # -> dist/3dnewland-<version>-windows-x64.zip
+```
+
+### Linux and the Steam Deck AppImage
+
+```sh
+sudo apt install cmake ninja-build g++ libsdl2-dev libvulkan-dev glslc libzstd-dev libpng-dev
+cmake -S native -B build -G Ninja && cmake --build build
+LINUXDEPLOY=<linuxdeploy AppImage> bash tools/package/appimage.sh build   # -> dist/3dnewland-<version>-x86_64.AppImage
+```
+
+### Android
+
+The Android SDK with NDK 27.3.13750724, and JDK 17 or newer:
+
+```sh
+cd native/android
+./gradlew assembleRelease -Pnl.sdl2=<SDL 2 source> -Pnl.zstd=<zstd source> -Pnl.png=<libpng source>
+```
+
+`NL_ANDROID_KEYSTORE`, `NL_ANDROID_KEYSTORE_PASS` and `NL_ANDROID_KEY_ALIAS` sign it with your
+key.
+
+### The native code by hand
+
+```sh
+python tools/nl/recomp/build_module.py --dump <dump.cci> --user <user folder> [--cxx clang++]
+```
+
+It needs Python 3 with capstone, and a C++ compiler. The library goes into
+`<user>/nl/recomp/`. It is code translated from the game: keep it for your own use.
+
+## Credits
+
+3DNewLand is built on [msr2ds](https://github.com/gminustwo/msr2ds), the native
+*Metroid: Samus Returns* port: its recompiler, 3DS runtime, renderer, launcher and menus.
+
+## License
+
+`native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later
+(`license.txt`). Dear ImGui and AMD FidelityFX FSR 1 are MIT. *Super Mario 3D Land* belongs to
+Nintendo; this project contains none of it and is not affiliated with Nintendo.

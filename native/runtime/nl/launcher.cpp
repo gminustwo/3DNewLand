@@ -16,8 +16,8 @@
 //     game's menu has Quit to the launcher there (PlayWithoutLauncher; --launcher opens the launcher all the same);
 //   - saves: Import saves... brings the player's saves from a 3DS backup or another emulator's folder, in place of the
 //     ones here (the saves section below).
-// The user folder: beside the program (Windows, a portable folder; Linux when a user/ folder is there, also beside the
-// AppImage; macOS when a user/ folder is beside 3dnewland.app), else the system's (%LOCALAPPDATA%\3dnewland,
+// The user folder: beside the program (Windows and Linux, a portable folder, on Linux beside the AppImage; macOS when a
+// user/ folder is beside 3dnewland.app), else, where that cannot be written, the system's (%LOCALAPPDATA%\3dnewland,
 // ~/.local/share/3dnewland, ~/Library/Application Support/3dnewland); NL_NATIVE_HOME overrides it.
 // macOS (Apple Silicon): the program is 3dnewland.app (tools/package/macos.sh), the recompiler in its
 // Contents/Resources/recomp/; the build tools are downloaded as on Linux, Python always (the system's python3 may be
@@ -251,11 +251,11 @@ fs::path DataRoot() {
     const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
     return n ? fs::path(std::wstring(buf, n)) / "3dnewland" : exe_dir;
 #else
-    std::error_code e;
+    // portable, as on Windows: user/ beside the AppImage (or the program), made there when it can be written
     if (const char* image = std::getenv("APPIMAGE"); image && *image) {
         const fs::path beside = FromUtf8(image).parent_path();
-        if (fs::is_directory(beside / "user", e)) return beside;   // portable: a user/ folder beside the AppImage
-    } else if (fs::is_directory(exe_dir / "user", e)) {
+        if (Writable(beside / "user")) return beside;
+    } else if (Writable(exe_dir / "user")) {
         return exe_dir;
     }
     if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) return FromUtf8(xdg) / "3dnewland";
