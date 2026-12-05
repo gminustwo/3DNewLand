@@ -345,7 +345,14 @@ int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) 
         if (x < x0) x0 = x; if (x > x1) x1 = x;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    return count && x0 <= -.97f && x1 >= .97f && y0 <= -.97f && y1 >= .97f;
+    if (count && x0 <= -.97f && x1 >= .97f && y0 <= -.97f && y1 >= .97f) return 1;
+    /* the course's HUD under a menu (screen.cpp nl_overlay_hidden_texture: the item ring, the camera arrows): left out */
+    const uint32_t key = tex_key();
+    static int dbg = -1, told;
+    if (dbg < 0) dbg = getenv("PWR_NL_OVKEYS") != NULL;
+    if (dbg && told < 400) { told++; fprintf(stderr, "ovkeys: %08x box x %.2f..%.2f y %.2f..%.2f (%u vertices)\n", key, x0, x1, y0, y1, count); }
+    extern int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1);
+    return key && nl_overlay_hidden_texture(key, x0, x1, y0, y1);
 }
 static void overlay_replay(void) {
     float place[4], dim, sx, sy;   /* where the touch screen goes in the top screen's buffer (x0, y0 across, along), scale */
