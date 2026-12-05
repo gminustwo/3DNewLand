@@ -140,11 +140,11 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
         const int course = nl_course_shown(), menu = nl_overlay_menu_shown();
         const int kind = scene_kind.load(std::memory_order_relaxed);
         const int where = course ? (menu ? 1 : 0) : menu ? 2 : kind == NL_SCENE_MAP ? 3 : kind == NL_SCENE_TITLE ? 4 :
-                          kind == NL_SCENE_DEMO ? 5 : 6;
+                          kind == NL_SCENE_DEMO ? 5 : kind == NL_SCENE_COURSE ? 6 : 7;
         if (where != pending) { pending = where; since = now_s; }
         if (pending != shown && now_s - since >= .5) {
             static const char* const names[] = {"in a course", "a course's pause menu", "a menu", "the world map", "the title",
-                                                "a cutscene", "elsewhere"};
+                                                "a cutscene", "a course, its HUD not shown yet (its start)", "elsewhere"};
             shown = pending;
             std::fprintf(stderr, "[state] %s\n", names[shown]);
         }

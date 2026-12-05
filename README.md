@@ -106,9 +106,10 @@ build that made them.
   around it. Something that still appears late at the far left or right is worth a report.
 - The title screen's "Press A to Start!" and the HOME Menu line are on the touch screen and
   are not shown: press A or Start on the title.
-- Game mods and the save import are built in (from msr2ds) but have not been tried with this
-  game yet. Texture packs work: the TEXTURES tab dumps the game's textures (Azahar's names)
-  and loads packs made from them.
+- The save import is built in (from msr2ds) but has not been tried with this game yet. Game
+  mods (files in place of the game's, in `user/mods/game/<mod>/romfs/`) and texture packs (the
+  TEXTURES tab dumps the game's textures with Azahar's names, and loads packs made from them)
+  work.
 - Only the USA release, revision 1, can be built.
 
 ## Reporting a problem
