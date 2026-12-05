@@ -33,7 +33,7 @@ NL_SSE_A64 uint64_t nl_a64_fpcr(void) {
 }
 
 NL_SSE_A64 void nl_a64_set_fpcr(uint64_t v) {
-    __asm__ volatile("nl fpcr, %0" : : "r"(v) : "memory");
+    __asm__ volatile("msr fpcr, %0" : : "r"(v) : "memory");   // (the AArch64 instruction: msr, not the project prefix)
 }
 
 NL_SSE_A64 unsigned int _mm_getcsr(void) {

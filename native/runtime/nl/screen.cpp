@@ -21,6 +21,7 @@
 #include "cpu.h"
 
 extern "C" int nl_overlay_visible(void);   // overlay_host.cpp
+extern "C" int nl_course_shown(void);      // (below: the touch screen draws a course's HUD)
 
 namespace P = NL::Presentation;
 
@@ -110,7 +111,7 @@ extern "C" int nl_panel_visible(void) { return 0; }
 extern "C" int nl_panel_touch(float, float, float, float, int*, int*) { return 0; }
 extern "C" int nl_world_in_play(void) {
     const int k = scene_kind.load(std::memory_order_relaxed);
-    return k == NL_SCENE_COURSE || k == NL_SCENE_MAP;
+    return nl_course_shown() || k == NL_SCENE_MAP;   // (a course by its HUD: the scene is not read again after a state)
 }
 extern "C" int nl_beams_held(void) { return 0; }
 extern "C" int nl_menu_live(void) { return 0; }
@@ -143,7 +144,7 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
     // the pad's layout: an Xbox or PlayStation pad chooses with its bottom face button where the game waits for a
     // choice (the title, the files, a world map, the menus the overlay shows), and plays with the game's layout in a
     // course (its bottom button B: jump, its right one A: jump too)
-    const int menu = nl_overlay_menu_shown() || scene_kind.load(std::memory_order_relaxed) != NL_SCENE_COURSE;
+    const int menu = nl_overlay_menu_shown() || !nl_course_shown();
     nl_buttons_state(menu, menu);
     float top[4];
     Layout(ww, wh, top);
@@ -237,6 +238,9 @@ bool CourseFrame() {   // the touch screen's frame holds the course's HUD (menus
     return found >= 2;
 }
 }
+// In a course: its HUD on the touch screen (a pause menu over it or not). Told by the frame, not the stage files read
+// (nl_scene): a save state loads none.
+extern "C" int nl_course_shown(void) { return CourseFrame() ? 1 : 0; }
 extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1) {
     (void)y0; (void)y1;
     static std::vector<uint32_t> test;

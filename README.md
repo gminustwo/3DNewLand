@@ -54,7 +54,7 @@ the launcher says so when it sees one.
 | Jump | A or B | Space (or F) |
 | Run, throw | X or Y (hold) | V (or R) |
 | Crouch; ground pound in the air | LB or RB, LT or RT | Q or E, Left Shift or C |
-| Turn the camera (it eases back) | Right stick left / right | 2 / 3 |
+| Turn the camera (it eases back) | Right stick left / right | 2 / 3, or drag with the right mouse button |
 | The game's 3D camera icons | Right stick up / down | 1 / 4 |
 | Use the stocked item | Back (View, Share, -) | Backspace |
 | Pause | Start | Tab |

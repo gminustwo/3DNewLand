@@ -67,7 +67,8 @@ Controller (by button position, as on the 3DS):
   Save state: Back + LB         Load state: Back + RB
 Keyboard (change them in the menu's CONTROLS tab):
   Move WASD or the arrows       Jump Space or F       Run V or R
-  Crouch Q, E, Left Shift or C  Camera 2 / 3          Stocked item Backspace
+  Crouch Q, E, Left Shift or C  Camera 2 / 3, or drag with the right mouse button
+  Stocked item Backspace
   Pause Tab                     Settings F1           Save state F5, load state F8
   Fullscreen F11
 The picture fills 16:10, 21:9 and 32:9 screens with more of the level; the HUD keeps its
