@@ -158,7 +158,7 @@ static const char *fs_names[3] = { "off", "borderless", "exclusive" };
 enum { R_AUTO, R_VULKAN, R_OPENGL };
 static const char *renderer_names[3] = { "auto", "vulkan", "opengl" };
 static int opt_renderer = R_AUTO;   /* the graphics API (video_init): auto = Vulkan with 1.3, else OpenGL, else Vulkan without 1.3 */
-static int opt_layout = L_STACKED, opt_filter = F_NEAREST, opt_aspect = 0, opt_fs = 0, opt_auto_gameplay = L_LARGE;
+static int opt_layout = L_SINGLE, opt_filter = F_NEAREST, opt_aspect = 0, opt_fs = 0, opt_auto_gameplay = L_LARGE;
 static int opt_res = 1, opt_aniso = 1, opt_fps = 0, opt_vsync = 1, opt_res_match = 0; static float opt_sharp = 0.25f;
 static int opt_select_layout = 0;   /* the gamepad's Back/Select button: 0 3DS Select (Super Mario 3D Land's stocked item; Back + Start
                                        opens the settings), 1 the next screen layout, 2 these settings (F1) */
@@ -183,10 +183,11 @@ static float opt_window_aspect = 16.f / 9.f;   /* the single layout's window whe
 static int opt_bottom_display;   /* the bottom screen on a second display (bottom_display): Android's bottom output below,
                                     Linux's leased panel (second_display_lease.c, from the game's start) */
 
+static int debug_layout(void);
 static int pick(const char *v, const char *const *names, int n) { for (int i = 0; i < n; i++) if (!strcmp(v, names[i])) return i; return -1; }
 int video_option(const char *name, const char *value) {
     int i;
-    if (!strcmp(name, "layout") && (i = pick(value, layout_names, L_COUNT)) >= 0) opt_layout = i;
+    if (!strcmp(name, "layout") && (i = pick(value, layout_names, L_COUNT)) >= 0) opt_layout = debug_layout() ? i : L_SINGLE;
     else if (!strcmp(name, "filter") && (i = pick(value, filter_names, F_COUNT)) >= 0) opt_filter = i;
     else if (!strcmp(name, "aspect") && (i = pick(value, aspect_names, 3)) >= 0) opt_aspect = i;
     else if (!strcmp(name, "fullscreen") && (i = pick(value, fs_names, 3)) >= 0) { opt_fs = i; if (i) fs_last = i; }
@@ -272,7 +273,16 @@ static int bottom_live;  /* the bottom screen is on a second display (the bottom
 static volatile int bottom_leased;   /* ...or on a panel the compositor leased (Linux, second_display_lease.c's thread) */
 void video_bottom_leased(int on) { bottom_leased = on; }
 int video_bottom_display(void) { return opt_bottom_display; }
+/* 3DNewLand shows the top screen alone, always (the single screen; the touch screen's menus drawn on it: pica.c): the
+   other layouts, F9 and the bottom screen on a second display are only for diagnosing the port, with
+   PWR_DEBUG_LAYOUT=1 (then --layout=..., F9 and bottom_display work as in msr2ds) */
+static int debug_layout(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("PWR_DEBUG_LAYOUT") != NULL;
+    return on;
+}
 static int effective_layout(void) {
+    if (!debug_layout()) return L_SINGLE;
     if (bottom_live || bottom_leased) return L_TOP;
     return opt_layout == L_AUTO ? (auto_state ? opt_auto_gameplay : L_STACKED) : opt_layout;
 }
@@ -830,14 +840,14 @@ void video_explain(const char *log) {
     snprintf(text, sizeof text,
 #if defined(__ANDROID__)
              /* (#54: the PC's text, Mesa and all, on a phone; Android's dialog wraps the lines itself) */
-             "3dnewland could not open its window: this device's Vulkan graphics driver could not show it.\n\n"
+             "3DNewLand could not open its window: this device's Vulkan graphics driver could not show it.\n\n"
              "Please report it at github.com/gminustwo/3DNewLand/issues with your device's name and the file named "
              "below (in Android/data/io.github.gminustwo.newland/files/user).\n\n"
 #elif defined(__APPLE__)
-             "3dnewland could not open its window: its Vulkan driver (MoltenVK, inside the app) could not\n"
+             "3DNewLand could not open its window: its Vulkan driver (MoltenVK, inside the app) could not\n"
              "show one. It needs a Mac with Apple Silicon (M1 or newer) and macOS 13 or newer.\n\n"
 #else
-             "3dnewland could not open its window: it needs a graphics driver\n"
+             "3DNewLand could not open its window: it needs a graphics driver\n"
 #ifdef NL_OPENGL
              "with Vulkan or OpenGL 3.3, and this computer has none that can show one.\n\n"
 #else
@@ -1691,7 +1701,7 @@ static int hotkey(const SDL_KeyboardEvent *k) {
     if (k->keysym.sym == SDLK_F11 || (k->keysym.sym == SDLK_RETURN && (k->keysym.mod & KMOD_ALT))) {
         opt_fs = opt_fs ? 0 : fs_last; apply_fullscreen(); nl_overlay_fullscreen(opt_fs != 0); return 1;
     }
-    if (k->keysym.sym == SDLK_F9) { next_layout(); return 1; }
+    if (k->keysym.sym == SDLK_F9) { if (debug_layout()) next_layout(); return 1; }
     return 0;
 }
 
@@ -2096,7 +2106,7 @@ static int bottom_build(void) {   /* the surface's swapchain, from bo.window (0:
 
 /* each frame, before anything is drawn: the window asked for or let go of, the app's surface taken when it changed */
 static void bottom_update(void) {
-    const int want = opt_bottom_display && gpu_ok && !use_gl && !nl_overlay_launcher_mode();
+    const int want = opt_bottom_display && debug_layout() && gpu_ok && !use_gl && !nl_overlay_launcher_mode();
     if (want != bo.asked) { bo.asked = want; nl_android_bottom_display(want); }
     void *window; int w, h;
     if (nl_android_bottom_poll(&bo.serial, &window, &w, &h)) {

@@ -582,7 +582,7 @@ void log_start_lines(void) {
     if (appimage) { const char *b = strrchr(appimage, '/'); snprintf(package, sizeof package, "the AppImage %s", b ? b + 1 : appimage); }
     else snprintf(package, sizeof package, "%s", source ? "built from source" : "a Linux build");
 #endif
-    fprintf(stderr, "native: 3dnewland %s, %s, build %s (%s), %s\n", NL_NATIVE_VERSION,
+    fprintf(stderr, "native: 3DNewLand %s, %s, build %s (%s), %s\n", NL_NATIVE_VERSION,
 #if defined(__ANDROID__)
             "Android"
 #elif defined(_WIN32)
@@ -608,7 +608,7 @@ void log_start_lines(void) {
             "the app";
 #else
             by && !strcmp(by, "launcher") ? "the launcher's Play" : by && !strcmp(by, "direct") ? "the direct start (3dnewland-direct)"
-            : by && !strcmp(by, "skip") ? "3dnewland, the launcher skipped (its Skip the launcher)"
+            : by && !strcmp(by, "skip") ? "3DNewLand, the launcher skipped (its Skip the launcher)"
             : "itself (3dnewland --play, no launcher)";
 #endif
         static const char *const steam_vars[] = { "SteamGameId", "SteamOverlayGameId", "SteamClientLaunch", "SteamAppId", "SteamEnv" };
