@@ -240,6 +240,7 @@ struct ControlsSnapshot {
     bool menu_confirm_right = false; ///< Menus choose with the game's A as bound (else A / Cross, the bottom button)
     bool trigger_option = false;     ///< 3dnewland: the triggers are buttons with a press point (#35)
     int trigger_press = 50;          ///< How far a trigger is pulled to press it, % of its travel (10..90)
+    int stick_deadzone = 5;          ///< 3DNewLand: the left stick's dead zone, % of its travel (0..30)
     /// 3dnewland: gamepad combos for Quick save and Quick load, rows ComboRow and ComboRow + 1 ("Back + LB", "" for
     /// none). A capture takes whatever is held when its count ends: combo_until (steady clock, seconds).
     static constexpr int ComboRow = 200;
@@ -364,6 +365,7 @@ struct OverlayAction {
         RightStickDpad,   ///< 3dnewland: the Aeion abilities on the right stick (`value` 0 or 1)
         MenuConfirmRight, ///< 3dnewland: the Nintendo menu layout (`value` 0 or 1)
         TriggerPress,     ///< 3dnewland: the triggers' press point (`value` %)
+        StickDeadzone,    ///< 3DNewLand: the left stick's dead zone (`value` %)
         FrameRate,        ///< The frame rate changed: apply the CPU clock and presentation
         GameMod,          ///< Enable or disable game mod `value` (an index in ModsSnapshot)
         GameModUp,        ///< Raise game mod `value`'s priority
