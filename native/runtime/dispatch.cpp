@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <atomic>
+#include <chrono>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -435,6 +437,53 @@ private:
     uint32_t host;
 };
 
+// PWR_FUNC_COUNT=<from s>,<to s> (a test): every function entered through the dispatcher between those run times is
+// counted by its address (all threads), and the 200 most entered are logged at the end time: what the game runs in a
+// scene, to compare with another.
+namespace {
+struct FuncCount {
+    std::atomic<int> state{-1};   // -1 not read yet, 0 off, 1 waiting, 2 counting, 3 done
+    double from = 0, to = 0, t0 = 0;
+    std::mutex lock;
+    std::unordered_map<uint32_t, uint64_t> counts;
+};
+FuncCount func_count;
+double FuncNow() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+void FuncCountNote(uint32_t pc) {
+    int s = func_count.state.load(std::memory_order_relaxed);
+    if (s == 0 || s == 3) return;
+    if (s < 0) {
+        std::lock_guard<std::mutex> g(func_count.lock);
+        if (func_count.state.load() < 0) {
+            const char* e = std::getenv("PWR_FUNC_COUNT");
+            if (e && std::sscanf(e, "%lf,%lf", &func_count.from, &func_count.to) == 2) { func_count.t0 = FuncNow(); func_count.state.store(1); }
+            else func_count.state.store(0);
+        }
+        return;
+    }
+    const double t = FuncNow() - func_count.t0;
+    if (t < func_count.from) return;
+    std::lock_guard<std::mutex> g(func_count.lock);
+    if (t >= func_count.to) {
+        if (func_count.state.exchange(3) != 3) {
+            std::vector<std::pair<uint64_t, uint32_t>> v;
+            for (auto& [a, n] : func_count.counts) v.push_back({n, a});
+            std::sort(v.rbegin(), v.rend());
+            std::fprintf(stderr, "funccount: %zu functions entered from %.1f s to %.1f s\n", v.size(), func_count.from, func_count.to);
+            for (size_t i = 0; i < v.size() && i < 200; i++) std::fprintf(stderr, "funccount: %08x %llu\n", v[i].second, static_cast<unsigned long long>(v[i].first));
+            std::FILE* f = std::fopen("funccount.txt", "w");   // all of them, for comparing two runs
+            if (f) { for (auto& [n, a] : v) std::fprintf(f, "%08x %llu\n", a, static_cast<unsigned long long>(n)); std::fclose(f); }
+        }
+        return;
+    }
+    func_count.state.store(2, std::memory_order_relaxed);
+    func_count.counts[pc]++;
+}
+}  // namespace
+
 extern "C" void rt_run(CPU* c) {
     auto& ctx = *reinterpret_cast<NlAot::Ctx*>(c);
     GuestMxcsr mxcsr(ctx.fpscr);
@@ -461,6 +510,7 @@ extern "C" void rt_run(CPU* c) {
             if ((hook_bits >> ((ctx.r[15] >> 2) & 63)) & 1 && !ctx.thumb) {
                 for (int i = 0; i < hook_count; i++) if (hook_pcs[i] == ctx.r[15]) hook_fns[i](c);
             }
+            if (func_count.state.load(std::memory_order_relaxed) != 0) FuncCountNote(ctx.r[15] | ctx.thumb);
             handler(ctx);
             if (ctx.exit != NlAot::Exit::Branch || ctx.ticks >= ctx.budget) {
                 break;
