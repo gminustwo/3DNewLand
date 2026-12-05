@@ -1060,9 +1060,10 @@ void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count,
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
-    static int dbg = -1, told;
-    if (dbg < 0) dbg = getenv("PWR_NL_UIDBG") != NULL;
-    if (dbg && told < 40) { told++; fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f\n", x0, x1, y0, y1, sx, sy, ex, ey, *mox, *moy); }
+    /* PWR_NL_UIDBG=<n>: the boxes of 400 interface draws after the first n */
+    static long dbg = -2, seen;
+    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; }
+    if (dbg >= 0 && seen++ >= dbg && seen <= dbg + 400) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
 }
 static void job_raster(int id, int n) {
     for (size_t i = 0; i < ntris; i++) raster(&tris[3 * i], &tris[3 * i + 1], &tris[3 * i + 2], id, n);

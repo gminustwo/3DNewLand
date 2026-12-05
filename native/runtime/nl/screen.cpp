@@ -14,6 +14,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "nl.h"
 #include "nl/presentation.h"
 
@@ -212,6 +213,51 @@ extern "C" int nl_overlay_wanted(void) {
         for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return 1;
     return 0;
 }
+// Draws of the touch screen left out of its menu on the top screen (pica.c pica_overlay_skip), by their textures' keys
+// and boxes (clip units: x from the bottom, -1, to the top, 1; y from the right, -1, to the left, 1): under the pause
+// menu, the course's HUD but its top bar (x above 0.6: the course's name, the star medals, the lives), so the menu's
+// buttons stand on the game alone: the stocked item's ring (43275a89 and its "NO ITEM" 10172107, b5e36914, 43ddd0e5,
+// whose digits also write the course's number in the top bar), the camera arrows (b9677785, and the yellow circles 0c300b4f in the lower half: the
+// same texture is on the file select) and the white corner panel (42bb2088). Only in a frame with the course's HUD.
+// PWR_NL_OVSKIP=<hex key>,... leaves those out instead, in any frame (tests).
+namespace {
+// the course's HUD on the touch screen, told by its textures' keys: drawn there only (not on the file select or menus)
+constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x10172107,
+                                   0x43275a89, 0x5916e48d, 0x0142d26e, 0xee662e1e};
+constexpr uint32_t kHiddenUnderMenus[] = {0x43275a89, 0x10172107, 0xb5e36914, 0x43ddd0e5,
+                                          0xb9677785, 0x42bb2088};
+constexpr uint32_t kYellowCircle = 0x0c300b4f;
+bool CourseFrame() {   // the touch screen's frame holds the course's HUD (menus over it or not)
+    std::lock_guard<std::mutex> g(keys_lock);
+    int found = 0;
+    for (int i = 0; i < frame_key_count; i++)
+        for (uint32_t k : kCourseHud) found += frame_keys[i] == k;
+    return found >= 2;
+}
+}
+extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1) {
+    (void)y0; (void)y1;
+    static std::vector<uint32_t> test;
+    static int read = 0, testing = 0;
+    if (!read) {
+        read = 1;
+        if (const char* e = std::getenv("PWR_NL_OVSKIP")) {
+            testing = 1;
+            for (const char* p = e; *p;) {
+                char* end;
+                const unsigned long k = std::strtoul(p, &end, 16);
+                if (end == p) break;
+                test.push_back(static_cast<uint32_t>(k));
+                p = *end == ',' ? end + 1 : end;
+            }
+        }
+    }
+    if (testing) return std::find(test.begin(), test.end(), key) != test.end();
+    if (x0 >= .6f || !CourseFrame()) return 0;   // (the top bar stays whole: its fonts are the ring's too)
+    for (uint32_t k : kHiddenUnderMenus) if (k == key) return 1;
+    return key == kYellowCircle && x1 < .3f;
+}
+
 // Placed in the middle of the top screen's buffer (240 across, 400 along), 90% of its height at the HUD tab's size 1
 // ("Touch-screen menus' size": PlayerSettings::panel_scale), at its own shape in the view (the squeeze the top screen's
 // 2D takes: nl_ui_scale), over the game's picture darkened as "Behind the menus" says (menu_backdrop).
@@ -234,8 +280,6 @@ extern "C" int nl_overlay_place(float place[4], float* dim) {
 // default) holds an arrow down. Only while the touch screen draws the course's HUD (its textures' keys, pica.c tex_key)
 // and no menu: elsewhere the buttons are the game's (it pauses on Select as on Start).
 namespace {
-constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x10172107,
-                                   0x43275a89, 0x5916e48d, 0x0142d26e, 0xee662e1e};
 constexpr uint32_t kSelect = 1u << 2, kRight = 1u << 4, kLeft = 1u << 5;
 constexpr int kRingX = 160, kRingY = 128;                  // the stocked item's ring (touch-screen pixels)
 constexpr int kTurnRightX = 290, kTurnRightY = 165;        // the arrow pointing right
