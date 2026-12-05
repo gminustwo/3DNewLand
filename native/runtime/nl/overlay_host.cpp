@@ -394,6 +394,7 @@ int TextureDetail(const NlIni::File& file) {
 
 extern "C" volatile unsigned g_fi_pictures;   // frame_interp.c
 extern "C" int fi_enabled(void);
+extern "C" int video_stereo(void);   // video.c (frame interpolation stands aside with stereoscopic 3D: main.c)
 extern "C" void nl_overlay_launcher(int on) {
     launcher_mode = on != 0;
 }
@@ -687,7 +688,8 @@ extern "C" int nl_overlay_event(const SDL_Event* e, float sx, float sy) {
 extern "C" void nl_overlay_frame(void) {
     using Kind = NL::OverlayAction::Kind;
     {   // the pictures shown: frame interpolation's while it makes them (frame_interp.c), else the game's frames
-        NL::FrameRate::game_frames.store(fi_enabled() ? g_fi_pictures : g_gsp_top_swaps, std::memory_order_relaxed);
+        NL::FrameRate::game_frames.store(fi_enabled() && !video_stereo() ? g_fi_pictures : g_gsp_top_swaps,
+                                         std::memory_order_relaxed);
     }
     if (!launcher_mode) nl_report_tick();   // the REPORT tab's state, as its worker left it (launcher.cpp)
 #ifdef NL_DRM_LEASE
