@@ -242,7 +242,7 @@ extern "C" int nl_settings_save(void) {
 
 /// The renderer's view of the player's picture settings (pica_vk.c, video.c).
 extern "C" float nl_bloom(void) {
-    return NL::Presentation::bloom.load(std::memory_order_relaxed);
+    return 1.f;   // (3DNewLand: msr2ds's Bloom row is not offered, and its glow pass is Samus Returns': the game's own)
 }
 
 /// FXAA on the game's picture (video.c, video_gl.c)
