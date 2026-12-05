@@ -1349,7 +1349,7 @@ static int SDLCALL pad_thread_main(void *unused) {
         const double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
         if (ms >= 50.0 && told < 20) {
             told++;
-            fprintf(stderr, "[input] a look for controllers took %.0f ms (a device came or went; on the controllers' thread: the game went on)%s\n",
+            fprintf(stderr, "[input] a look for controllers took %.0f ms (at the start, or a device came or went; on the controllers' thread: the game went on)%s\n",
                     ms, told == 20 ? "; no more of these" : "");
         }
         SDL_Delay(2);   /* (about 500 updates a second: the pads' events reach the next frame) */
