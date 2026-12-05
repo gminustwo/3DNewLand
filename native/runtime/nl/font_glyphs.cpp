@@ -4,7 +4,9 @@
 // game's pixels copied) as Cross, Circle, Triangle and Square in the game's ring: in menus the pad chooses with Cross
 // and goes back with Circle (the menus' layout), and in play both A and B jump and both X and Y run, so each symbol
 // names a button that does what the text says. Other pads and the keyboard get the game's own glyphs back (an Xbox
-// pad's letters are the game's in menus). NL_BUTTON_ICONS=playstation forces the symbols (tests).
+// pad's letters are the game's in menus). On the keyboard the ring holds the key bound to the button, its letter or
+// digit as the game's own font draws it (Space: a drawn space sign); a key with a longer name leaves the game's glyph.
+// NL_BUTTON_ICONS=playstation|keyboard forces one (tests).
 //
 // The fonts are found in the game's memory by their CFNT headers (a scan on a worker thread every 2 s), read as the
 // game relocated them (absolute pointers), and their cells changed on the main thread (nl_font_glyphs_frame), the
@@ -20,14 +22,20 @@
 #include <thread>
 #include <vector>
 #include "cpu.h"
-extern "C" void rt_mem_written(uint32_t start, uint32_t end);   // runtime.h (the renderer re-reads what was written)
+extern "C" void rt_mem_written(uint32_t start, uint32_t end);
+extern "C" int* input_key_binds(void);   // input.c: each control's key (SDL keycode), -1 for none   // runtime.h (the renderer re-reads what was written)
 #include "nl/button_glyphs.h"
 
 namespace {
 
 namespace G = NL::ButtonGlyphs;
 
+struct Font {
+    uint32_t a = 0, sheets = 0, sheet_size = 0, nsheets = 0, cols = 0, rows = 0, sw = 0, sh = 0, cmap = 0;
+    int fmt = 0, cw = 0, ch = 0;
+};
 struct Cell {
+    Font f;                             // its font
     uint32_t font = 0;                  // the CFNT header's address
     uint32_t sheet = 0;                 // the sheet image's address
     uint32_t sheet_w = 0, sheet_h = 0;  // its size in pixels
@@ -36,7 +44,8 @@ struct Cell {
     int glyph = 0;                      // 0..3: A, B, X, Y
     std::vector<uint8_t> original;      // the cell's pixels as the game had them (each a nibble or a byte)
     std::vector<uint8_t> mine;          // and as drawn here
-    bool drawn = false;                 // our symbol is in it
+    bool drawn = false;                 // something of ours is in it
+    int kind = 0;                       // what: 1 the PlayStation symbol, 0x100 + a key's character
 };
 
 std::mutex lock;
@@ -57,62 +66,81 @@ uint32_t PixelIndex(uint32_t w, uint32_t h, uint32_t x, uint32_t y) {
     return tile * 64 + m;
 }
 
-// Read a font at `a` (its CFNT header): its button cells, or none when it is not a font as expected
-void ReadFont(uint32_t a, std::vector<Cell>& out) {
-    if (!InRam(a, 0x40) || rd16(a + 4) != 0xFEFF) return;
-    const uint32_t header = rd16(a + 6);
-    const uint32_t finf = a + header;
-    if (!InRam(finf, 0x20) || std::memcmp(g_mem + finf, "FINF", 4)) return;
-    const uint32_t ptglp = rd32(finf + 0x10), pcmap = rd32(finf + 0x18);
-    // relocated by the game (absolute) or still offsets from the file's start
-    const uint32_t tglp = (ptglp >= a ? ptglp : a + ptglp) - 8;
-    uint32_t cmap = pcmap ? (pcmap >= a ? pcmap : a + pcmap) - 8 : 0;
-    if (!InRam(tglp, 0x20) || std::memcmp(g_mem + tglp, "TGLP", 4)) return;
-    const int cw = g_mem[tglp + 8], ch = g_mem[tglp + 9];
-    const uint32_t sheet_size = rd32(tglp + 12);
-    const uint32_t nsheets = rd16(tglp + 16), fmt = rd16(tglp + 18), cols = rd16(tglp + 20), rows = rd16(tglp + 22);
-    const uint32_t sw = rd16(tglp + 24), sh = rd16(tglp + 26), psheet = rd32(tglp + 28);
-    const uint32_t sheets = psheet >= a ? psheet : a + psheet;
-    if (dbg > 0) std::fprintf(stderr, "fontglyphs: font %08x: cell %dx%d, %u sheets of %ux%u format %u (%u x %u cells, %u bytes) at %08x\n",
-                              a, cw, ch, nsheets, sw, sh, fmt, cols, rows, sheet_size, sheets);
-    if (fmt != 8 && fmt != 9 && fmt != 11) return;
-    if (!cols || !rows || !sw || !sh || sw % 8 || sh % 8 || !InRam(sheets, sheet_size * nsheets)) return;
-    int glyph_of[4] = {-1, -1, -1, -1};
+uint32_t Ptr(const Font& f, uint32_t p) { return p >= f.a ? p : f.a + p; }   // (relocated by the game, or an offset)
+
+// the glyph for a character in a font (its CMAP chain), or -1
+int GlyphIndex(const Font& f, uint32_t code) {
+    uint32_t cmap = f.cmap;
     for (int guard = 0; cmap && guard < 64; guard++) {
         if (!InRam(cmap, 0x18) || std::memcmp(g_mem + cmap, "CMAP", 4)) break;
         const uint32_t lo = rd16(cmap + 8), hi = rd16(cmap + 10), method = rd16(cmap + 12), pnext = rd32(cmap + 16);
-        for (uint32_t code = 0xE000; code <= 0xE003; code++) {
-            if (code < lo || code > hi) continue;
-            int idx = -1;
-            if (method == 0) idx = static_cast<int>(rd16(cmap + 0x14) + code - lo);
-            else if (method == 1) { const uint32_t v = rd16(cmap + 0x14 + 2 * (code - lo)); if (v != 0xFFFF) idx = static_cast<int>(v); }
-            else if (method == 2) {
+        if (code >= lo && code <= hi) {
+            if (method == 0) return static_cast<int>(rd16(cmap + 0x14) + code - lo);
+            if (method == 1) { const uint32_t v = rd16(cmap + 0x14 + 2 * (code - lo)); return v == 0xFFFF ? -1 : static_cast<int>(v); }
+            if (method == 2) {
                 const uint32_t n = rd16(cmap + 0x14);
                 for (uint32_t k = 0; k < n && k < 0x4000; k++)
-                    if (rd16(cmap + 0x16 + 4 * k) == code) { idx = static_cast<int>(rd16(cmap + 0x18 + 4 * k)); break; }
+                    if (rd16(cmap + 0x16 + 4 * k) == code) return static_cast<int>(rd16(cmap + 0x18 + 4 * k));
             }
-            if (idx >= 0) glyph_of[code - 0xE000] = idx;
+        } else if (method == 2) {   // (a scan list covers any codes)
+            const uint32_t n = rd16(cmap + 0x14);
+            for (uint32_t k = 0; k < n && k < 0x4000; k++)
+                if (rd16(cmap + 0x16 + 4 * k) == code) return static_cast<int>(rd16(cmap + 0x18 + 4 * k));
         }
-        cmap = pnext ? (pnext >= a ? pnext : a + pnext) - 8 : 0;
+        cmap = pnext ? Ptr(f, pnext) - 8 : 0;
     }
-    const uint32_t per = cols * rows;
+    return -1;
+}
+
+// a glyph's cell (geometry only); false when outside the font
+bool CellOf(const Font& f, int glyph, Cell& c) {
+    const uint32_t per = f.cols * f.rows;
+    if (glyph < 0 || !per) return false;
+    const uint32_t g = static_cast<uint32_t>(glyph), sheet = g / per, cell = g % per;
+    if (sheet >= f.nsheets) return false;
+    c.f = f;
+    c.font = f.a;
+    c.sheet = f.sheets + sheet * f.sheet_size;
+    c.sheet_w = f.sw;
+    c.sheet_h = f.sh;
+    c.fmt = f.fmt;
+    c.x0 = static_cast<int>((cell % f.cols) * static_cast<uint32_t>(f.cw + 1) + 1);
+    c.y0 = static_cast<int>((cell / f.cols) * static_cast<uint32_t>(f.ch + 1) + 1);
+    c.w = f.cw;
+    c.h = f.ch;
+    return c.x0 + c.w <= static_cast<int>(f.sw) && c.y0 + c.h <= static_cast<int>(f.sh);
+}
+
+// Read a font at `a` (its CFNT header): its button cells, or none when it is not a font as expected
+void ReadFont(uint32_t a, std::vector<Cell>& out) {
+    if (!InRam(a, 0x40) || rd16(a + 4) != 0xFEFF) return;
+    const uint32_t finf = a + rd16(a + 6);
+    if (!InRam(finf, 0x20) || std::memcmp(g_mem + finf, "FINF", 4)) return;
+    Font f;
+    f.a = a;
+    const uint32_t ptglp = rd32(finf + 0x10), pcmap = rd32(finf + 0x18);
+    const uint32_t tglp = Ptr(f, ptglp) - 8;
+    f.cmap = pcmap ? Ptr(f, pcmap) - 8 : 0;
+    if (!InRam(tglp, 0x20) || std::memcmp(g_mem + tglp, "TGLP", 4)) return;
+    f.cw = g_mem[tglp + 8];
+    f.ch = g_mem[tglp + 9];
+    f.sheet_size = rd32(tglp + 12);
+    f.nsheets = rd16(tglp + 16);
+    f.fmt = static_cast<int>(rd16(tglp + 18));
+    f.cols = rd16(tglp + 20);
+    f.rows = rd16(tglp + 22);
+    f.sw = rd16(tglp + 24);
+    f.sh = rd16(tglp + 26);
+    f.sheets = Ptr(f, rd32(tglp + 28));
+    if (dbg > 0) std::fprintf(stderr, "fontglyphs: font %08x: cell %dx%d, %u sheets of %ux%u format %d (%u x %u cells, %u bytes) at %08x\n",
+                              a, f.cw, f.ch, f.nsheets, f.sw, f.sh, f.fmt, f.cols, f.rows, f.sheet_size, f.sheets);
+    if (f.fmt != 8 && f.fmt != 9 && f.fmt != 11) return;
+    if (!f.cols || !f.rows || !f.sw || !f.sh || f.sw % 8 || f.sh % 8 || !InRam(f.sheets, f.sheet_size * f.nsheets)) return;
     for (int b = 0; b < 4; b++) {
-        if (glyph_of[b] < 0) continue;
-        const uint32_t g = static_cast<uint32_t>(glyph_of[b]), sheet = g / per, cell = g % per;
-        if (sheet >= nsheets) continue;
         Cell c;
-        c.font = a;
+        if (!CellOf(f, GlyphIndex(f, 0xE000u + static_cast<uint32_t>(b)), c)) continue;
         c.glyph = b;
-        c.sheet = sheets + sheet * sheet_size;
-        c.sheet_w = sw;
-        c.sheet_h = sh;
-        c.fmt = static_cast<int>(fmt);
-        c.x0 = static_cast<int>((cell % cols) * static_cast<uint32_t>(cw + 1) + 1);
-        c.y0 = static_cast<int>((cell / cols) * static_cast<uint32_t>(ch + 1) + 1);
-        c.w = cw;
-        c.h = ch;
-        if (c.x0 + c.w > static_cast<int>(sw) || c.y0 + c.h > static_cast<int>(sh)) continue;
-        if (dbg > 0) std::fprintf(stderr, "fontglyphs:   U+%04X glyph %u: sheet %08x cell at %d,%d\n", 0xE000 + b, g, c.sheet, c.x0, c.y0);
+        if (dbg > 0) std::fprintf(stderr, "fontglyphs:   U+%04X: sheet %08x cell at %d,%d\n", 0xE000 + b, c.sheet, c.x0, c.y0);
         out.push_back(std::move(c));
     }
 }
@@ -129,7 +157,7 @@ void Scan() {
     // keep the fonts already handled (their originals) when the same cells are found again
     for (auto& c : got) {
         for (auto& old : cells)
-            if (old.font == c.font && old.sheet == c.sheet && old.x0 == c.x0 && old.y0 == c.y0) { c.original = old.original; c.mine = old.mine; c.drawn = old.drawn; }
+            if (old.font == c.font && old.sheet == c.sheet && old.x0 == c.x0 && old.y0 == c.y0) { c.original = old.original; c.mine = old.mine; c.drawn = old.drawn; c.kind = old.kind; }
     }
     cells = std::move(got);
     fonts = found;
@@ -197,9 +225,27 @@ void WriteCell(const Cell& c, const std::vector<uint8_t>& v) {
     rt_mem_written(c.sheet, c.sheet + SheetBytes(c));
 }
 
-void Draw(Cell& c) {
-    c.original = ReadCell(c);
-    // the game's glyph's bounds (its ring): the symbol drawn over the same place, at the same size
+// the key's character as the font draws it: its alpha (0..1) over its own bounds, w x h; false when the font lacks it
+bool KeyGlyph(const Cell& c, uint32_t code, std::vector<float>& alpha, int& w, int& h) {
+    Cell k;
+    if (!CellOf(c.f, GlyphIndex(c.f, code), k)) return false;
+    int x0 = k.w, y0 = k.h, x1 = -1, y1 = -1;
+    for (int y = 0; y < k.h; y++)
+        for (int x = 0; x < k.w; x++)
+            if (Alpha(k, GetPix(k, x, y)) > 2) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+    if (x1 < 0) return false;
+    w = x1 - x0 + 1;
+    h = y1 - y0 + 1;
+    alpha.assign(static_cast<size_t>(w * h), 0.f);
+    const float full = k.fmt == 8 ? 15.f : 15.f;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) alpha[static_cast<size_t>(y * w + x)] = static_cast<float>(Alpha(k, GetPix(k, x0 + x, y0 + y))) / full;
+    return true;
+}
+
+void Draw(Cell& c, int kind) {
+    if (!c.drawn) c.original = ReadCell(c);
+    // the game's glyph's bounds (its ring): ours over the same place, at the same size
     int bx0 = c.w, by0 = c.h, bx1 = -1, by1 = -1;
     for (int y = 0; y < c.h; y++)
         for (int x = 0; x < c.w; x++)
@@ -209,29 +255,51 @@ void Draw(Cell& c) {
     if (bx1 < 0) { bx0 = 0; by0 = 0; bx1 = c.w - 1; by1 = c.h - 1; }
     const float side = static_cast<float>(std::max(bx1 - bx0 + 1, by1 - by0 + 1));
     const float cx = (static_cast<float>(bx0) + static_cast<float>(bx1) + 1.f) * .5f, cy = (static_cast<float>(by0) + static_cast<float>(by1) + 1.f) * .5f;
+    // a key: its character from the font, fitted into the ring's middle (Space: drawn)
+    std::vector<float> key;
+    int kw = 0, kh = 0;
+    const uint32_t code = kind >= 0x100 ? static_cast<uint32_t>(kind - 0x100) : 0;
+    const bool letter = code && code != ' ' && KeyGlyph(c, code, key, kw, kh);
+    const float fit = letter ? .5f / static_cast<float>(std::max(kw, kh)) : 0.f;   // (unit box per key pixel)
     c.mine.assign(static_cast<size_t>(c.w * c.h), 0);
     for (int y = 0; y < c.h; y++)
         for (int x = 0; x < c.w; x++) {
             float a = 0.f;   // 4x4 samples a pixel
             for (int s = 0; s < 16; s++) {
                 const float px = static_cast<float>(x) + (static_cast<float>(s & 3) + .5f) / 4.f, py = static_cast<float>(y) + (static_cast<float>(s >> 2) + .5f) / 4.f;
-                a += Coverage(c.glyph, (px - cx) / side + .5f, (py - cy) / side + .5f);
+                const float u = (px - cx) / side + .5f, v = (py - cy) / side + .5f;
+                if (kind == 1) { a += Coverage(c.glyph, u, v); continue; }
+                const float ux = u - .5f, vy = v - .5f, r = std::sqrt(ux * ux + vy * vy);
+                float cov = std::clamp((.47f - r) / .03f + .5f, 0.f, 1.f) * std::clamp((r - .39f) / .03f + .5f, 0.f, 1.f);
+                if (letter) {   // the key's glyph, centered, its larger side half the ring's
+                    const float gx = ux / fit + static_cast<float>(kw) * .5f, gy = vy / fit + static_cast<float>(kh) * .5f;
+                    const int ix = static_cast<int>(std::floor(gx)), iy = static_cast<int>(std::floor(gy));
+                    if (ix >= 0 && iy >= 0 && ix < kw && iy < kh) cov = std::max(cov, key[static_cast<size_t>(iy * kw + ix)]);
+                } else if (code == ' ') {   // a space sign: a low bracket
+                    const float t = .05f, bx = std::fabs(ux), base = .1f;
+                    const float bottom = (bx < .22f && std::fabs(vy - base) < t) ? 1.f : 0.f;
+                    const float sides = (std::fabs(bx - .22f) < t && vy > -.02f && vy < base + t) ? 1.f : 0.f;
+                    cov = std::max({cov, bottom, sides});
+                }
+                a += cov;
             }
             a /= 16.f;
-            uint8_t v;
-            if (c.fmt == 11) v = static_cast<uint8_t>(std::lround(a * 15.f));
-            else if (c.fmt == 9) v = static_cast<uint8_t>(0xF0 | std::lround(a * 15.f));   // white, the alpha
-            else v = static_cast<uint8_t>(std::lround(a * 255.f));
-            c.mine[static_cast<size_t>(y * c.w + x)] = v;
+            uint8_t val;
+            if (c.fmt == 11) val = static_cast<uint8_t>(std::lround(a * 15.f));
+            else if (c.fmt == 9) val = static_cast<uint8_t>(0xF0 | std::lround(a * 15.f));   // white, the alpha
+            else val = static_cast<uint8_t>(std::lround(a * 255.f));
+            c.mine[static_cast<size_t>(y * c.w + x)] = val;
         }
     WriteCell(c, c.mine);
     c.drawn = true;
+    c.kind = kind;
 }
 
 void Restore(Cell& c) {
     if (!c.drawn || c.original.empty()) return;
     WriteCell(c, c.original);
     c.drawn = false;
+    c.kind = 0;
 }
 
 double Seconds() {
@@ -249,18 +317,32 @@ extern "C" void nl_font_glyphs_frame(void) {
         last_scan = now;
         std::thread([] { Scan(); scanning = false; }).detach();
     }
-    static int forced = -1;
-    if (forced < 0) { const char* e = std::getenv("NL_BUTTON_ICONS"); forced = e && !std::strcmp(e, "playstation"); }
-    const bool symbols = forced || G::device.load(std::memory_order_relaxed) == G::PlayStation;
+    static int forced = -1;   // NL_BUTTON_ICONS: 1 playstation, 2 keyboard
+    if (forced < 0) {
+        const char* e = std::getenv("NL_BUTTON_ICONS");
+        forced = e && !std::strcmp(e, "playstation") ? 1 : e && !std::strcmp(e, "keyboard") ? 2 : 0;
+    }
+    const unsigned device = G::device.load(std::memory_order_relaxed);
+    const bool ps = forced == 1 || (!forced && device == G::PlayStation);
+    const bool keyboard = forced == 2 || (!forced && device == G::Keyboard);
+    const int* keys = input_key_binds();
     std::lock_guard<std::mutex> g(lock);
     for (auto& c : cells) {
         if (std::memcmp(g_mem + c.font, "CFN", 3)) continue;   // (gone)
-        if (c.drawn && ReadCell(c) != c.mine) c.drawn = false;   // (the game loaded its font there again: its own pixels)
-        if (symbols && !c.drawn) {
-            Draw(c);
-            if (dbg > 0) std::fprintf(stderr, "fontglyphs: U+%04X drawn as the PlayStation symbol (sheet %08x)\n", 0xE000 + c.glyph, c.sheet);
-        } else if (!symbols && c.drawn) {
-            Restore(c);
+        if (c.drawn && ReadCell(c) != c.mine) { c.drawn = false; c.kind = 0; }   // (the game loaded its font there again)
+        int want = 0;
+        if (ps) want = 1;
+        else if (keyboard && keys) {   // A, B, X, Y are the controls 0..3 (input.c)
+            const int k = keys[c.glyph];
+            if (k == ' ' || (k >= '0' && k <= '9')) want = 0x100 + k;
+            else if (k >= 'a' && k <= 'z') want = 0x100 + (k - 'a' + 'A');
+        }
+        if (want == c.kind && (want != 0) == c.drawn) continue;
+        if (c.drawn) Restore(c);
+        if (want) {
+            Draw(c, want);
+            if (dbg > 0) std::fprintf(stderr, "fontglyphs: U+%04X drawn as %s%c\n", 0xE000 + c.glyph, want == 1 ? "the PlayStation symbol" : "the key ",
+                                      want == 1 ? ' ' : static_cast<char>(want - 0x100));
         }
     }
 }
