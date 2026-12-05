@@ -6,7 +6,9 @@
 #include "state.h"
 #include "nl/nl.h"
 #include "dump.h"
+#include "runtime.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define HDR(id, normal, translate) (((uint32_t)(id) << 16) | ((normal) << 6) | (translate))
@@ -45,12 +47,66 @@ static void generic_handle(KThread *t, uint32_t *cmd, KObject *s) { (void)t; unh
 static struct {
     uint32_t lock, notif_event, param_event;
     int param_pending;           /* a parameter is waiting to be received */
-    uint32_t param_cmd;          /* 1 = Wakeup */
+    uint32_t param_cmd;          /* 1 = Wakeup, 0xA = WakeupByExit (a library applet closed) */
+    uint32_t param_sender;       /* the app id it comes from (0: the system) */
+    uint32_t param_size;         /* its data (param_data) */
+    uint32_t param_handle;       /* a handle it carries (an applet's shared memory), 0 for none */
+    uint8_t param_data[0x100];
 } apt;
+
+/* ---- library applets the game starts (APT StartLibraryApplet), answered at once as Azahar's built-in ones do ---- */
+/* The Mii Selector (app id 0x402): Super Mario 3D Land asks for the player's Mii once its first file is made (for
+   StreetPass). The answer is the standard Mii Azahar's built-in selector gives, named "Player": MiiSelectorReturn, 0x84
+   bytes (return code, guest Mii selected, guest index: big-endian; the Mii data, 0x5C bytes, its padding and a CRC-16
+   (CCITT, big-endian) of both; the guest Mii's name). */
+static uint32_t mii_selector_result(uint8_t *out) {
+    memset(out, 0, 0x84);
+    uint8_t *m = out + 0x0C;   /* the Mii data */
+    static const uint8_t head[0x1A] = {
+        0x03, 0x00, 0x10, 0x30,                            /* version, options, position, console */
+        0xD2, 0x85, 0xB6, 0xB3, 0x00, 0xC8, 0x85, 0x0A,    /* system id */
+        0x98, 0x39, 0x1E, 0xE4,                            /* Mii id */
+        0x40, 0xF4, 0x07, 0xB7, 0x37, 0x10,                /* MAC */
+        0x00, 0x00,                                        /* padding */
+        0xA6, 0x00 };                                      /* details (sex, birthday, color, favorite) */
+    memcpy(m, head, sizeof head);
+    static const char name[] = "Player", author[] = "3DNewLand";
+    for (int i = 0; name[i]; i++) m[0x1A + 2 * i] = (uint8_t)name[i];   /* UTF-16 */
+    static const uint8_t look[0x1A] = {
+        0x40, 0x40, 0x00, 0x00, 0x21, 0x01,                /* height, width, face, face details, hair, hair details */
+        0x02, 0x68, 0x44, 0x18, 0x26, 0x34, 0x46, 0x14,    /* eyes, eyebrows */
+        0x81, 0x12, 0x17, 0x68, 0x0D, 0x00, 0x00, 0x29,    /* nose, mouth, mustache, beard */
+        0x00, 0x52, 0x48, 0x50 };                          /* glasses, mole */
+    memcpy(m + 0x2E, look, sizeof look);
+    for (int i = 0; author[i]; i++) m[0x48 + 2 * i] = (uint8_t)author[i];
+    uint16_t crc = 0;   /* CRC-16/XMODEM over the Mii data and its padding */
+    for (int i = 0; i < 0x5E; i++) {
+        crc ^= (uint16_t)(m[i] << 8);
+        for (int b = 0; b < 8; b++) crc = (uint16_t)(crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1);
+    }
+    out[0x0C + 0x5E] = (uint8_t)(crc >> 8); out[0x0C + 0x5F] = (uint8_t)crc;
+    out[0x0B] = 0xFF; out[0x0A] = 0xFF; out[0x09] = 0xFF; out[0x08] = 0xFF;   /* no guest Mii: index -1 */
+    return 0x84;
+}
+
+/* the applet's answer once it "closes": a WakeupByExit parameter from it with its data, the parameter event signaled */
+static void library_applet_start(uint32_t appid) {
+    uint32_t size = 0;
+    if (appid == 0x402) size = mii_selector_result(apt.param_data);
+    else fprintf(stderr, "apt: library applet %#x is not available: it closes at once with no data\n", appid);
+    apt.param_sender = appid; apt.param_cmd = 0xA; apt.param_size = size; apt.param_pending = 1; apt.param_handle = 0;
+    KObject *e = k_obj(apt.param_event);
+    if (e) k_signal(e);
+    fprintf(stderr, "apt: library applet %#x started and closed (%u bytes back)\n", appid, size);
+}
 
 static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
     uint32_t id = cmd[0] >> 16;
+    {   /* PWR_APT_TRACE=1: each command and its first words */
+        static int tr = -1; if (tr < 0) tr = getenv("PWR_APT_TRACE") != NULL;
+        if (tr) fprintf(stderr, "apt: [k%d] %08x %08x %08x %08x %08x\n", t ? t->index : -1, cmd[0], cmd[1], cmd[2], cmd[3], cmd[4]);
+    }
     switch (id) {
     case 0x01:   /* GetLockHandle(attr) -> attr, state, lock mutex */
         if (!apt.lock) { KObject *m = k_alloc(KO_MUTEX); apt.lock = k_new_handle(m); }
@@ -67,14 +123,62 @@ static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
     case 0x03: cmd[0] = HDR(3, 1, 0); cmd[1] = RES_OK; return;                       /* Enable */
     case 0x0B: cmd[0] = HDR(0xB, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;          /* InquireNotification: none */
     case 0x0D: case 0x0E: {  /* ReceiveParameter / GlanceParameter(appid, buffer size) */
-        uint32_t c_ = apt.param_pending ? apt.param_cmd : 0;
-        if (id == 0x0D) apt.param_pending = 0;
+        const int pending = apt.param_pending;
+        uint32_t c_ = pending ? apt.param_cmd : 0, want = cmd[2], n = pending ? apt.param_size : 0;
+        if (n > want) n = want;
+        /* the data into the receive buffer the caller gave (its static buffer 0: TLS +0x180 descriptor, +0x184 address) */
+        const uint32_t to = t ? rd32(t->cpu.tls + 0x184) : 0, room = t ? rd32(t->cpu.tls + 0x180) >> 14 : 0;
+        if (n > room) n = room;
+        if (n && to) memcpy(g_mem + to, apt.param_data, n);
+        const uint32_t sender = pending ? apt.param_sender : 0, handle = pending ? apt.param_handle : 0;
+        if (id == 0x0D) { apt.param_pending = 0; apt.param_size = 0; apt.param_sender = 0; apt.param_handle = 0; }
         cmd[0] = HDR(id, 4, 4); cmd[1] = RES_OK;
-        cmd[2] = 0;          /* sender app id */
-        cmd[3] = c_;         /* signal type: 1 = Wakeup */
-        cmd[4] = 0;          /* parameter size */
-        cmd[5] = 0x10; cmd[6] = 0;   /* handle descriptor + handle (none) */
-        cmd[7] = 0; cmd[8] = 0;      /* static buffer descriptor (no data) */
+        cmd[2] = sender;     /* sender app id */
+        cmd[3] = c_;         /* signal type: 1 = Wakeup, 0xA = WakeupByExit */
+        cmd[4] = n;          /* parameter size */
+        cmd[5] = 0x10; cmd[6] = handle;   /* handle descriptor + handle (0: none) */
+        cmd[7] = n << 14 | 2; cmd[8] = to;   /* static buffer descriptor */
+        return;
+    }
+    case 0x06: {   /* GetAppletInfo(app id) -> title id, media type, registered, loaded, attributes: the library applets are
+                      there (library_applet_start answers for them) */
+        const uint32_t a = cmd[1];
+        const int lib = a >= 0x401 && a <= 0x409;
+        cmd[0] = HDR(6, 7, 0); cmd[1] = RES_OK;
+        cmd[2] = lib ? 0x00008000u | (a & 0xff) << 8 : 0; cmd[3] = lib ? 0x00040030u : 0;   /* (a system applet's title id) */
+        cmd[4] = 0; cmd[5] = lib; cmd[6] = lib; cmd[7] = 0;
+        return;
+    }
+    case 0x0C: {   /* SendParameter(source, destination, signal, size, handle, buffer): a Request to a library applet (its
+                      capture buffer's size, before StartLibraryApplet) is answered with a Response holding a block of shared
+                      memory that size, as Azahar's built-in applets answer */
+        const uint32_t dst = cmd[2], signal = cmd[3], size = cmd[4], buf = cmd[8];
+        cmd[0] = HDR(0xC, 1, 0); cmd[1] = RES_OK;
+        if (dst >= 0x401 && dst <= 0x409 && signal == 2) {
+            static uint32_t mem_handle; const uint32_t base = 0x1B400000u;
+            uint32_t want = size >= 4 && buf ? rd32(buf) : 0x8000u;
+            if (want > 0x200000u) want = 0x200000u;
+            if (!mem_handle) {
+                rt_mem_commit(base, 0x200000u);
+                KObject *m = k_alloc(KO_SHMEM); m->addr = base; m->size = (want + 0xfffu) & ~0xfffu; mem_handle = k_new_handle(m);
+            }
+            apt.param_sender = dst; apt.param_cmd = 3; apt.param_size = 0; apt.param_pending = 1; apt.param_handle = mem_handle;
+            KObject *e = k_obj(apt.param_event);
+            if (e) k_signal(e);
+        } else fprintf(stderr, "apt: SendParameter to %#x signal %u (%u bytes) not answered\n", dst, signal, size);
+        return;
+    }
+    case 0x09: {   /* IsRegistered(app id): the application, and the library applets (once preloaded, at once here) */
+        const uint32_t a = cmd[1];
+        cmd[0] = HDR(9, 2, 0); cmd[1] = RES_OK; cmd[2] = a == 0x300 || (a >= 0x401 && a <= 0x409);
+        return;
+    }
+    case 0x16: cmd[0] = HDR(0x16, 1, 0); cmd[1] = RES_OK; return;                     /* PrepareToStartLibraryApplet */
+    case 0x18: cmd[0] = HDR(0x18, 1, 0); cmd[1] = RES_OK; return;                     /* PreloadLibraryApplet */
+    case 0x1E: {   /* StartLibraryApplet(app id, buffer size, handle, buffer) */
+        const uint32_t a = cmd[1];
+        cmd[0] = HDR(0x1E, 1, 0); cmd[1] = RES_OK;
+        library_applet_start(a);
         return;
     }
     case 0x43: cmd[0] = HDR(0x43, 1, 0); cmd[1] = RES_OK; return;                     /* NotifyToWait */
@@ -234,6 +338,22 @@ static const Service services[] = {
     { "cecd:u", generic_handle },
     { "boss:U", generic_handle },
     { "soc:U", soc_handle },
+    /* the rest of Super Mario 3D Land's ExHeader service list: answered with success and no outputs (generic_handle)
+       until the game needs more of one (it asks srv: for each at the start, and a missing one ends in svcBreak) */
+    { "cam:u", generic_handle },
+    { "dlp:FKCL", generic_handle },
+    { "dlp:SRVR", generic_handle },
+    { "http:C", generic_handle },
+    { "ldr:ro", generic_handle },
+    { "mic:u", generic_handle },
+    { "news:u", generic_handle },
+    { "nwm::UDS", generic_handle },
+    { "ssl:C", generic_handle },
+    { "y2r:u", generic_handle },
+    { "pxi:dev", generic_handle },
+    { "$hioFIO", generic_handle },
+    { "$hostio0", generic_handle },
+    { "$hostio1", generic_handle },
 };
 
 const Service *svc_find(const char *name) {

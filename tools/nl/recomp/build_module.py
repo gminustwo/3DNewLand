@@ -66,31 +66,16 @@ A64 = RUNTIME / 'a64'  # <emmintrin.h>/<xmmintrin.h> for AArch64 (nl_sse_a64.h)
 sys.path.insert(0, str(HERE))
 
 # The releases the recompiler's tables fit (patchable.txt, extra_entries.txt, the port's patches): by program id, the
-# release's name and the SHA-256 of its decompressed ExeFS .code. The tables name the North American game's addresses.
-# The European game's code is the North American one's with 22 bytes changed (none at an address the tables name); the
-# Japanese game is another build of the same code, its addresses translated (release_map_japan.inc, release_map.py).
+# release's name and the SHA-256 of its decompressed ExeFS .code. The tables name the North American game's addresses
+# (revision 1, the release sold since 2012).
 RELEASES = {
-    '00040000001BB200': ('USA', '669090e6caeef405aaf4d2b884749460f8f0b868ecd158c7f1943ac235c102c6'),
-    '00040000001BFB00': ('Europe', '41ec2b6ac078aed182dfae809aec2d0fce899009a705cec6fabc816e3abc1c31'),
-    '00040000001BFC00': ('Japan', 'c7deb58ed9c6abef1a5aff0b2ccf0d618f09e1f367e846b233e954e24908a4d4'),
+    '0004000000054000': ('USA', 'c705711154b1c514d7a0b5d133fabff42834110b198bd4cf86397d0d1c1597e9'),
 }
-JAPAN = '00040000001BFC00'
 
 
 def translator(program_id):
-    """The North American game's address -> this release's (None: none), for the tables; None: the same addresses."""
-    if program_id != JAPAN:
-        return None
-    import bisect
-    import re
-    rows = [(int(a, 16), int(b, 16), int(c)) for a, b, c in re.findall(
-        r'\{0x([0-9A-F]+)u, 0x([0-9A-F]+)u, (-?\d+)\}', (HERE / 'release_map_japan.inc').read_text())]
-    starts = [r[0] for r in rows]
-
-    def translate(address):
-        i = bisect.bisect_right(starts, address) - 1
-        return address + rows[i][2] if i >= 0 and address < rows[i][1] else None
-    return translate
+    """The North American game's address -> this release's: None, the same addresses (one release so far)."""
+    return None
 STEPS = 5
 WINDOWS = os.name == 'nt'
 MACOS = sys.platform == 'darwin'
@@ -302,13 +287,13 @@ def check_dump(dump):
     except (OSError, struct.error) as error:
         raise BuildError('The dump could not be read (%s).' % error)
     if layout['program_id'] not in RELEASES:
-        raise BuildError('This is not Metroid: Samus Returns (USA, Europe or Japan): program %s.' % layout['program_id'])
+        raise BuildError('This is not Super Mario 3D Land (USA): program %s.' % layout['program_id'])
     name, expected = RELEASES[layout['program_id']]
     digest = hashlib.sha256(code).hexdigest()
     if digest != expected:
         raise BuildError('This dump\'s game code is not the version of the %s release the recompiler supports '
                          '(SHA-256 %s...). A modified or damaged dump?' % (name, digest[:16]))
-    log('Metroid: Samus Returns, the %s release (program %s)' % (name, layout['program_id']))
+    log('Super Mario 3D Land, the %s release (program %s)' % (name, layout['program_id']))
     return code, exheader, layout
 
 

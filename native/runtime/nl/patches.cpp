@@ -18,6 +18,8 @@ extern "C" {
 }
 
 extern "C" void nl_apply_patches(void) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     namespace C = NL::Cheats;
     if (!C::randomizer.load() && (rd32(C::RandomizerHook) & 0xFF000000u) == 0xEB000000u) {   // its bl
         C::randomizer = true;
@@ -246,6 +248,8 @@ void WatchCredits() {
 
 // The credits are on: their update ran in the last half second
 extern "C" int nl_credits_showing(void) {
+    return 0;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     const long long seen = credits_seen_ns.load(std::memory_order_relaxed);
     return seen != 0 && SteadyNs() - seen < 500'000'000LL;
 }
@@ -255,6 +259,8 @@ extern "C" int nl_credits_showing(void) {
 // the player has. The words added since a release; a rebuilt module checks them itself, which changes nothing here.
 extern "C" void nl_damage_hooks_install(void);   // cheats.cpp
 extern "C" void nl_patches_module_loaded(void) {
+    return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
+
     const u32 Unchecked[] = {
         Rel(0x4E30C8),   // Hard Mode from the start: a new file's Play (2026-11-03)
         Rel(0x25E300),   // the credits' scroll at the frame rate's pace (frame_rate.h StepPatches, main.c; #93, 2026-11-28)

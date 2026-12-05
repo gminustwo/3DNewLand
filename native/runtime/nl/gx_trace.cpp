@@ -1,0 +1,33 @@
+// PWR_NL_GXQ_TRACE=1: the game's GPU request queue (nngx's command list at *(0x41cfa0 + 0xa0)) at each request it issues
+// (0x28c638) and each completion interrupt's handler (PSC0 0x1072e8, PSC1 0x1072ec, PPF 0x1072e4, P3D 0x107218, DMA
+// 0x28aee8): running/stop flags, count, issued and completed, and the entry about to complete. A debugging aid.
+#include "nl.h"
+#include "cpu.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+constexpr uint32_t State = 0x41cfa0;
+
+void Show(const char* what, CPU* c) {
+    const uint32_t q = rd32(State + 0xa0);
+    if (!q) { std::fprintf(stderr, "gxq: %s lr=%08x (no list)\n", what, c->r[14]); return; }
+    const uint32_t count = rd32(q + 0x20), issued = rd32(q + 0x24), done = rd32(q + 0x28), entries = rd32(q + 0x18);
+    const uint32_t e = entries + done * 28;
+    std::fprintf(stderr, "gxq: %-5s run %u auto %u stop %u list %08x count %u issued %u done %u next-done type %u flags %u %u\n",
+                 what, rd8(State + 0x11), rd8(State + 0x12), rd8(State + 0x18), q, count, issued, done,
+                 done < 0x400 ? rd8(e) : 255, done < 0x400 ? rd8(e + 1) : 255, done < 0x400 ? rd8(e + 2) : 255);
+}
+}  // namespace
+
+extern "C" void nl_gx_trace_install(void) {
+    if (!std::getenv("PWR_NL_GXQ_TRACE")) return;
+    rt_add_call_hook(0x28c638, [](CPU* c) { Show("issue", c); });
+    rt_add_call_hook(0x1072e8, [](CPU* c) { Show("PSC0", c); });
+    rt_add_call_hook(0x1072ec, [](CPU* c) { Show("PSC1", c); });
+    rt_add_call_hook(0x1072e4, [](CPU* c) { Show("PPF", c); });
+    rt_add_call_hook(0x107218, [](CPU* c) { Show("P3D", c); });
+    rt_add_call_hook(0x28aee8, [](CPU* c) { Show("DMA", c); });
+    rt_add_call_hook(0x28488c, [](CPU* c) { Show("run", c); });
+    std::fprintf(stderr, "gxq: tracing the GPU request queue\n");
+}

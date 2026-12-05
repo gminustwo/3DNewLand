@@ -21,11 +21,11 @@ extern DumpFile *g_dump;   /* the game's (main.c): its RomFS for fs.c */
    leave the flag as it was: No-Intro's decrypted European and Japanese ones). 0 when it is an NCCH and was read. */
 int dump_ncch(DumpFile *d, uint8_t header[0x200], uint64_t *ncch_offset, int *plain);
 
-/* Samus Returns' releases, by the program id an NCCH header gives (0x118) */
+/* Super Mario 3D Land's releases, by the program id an NCCH header gives (0x118) */
 enum { NL_USA, NL_EUROPE, NL_JAPAN, NL_RELEASES };
 int dump_release_of(uint64_t program);         /* NL_USA..., -1 for another program */
 const char *dump_release_name(int release);    /* "USA", "Europe", "Japan" ("?" for another) */
-uint64_t dump_release_program(int release);    /* 0x00040000001BB200... */
+uint64_t dump_release_program(int release);    /* 0x0004000000054000... */
 extern int g_release;                          /* the game's (main.c load_dump; NL_USA until then) */
 
 void dump_sha256(const void *data, size_t size, uint8_t out[32]);

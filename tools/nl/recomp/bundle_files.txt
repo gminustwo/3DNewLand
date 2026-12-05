@@ -9,7 +9,6 @@ tools/nl/recomp/emit_thumb.py
 tools/nl/recomp/extra_entries.txt
 tools/nl/recomp/generate.py
 tools/nl/recomp/patchable.txt
-tools/nl/recomp/release_map_japan.inc
 tools/nl/recomp/ticks.cpp
 src/common/common_types.h
 src/common/string_literal.h

@@ -238,8 +238,16 @@ static void push_irq_now(int id) {
 static int irq_hold, nheld; static int held[64];   /* irq_hold: the TriggerCmdReqQueue calls waiting (several: #37) */
 void k_wait_outside_begin(const char *what), k_wait_outside_end(void);
 static void push_irq(int id) {
-    if (irq_hold) {   /* one of each: a long hold must not overflow the game's 52-entry queue with VBlanks (that dropped the P3D) */
-        for (int i = 0; i < nheld; i++) if (held[i] == id) return;
+    if (irq_hold) {   /* VBlanks once each: a long hold must not overflow the game's 52-entry queue with them (that dropped the
+                         P3D). Completions (PSC0/1, PPF, P3D, DMA) each keep their own entry, as on the 3DS: games count
+                         them (recomp-force's Federation Force: two memory fills run in one hold delivered one PSC0, and it
+                         waited for the other forever) */
+        if (id == GSP_IRQ_VBLANK_TOP || id == GSP_IRQ_VBLANK_BOTTOM)
+            for (int i = 0; i < nheld; i++) if (held[i] == id) return;
+        {   /* the log: a completion held twice in one hold (once dropped: the case above) */
+            static int told;
+            for (int i = 0; i < nheld && told < 5; i++) if (held[i] == id) { told++; fprintf(stderr, "gsp: interrupt %d twice in one held batch (both delivered)\n", id); break; }
+        }
         if (nheld < 64) held[nheld++] = id;
         return;
     }
@@ -507,7 +515,7 @@ static void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_w
  * enqueue, kept for the queue slot the command goes to, and the worker runs the copy of the slot it takes the command
  * from. Samus Returns builds its little framebuffer set-up lists in a scratch buffer the same way, and run late at a higher
  * internal resolution they drew its bottom screen into the wrong target or not at all (a jittery file select): its enqueue
- * (nn::gxlow CmdReqQueueTx::TryEnqueue at 0x1AE170) is hooked through the dispatcher (gsp_hook_enqueue, rt_set_call_hook).
+ * (nn::gxlow CmdReqQueueTx::TryEnqueue; Super Mario 3D Land's at 0x289464) is hooked through the dispatcher (gsp_hook_enqueue, rt_set_call_hook).
  * By slot, not in order of copying: when the queue is full the enqueue fails and the game calls it again, and a copy per
  * call put the top screen's set-up list in place of the bottom screen's (same scratch address and size) one frame in a few
  * at 60 FPS and most frames at 144 (the file select drawn 80 lines off). The slot is first + count of the queue header
@@ -574,14 +582,14 @@ void gsp_gx_enqueue_hook(CPU *c) {   /* r0 -> pointer to the queue header, r1 = 
     }
 }
 
-/* Samus Returns: its GX enqueue (0x1AE170 in the North American game; the release's address, release.h), recognized by its
-   first instructions (push {r4-r10, lr}; ldr r3, [r0]; cmp r3, #0; ...; ldrb r2, [r3, #1]; cmp r2, #15), gets the copy
+/* Super Mario 3D Land: its GX enqueue (nn::gxlow's, 0x289464 in the North American game, revision 1), recognized by its
+   first instructions (push {r4-r8, lr}; ldr r2, [r0]; cmp r2, #0; ...; ldrb r3, [r2, #1]; cmp r3, #15), gets the copy
    hook; anything else there (another version) is left alone */
 void gsp_hook_enqueue(void) {
-    const uint32_t pc = nl_addr(0x1AE170u);
-    if (!pc || rd32(pc) != 0xE92D47F0u || rd32(pc + 4) != 0xE5903000u || rd32(pc + 8) != 0xE3530000u ||
-        rd32(pc + 0x14) != 0xE5D32001u || rd32(pc + 0x18) != 0xE352000Fu) {
-        fprintf(stderr, "gsp: the GX enqueue is not where Samus Returns (USA) has it: command lists run from guest memory\n");
+    const uint32_t pc = nl_addr(0x289464u);
+    if (!pc || rd32(pc) != 0xE92D41F0u || rd32(pc + 4) != 0xE5902000u || rd32(pc + 8) != 0xE3520000u ||
+        rd32(pc + 0x18) != 0xE5D23001u || rd32(pc + 0x1C) != 0xE353000Fu) {
+        fprintf(stderr, "gsp: the GX enqueue is not where Super Mario 3D Land (USA) has it: command lists run from guest memory\n");
         return;
     }
     rt_set_call_hook(pc, gsp_gx_enqueue_hook);
@@ -654,8 +662,16 @@ static void gx_exec(const uint32_t *w, uint8_t *snap, int irqs[2]) {
             if (w[1]) { pica_vk_filled(w[1], w[3], w[2], bytes[(w[7] >> 8) & 3]); pica_vk_scanout_invalidate(w[1], w[3]); }
             if (w[4]) { pica_vk_filled(w[4], w[6], w[5], bytes[(w[7] >> 24) & 3]); pica_vk_scanout_invalidate(w[4], w[6]); }
         }
-        if (w[1]) irq = GSP_IRQ_PSC0;
-        if (w[4]) irq2 = GSP_IRQ_PSC1;
+        /* One completion for the command, PSC0 (PSC1 when only the second buffer is filled): Super Mario 3D Land's nngx
+           counts each completion interrupt as one request done (0x28aeec), and its fills clear the color and depth
+           buffers in one command. PSC0 and PSC1 both put its count of finished requests ahead of those issued, and a
+           request that holds the queue until it is done (the title's A) then never matched its completion: the game
+           stopped with its GPU queue empty. PWR_GX_FILL_IRQ2=1: both, as before. */
+        {
+            static int both = -1; if (both < 0) both = getenv("PWR_GX_FILL_IRQ2") != NULL;
+            if (both) { if (w[1]) irq = GSP_IRQ_PSC0; if (w[4]) irq2 = GSP_IRQ_PSC1; }
+            else irq = w[1] ? GSP_IRQ_PSC0 : w[4] ? GSP_IRQ_PSC1 : -1;
+        }
         break;
     case 0x03: {
         uint32_t in_end = w[1] + (w[3] & 0xffff) * (w[3] >> 16) * 4, out_end = w[2] + (w[4] & 0xffff) * (w[4] >> 16) * 4;
@@ -917,6 +933,22 @@ void gsp_hang_report(void) {
         fprintf(stderr, "hang:  gsp thread %d: interrupt queue header %08x, GX queue header %08x, event %s\n", t,
                 rd32(sh() + 0x40u * (uint32_t)t), rd32(sh() + 0x800u + 0x200u * (uint32_t)t), events[t] ? (events[t]->signaled ? "signaled" : "clear") : "none");
     extern void dsp_hang_report(void); dsp_hang_report();
+    const char *e = getenv("PWR_HANG_DUMP");   /* <hex addr>:<hex bytes>[,...]: guest memory words (mapped ones only!) */
+    if (e) {
+        for (const char *p = e; *p; ) {
+            char *end; uint32_t a = (uint32_t)strtoul(p, &end, 16), n = 0x40;
+            if (*end == ':') n = (uint32_t)strtoul(end + 1, &end, 16);
+            if (a) {
+                for (uint32_t i = 0; i < n; i += 16) {
+                    fprintf(stderr, "hang: %08x:", a + i);
+                    for (uint32_t k = i; k < i + 16 && k < n; k += 4) fprintf(stderr, " %08x", rd32(a + k));
+                    fprintf(stderr, "\n");
+                }
+            }
+            p = *end == ',' ? end + 1 : end;
+            if (end == p && *p) break;
+        }
+    }
 }
 
 /* ---- save states (state.h) ---- */

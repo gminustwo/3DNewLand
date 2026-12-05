@@ -1,6 +1,5 @@
 /* The game's addresses in the running release (release.c). The port names the game's code and data as the North
-   American game has them (the European game's are the same); the Japanese game is another build of the same code, its
-   functions and data elsewhere (tools/nl/recomp/release_map_japan.inc). */
+   American game (revision 1) has them, the one release it supports so far. */
 #ifndef NL_RELEASE_H
 #define NL_RELEASE_H
 #include <stdint.h>
