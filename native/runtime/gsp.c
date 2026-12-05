@@ -897,6 +897,10 @@ void gsp_handle(KThread *t, uint32_t *cmd, KObject *s) {
         }
         if ((off >= 0x400400 && off < 0x400600)) screen_from_regs = 1;
         k_trace("gsp: WriteHWRegs%s %06x size=%x first=%08x", id == 2 ? "WithMask" : "", off, size, size >= 4 ? rd32(data) : 0);
+        {   /* PWR_GSP_SCREENLOG=1: the screens' registers the game writes, as it writes them */
+            static int sl = -1; if (sl < 0) sl = getenv("PWR_GSP_SCREENLOG") != NULL;
+            if (sl && off < 0x400000) fprintf(stderr, "gsp: WriteHWRegs%s %06x size %x: %08x\n", id == 2 ? "WithMask" : "", off, size, size >= 4 ? rd32(data) : 0);
+        }
         cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK; break;
     }
     case 0x04: case 0x08: case 0x09: case 0x0B: case 0x10: case 0x16: case 0x17:
@@ -904,6 +908,10 @@ void gsp_handle(KThread *t, uint32_t *cmd, KObject *s) {
         /* WriteHWRegs, WriteHWRegsWithMask, ReadHWRegs (zeros), Flush/InvalidateDataCache, SetLcdForceBlack,
            SetAxiConfigQoSMode, AcquireRight, ReleaseRight, ImportDisplayCaptureInfo, Save/RestoreVramSysArea, ... */
         if (id == 0x08) rt_mem_written(cmd[1], cmd[1] + cmd[2]);   /* FlushDataCache: the game's writes there reach the GPU */
+        if (id == 0x0B) {   /* SetLcdForceBlack(flag) */
+            static int sl = -1; if (sl < 0) sl = getenv("PWR_GSP_SCREENLOG") != NULL;
+            if (sl) fprintf(stderr, "gsp: SetLcdForceBlack %u\n", cmd[1] & 0xff);
+        }
         if (id == 0x08) { static int ll = -1; if (ll < 0) ll = getenv("PWR_PICA_LISTLOG") != NULL;
                           if (ll) fprintf(stderr, "gsp: FlushDataCache %08x size %x\n", cmd[1], cmd[2]); }
         if (id == 0x04) {   /* ReadHWRegs(offset, size) -> static buffer */
