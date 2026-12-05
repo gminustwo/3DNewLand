@@ -1640,6 +1640,7 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
     /* Samus Returns' single screen: the title menus' backdrop quads on the bottom screen are left out, and the top screen's
        world draws are squeezed to 16:9 and zoomed in clip space (pica_vk.c, the same) */
     float msx = 1, msy = 1, mox = 0, moy = 0;   /* clip-space scale, then offset (times w) */
+    int ui_draw = 0;   /* the game's interface: kept within the HUD's edges (pica_vk.c's) */
     if (nl_single()) {
         const uint32_t fw = R(0x11E) & 0x7ff, fh = ((R(0x11E) >> 12) & 0x3ff) + 1;
         if (fw == 240 && fh == 320) {
@@ -1654,11 +1655,13 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             const float px = -pica_vs_cf[1].x;
             if (depth && !shadow) {
                 nl_world_scale(&msx, &msy);
+                nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { const float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
                 pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy);   /* the game's interface (pica_sw.c) */
+                ui_draw = 1;
             }
         }
     }
@@ -1827,6 +1830,18 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             if (bx >= (int)cur_c->w) bx = (int)cur_c->w - 1; if (by >= (int)cur_c->h) by = (int)cur_c->h - 1;
             const int K = cur_scale;
             d.sc[0] = ax * K; d.sc[1] = ay * K; d.sc[2] = bx >= ax ? (bx - ax + 1) * K : 0; d.sc[3] = by >= ay ? (by - ay + 1) * K : 0;
+        }
+        if (ui_draw) {   /* the interface within the HUD's edges (pica_vk.c, the same) */
+            float ex = 1.f, ey = 1.f;
+            nl_ui_edges(&ex, &ey);
+            if (ex < 1.f || ey < 1.f) {
+                int x0 = (int)floorf(((float)vx + (1.f - ex) * vw) * S), x1 = (int)ceilf(((float)vx + (1.f + ex) * vw) * S);
+                int y0 = (int)floorf(((float)vy + (1.f - ey) * vh) * S), y1 = (int)ceilf(((float)vy + (1.f + ey) * vh) * S);
+                if (x0 < d.sc[0]) x0 = d.sc[0]; if (y0 < d.sc[1]) y0 = d.sc[1];
+                if (x1 > d.sc[0] + d.sc[2]) x1 = d.sc[0] + d.sc[2]; if (y1 > d.sc[1] + d.sc[3]) y1 = d.sc[1] + d.sc[3];
+                if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
+                d.sc[0] = x0; d.sc[1] = y0; d.sc[2] = x1 > x0 ? x1 - x0 : 0; d.sc[3] = y1 > y0 ? y1 - y0 : 0;
+            }
         }
         d.blend = (uint8_t)((R(0x100) >> 8) & 1);
         d.sfac[0] = bfac(bl >> 16 & 15); d.dfac[0] = bfac(bl >> 20 & 15); d.eq[0] = beq(bl & 7);

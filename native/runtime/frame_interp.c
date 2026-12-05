@@ -38,6 +38,8 @@ typedef struct {
     SBuf start;
     double done;
     int ok;
+    int menu;   /* the touch screen's menu was drawn into its left eye (pica.c): its pictures get it too */
+    unsigned seq;   /* the game's frames shown when it was recorded (gsp.c g_gsp_top_frames) */
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
 } FiFrame;
 
@@ -50,8 +52,19 @@ static double fi_t;
 static int replay_draw;                          /* the draw of the run again (index into N's) */
 static V4 saved_cf[96]; static int overridden;
 static unsigned st_pictures, st_draws, st_blended, st_jumps; static double st_ms, st_t, st_begin;   /* fi_stats */
-static unsigned st_frames, st_repeats;
-static int rp_draws, rp_blended, rp_jumped;   /* this picture's (PWR_FI_TRACE) */   /* the game's frames, those that drew the one before again (fi_stats) */
+static unsigned st_frames, st_repeats;   /* the game's frames, those that drew the one before again (fi_stats) */
+static int rp_draws, rp_blended, rp_jumped, rp_unmatched; static uint32_t rp_key[6];   /* this picture's (PWR_FI_TRACE) */
+/* PWR_FI_TRACE=1: the first lines of each trace; =<s> above 1: every line from that run time (from the first ask) for 1.5 s */
+static double now_s(void);
+int fi_trace(int *count, int cap) {
+    static double from = -2, t0;
+    if (from == -2) { const char *e = getenv("PWR_FI_TRACE"); from = e ? atof(e) : -1; t0 = now_s(); }
+    if (from < 0) return 0;
+    if (from <= 1) return (*count)++ < cap;
+    extern double nl_test_clock(double t0);   /* (PWR_TEST_FROM_LOAD=1: from the quick load) */
+    const double t = getenv("PWR_TEST_FROM_LOAD") ? nl_test_clock(t0) : now_s() - t0;
+    return t >= from && t < from + 1.5;
+}
 static pthread_mutex_t L = PTHREAD_MUTEX_INITIALIZER;
 volatile unsigned g_fi_pictures;                 /* pictures made (video.c presents each) */
 static double last_picture_t = -1;
@@ -170,6 +183,8 @@ void fi_note_transfer(uint32_t out_dim) {
         pthread_mutex_lock(&L);
         FiFrame *f = &frames[rec_i];
         f->ok = f->ncmd > 0;
+        { extern int nl_overlay_menu_shown(void); f->menu = nl_overlay_menu_shown(); }
+        { extern unsigned g_gsp_top_frames; f->seq = g_gsp_top_frames; }
         f->done = now_s();
         if (cur_i >= 0 && frames[cur_i].ok) {   /* the time between the game's frames, smoothed (1/60 s in play) */
             const double gap = f->done - frames[cur_i].done;
@@ -220,7 +235,10 @@ void fi_draw_pre(void) {
     const int i = replay_draw++;
     if (cur_i < 0 || prev_i < 0) return;
     const FiFrame *n = &frames[cur_i], *p = &frames[prev_i];
-    if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) return;
+    if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) {
+        if (i < n->ndraw && !rp_unmatched++) memcpy(rp_key, n->draws[i].key, sizeof rp_key);   /* (PWR_FI_TRACE) */
+        return;
+    }
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
     /* each vector of four blended, unless it jumps (a camera cut, a teleport, a texture's scroll wrapping, a counter): a
        change of more than 40% of its size (plus 1) between the two frames keeps N's. A jump keeps N's for the whole run
@@ -233,18 +251,24 @@ void fi_draw_pre(void) {
         float d0 = 0.f;
         for (int c = 0; c < 4; c++) d0 = fmaxf(d0, fabsf((&a[r0].x)[c] - (&b[r0].x)[c]));
         if (d0 == 0.f) { r0++; continue; }
-        int r1 = r0, jump = 0;   /* the run [r0, r1): changed vectors side by side */
+        int r1 = r0, jumps = 0, broken = 0;   /* the run [r0, r1): changed vectors side by side */
         for (; r1 < 96; r1++) {
             const float *x = &a[r1].x, *y = &b[r1].x;
             float d = 0.f, m = 0.f;
             for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
             if (d == 0.f) break;
+            if (!isfinite(d)) broken = 1;
             if (!isfinite(d) || d > 0.4f * (m + 1.f)) {
-                jump = 1;
+                jumps++;
                 static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
-                if (hist) { counts[r1]++; if (++seen % 20000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
+                if (hist) { counts[r1]++; if (++seen % 2000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
             }
         }
+        /* a jump keeps the run as in N when most of its changed vectors jump (a camera cut, a teleport: everything; a
+           counter alone: its run of one); a few among many (one row of each of a skeleton's bones as it walks, at the
+           game's 30 frames a second) are blended with the rest: kept, they held Mario's whole skeleton at 30 Hz while
+           the camera following him moved at 120, and he jittered back and forth on the world map (2026-12-05) */
+        const int jump = broken || jumps * 2 > r1 - r0;
         if (jump) jumped += r1 - r0;
         else for (int r = r0; r < r1; r++) {
             const float *x = &a[r].x, *y = &b[r].x; float *o = &pica_vs_cf[r].x;
@@ -298,9 +322,14 @@ int fi_replay_begin(double t, const uint8_t **arena, const FiCmd **cmds, int *nc
 }
 void fi_replay_end(void) {
     {   /* PWR_FI_TRACE=1: each picture's moment, its draws blended and those with a jump (the first 400) */
-        static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
-        if (tr && n < 400) { n++; fprintf(stderr, "fi: picture at %.3f: %d of %d draws run again, %d blended, %d with a jump\n", fi_t, rp_draws, replay_draw, rp_blended, rp_jumped); }
-        rp_draws = rp_blended = rp_jumped = 0;
+        static int n;
+        if (fi_trace(&n, 400)) {
+            fprintf(stderr, "fi: picture at %.3f: %d of %d draws run again, %d blended, %d with a jump", fi_t, rp_draws, replay_draw, rp_blended, rp_jumped);
+            if (rp_unmatched) fprintf(stderr, "; %d unmatched, the first: shader %x, vertices %08x, indices %08x, count %u, texture %08x, target %08x",
+                                      rp_unmatched, rp_key[0], rp_key[1], rp_key[2], rp_key[3], rp_key[4], rp_key[5]);
+            fputc('\n', stderr);
+        }
+        rp_draws = rp_blended = rp_jumped = rp_unmatched = 0;
     }
     st_ms += (now_s() - st_begin) * 1e3; st_pictures++;
     g_fi_replaying = 0;
@@ -310,6 +339,7 @@ void fi_replay_end(void) {
 }
 
 /* main.c, at each tick: where the picture is between N-1 and N now (by the time between the game's frames): 0..1, -1 none */
+static int behind(void);
 double fi_moment(void) {
     pthread_mutex_lock(&L);
     const double done = cur_i >= 0 && frames[cur_i].ok ? frames[cur_i].done : -1;
@@ -317,12 +347,24 @@ double fi_moment(void) {
     if (done < 0) return -1;
     const double t = (now_s() - done) / period;
     {   /* PWR_FI_TRACE=1: each moment asked, the frame's age and the period (the first 400) */
-        static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
-        if (tr && n < 400) { n++; fprintf(stderr, "fi: moment %.3f (frame %.1f ms old, period %.1f ms)\n", t, (now_s() - done) * 1e3, period * 1e3); }
+        static int n;
+        if (fi_trace(&n, 400)) { fprintf(stderr, "fi: moment %.3f (frame %.1f ms old, period %.1f ms)\n", t, (now_s() - done) * 1e3, period * 1e3); }
     }
+    if (behind()) return -1;   /* (none: the game's own frame) */
     return t < 0 ? 0 : t > 1 ? 1 : t;
 }
-int fi_has_picture(void) { return on && g_fi_pictures > 0 && last_picture_t > 0 && now_s() - last_picture_t < 0.25; }
+/* pica.c, while running frame N again: whether the game's own frame N had the touch screen's menu drawn into it (a fade
+   after the file select has none: the menu put into its pictures anyway blinked over it, 2026-12-05) */
+int fi_frame_menu(void) { return cur_i >= 0 && frames[cur_i].menu; }
+/* the last frame recorded is behind the game's: it showed frames this did not record (a fade after the file select draws
+   no touch screen, whose transfer starts a recording), and pictures from that frame went over them (the file select
+   again, blinking through the fade; 2026-12-05). Its own frames are shown then. Recorded, a frame is the one shown or the
+   next (shown at its swap). */
+static int behind(void) {
+    extern unsigned g_gsp_top_frames;
+    return cur_i < 0 || g_gsp_top_frames - frames[cur_i].seq > 1;
+}
+int fi_has_picture(void) { return on && g_fi_pictures > 0 && last_picture_t > 0 && now_s() - last_picture_t < 0.25 && !behind(); }
 
 /* main.c's stats: the pictures made since the last call, their draws blended, their time on the GX worker */
 void fi_stats(unsigned requests, unsigned missed) {

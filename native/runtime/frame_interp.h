@@ -21,6 +21,7 @@ void fi_note_transfer(uint32_t out_dim);
 void fi_draw_pre(void);
 void fi_draw_post(void);
 uint32_t fi_remap_reg(uint32_t id, uint32_t value);
+int fi_frame_menu(void);   /* the frame run again had the touch screen's menu drawn into it */
 uint32_t fi_remap_va(uint32_t va);    /* a GX command's output */
 uint32_t fi_remap_src(uint32_t va);   /* a GX command's input (moved when the frame makes it) */
 /* gsp.c gsp_fi_replay: the frame to run again (1, with its lock held until fi_replay_end) */

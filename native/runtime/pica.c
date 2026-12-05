@@ -415,7 +415,7 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
     pthread_mutex_lock(&P);
     if (g_fi_replaying) {   /* frame interpolation's picture: the menu drawn into it too, nothing else changed */
         const uint32_t cb = fi_remap_va(pa_to_va((top_fb[3] & 0x0fffffffu) << 3));
-        if (h == 400 && top_fb_ok && cb == in && rec_ready_n && rec_ready_draws && nl_overlay_wanted()) {
+        if (h == 400 && top_fb_ok && cb == in && rec_ready_n && rec_ready_draws && fi_frame_menu()) {   /* (as the game's frame had it) */
             overlay_replay();
             if (pica_vk_enabled()) pica_vk_flush();
         }
