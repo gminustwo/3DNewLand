@@ -127,3 +127,9 @@ void pica_run_buf_timed(const uint8_t *buf, uint32_t va, uint32_t size) {
 }
 
 void pica_stats(uint32_t *lists, uint32_t *draws) { *lists = n_lists; *draws = n_draws; }
+
+/* pica_int.h pica_logic_cmask: a logic op the renderers draw as Copy (once each) */
+void pica_logic_op_unsupported(uint32_t op) {
+    static uint32_t told;
+    if (op < 16 && !(told >> op & 1)) { told |= 1u << op; fprintf(stderr, "pica: logic op %u drawn as Copy\n", op); }
+}
