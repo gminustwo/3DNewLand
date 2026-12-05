@@ -169,7 +169,9 @@ static int ff_pad, ff_key;
 int video_fast_forward(void) {
     const int on = (ff_pad || ff_key) && !nl_overlay_visible();
     static int was;
-    if (on != was) { was = on; fprintf(stderr, "[input] fast-forward %s\n", on ? "on (3x)" : "off"); }
+    static int told;   /* (the log: the first 40 changes) */
+    if (on != was && told < 40) { told++; fprintf(stderr, "[input] fast-forward %s\n", on ? "on (3x)" : "off"); }
+    was = on;
     return on;
 }
 static int select_tap_button = -1;
