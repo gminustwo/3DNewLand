@@ -46,9 +46,8 @@ double last_now = 0.0;
 
 // The view's aspect for a window: with widescreen, the window's own between 16:10 and 32:9 (ultrawide and 16:10 as the
 // settings allow, else 16:9), the world drawn for it (the squeeze, nl_world_scale, and the camera's wider field of
-// view); without, the 3DS's 5:3. 4:3 mode: 4:3.
+// view); without, the 3DS's 5:3. (msr2ds's 4:3 mode is not offered here: a setting left from it is not followed.)
 float ViewAspectWanted(float ww, float wh) {
-    if (P::aspect_4_3.load(std::memory_order_relaxed)) return P::FourThreeAspect;
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
     const float lo = P::fill_16_10.load(std::memory_order_relaxed) ? P::TallAspect : P::WideAspect;
@@ -156,7 +155,7 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
         view_aspect = view_aspect < want ? std::min(want, view_aspect + step) : std::max(want, view_aspect - step);
     }
     P::view_aspect.store(view_aspect, std::memory_order_relaxed);
-    P::world_zoom.store(nl_world_in_play() ? P::zoom.load(std::memory_order_relaxed) : 1.f, std::memory_order_relaxed);
+    P::world_zoom.store(1.f, std::memory_order_relaxed);   // (msr2ds's camera zoom is not offered here: always the game's)
     // the pad's layout: an Xbox or PlayStation pad chooses with its bottom face button where the game waits for a
     // choice (the title, the files, a world map, the menus the overlay shows), and plays with the game's layout in a
     // course (its bottom button B: jump, its right one A: jump too)
