@@ -19,7 +19,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **One screen** in every view: the game's menus, notices and file select appear in the
   middle of the picture; the stocked item and the camera's turns are buttons.
 - **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
-  of the level, with the HUD kept at its shape in the corners (or within the middle 16:9).
+  of the level, with the HUD kept at its shape in the corners (or within the middle 16:9). The
+  world maps stay 16:9, with bars at the sides: their scenery ends a little beyond it.
 - **60 FPS as the game runs it, and 90, 120 or 144 FPS** by frame interpolation (pictures
   between the game's frames, one frame behind).
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
