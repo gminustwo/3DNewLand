@@ -22,6 +22,9 @@
 #include <thread>
 #include <vector>
 #include "cpu.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 extern "C" void rt_mem_written(uint32_t start, uint32_t end);
 extern "C" int* input_key_binds(void);   // input.c: each control's key (SDL keycode), -1 for none   // runtime.h (the renderer re-reads what was written)
 #include "nl/button_glyphs.h"
@@ -54,7 +57,14 @@ std::vector<uint32_t> fonts;      // the fonts found (lock)
 std::atomic<bool> scanning{false};
 int dbg = -1;
 
-bool InRam(uint32_t a, uint32_t n) { return a >= 0x14000000u && a + n <= 0x18000000u && a + n >= a; }
+bool Used(uint32_t a);
+// in the game's linear memory, and used (every 64 KB of it)
+bool InRam(uint32_t a, uint32_t n) {
+    if (!(a >= 0x14000000u && a + n <= 0x18000000u && a + n >= a)) return false;
+    for (uint32_t c = a & ~0xFFFFu; c < a + n; c += 0x10000u)
+        if (!Used(c)) return false;
+    return true;
+}
 
 // a pixel's index in a PICA texture: 8x8 tiles in rows, Morton order inside. (The fonts' sheets are kept the other way up
 // from other textures, so that their cells' places read from the top: checked against a sheet as the game has it.)
@@ -145,11 +155,28 @@ void ReadFont(uint32_t a, std::vector<Cell>& out) {
     }
 }
 
+// the game has used this 64 KB of its memory: on Windows a page is committed when first touched (runtime.c), and the
+// scan must not touch, and so commit, what the game never did (save states keep what is committed)
+bool Used(uint32_t a) {
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION mbi;
+    return VirtualQuery(g_mem + a, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT;
+#else
+    (void)a;
+    return true;   // (an untouched page reads as the shared zero page)
+#endif
+}
+
 void Scan() {
     std::vector<uint32_t> found;
-    for (uint32_t a = 0x14000000u; a < 0x18000000u - 0x40; a += 4) {
-        const uint8_t* p = g_mem + a;
-        if (p[0] == 'C' && p[1] == 'F' && p[2] == 'N' && (p[3] == 'T' || p[3] == 'U')) found.push_back(a);
+    for (uint32_t chunk = 0x14000000u; chunk < 0x18000000u; chunk += 0x10000u) {
+        if (!Used(chunk)) continue;
+        const uint32_t end = chunk + 0x10000u - 4;
+        for (uint32_t a = chunk; a < end; a += 4) {
+            const uint8_t* p = g_mem + a;
+            if (p[0] == 'C' && p[1] == 'F' && p[2] == 'N' && (p[3] == 'T' || p[3] == 'U') && Used(a + 0x40 < 0x18000000u ? a : chunk))
+                found.push_back(a);
+        }
     }
     std::vector<Cell> got;
     for (uint32_t a : found) ReadFont(a, got);
