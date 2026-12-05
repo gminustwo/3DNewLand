@@ -3364,7 +3364,7 @@ void Publish() {
 // The game's menu (nl_report_tick): the REPORT tab and the Discord button, none of the launcher's own rows; Quit to
 // the launcher in a game started without it
 bool game_reports = false;   // (nl_report_game_start's ReportOption)
-bool game_without_launcher = false;   // (nl_report_game_start's: NL_STARTED_BY direct or skip, StartGame's)
+bool game_has_launcher = false;   // (nl_report_game_start's: NL_STARTED_BY set, StartGame's: a launcher waits)
 void PublishGame() {
     Snapshot s;
     {
@@ -3382,20 +3382,22 @@ void PublishGame() {
         s.discord = NL_DISCORD_INVITE;
     }
     s.report_option = game_reports;
-    s.quit_to_launcher = game_without_launcher;
+    s.quit_to_launcher = game_has_launcher;
     NL::GetOverlay().SetLauncher(s);
 }
 
 } // namespace
 
-// The game's process (main.c): its menu gets the REPORT tab and the Discord button, and Quit to the launcher when the
-// launcher's window did not start it (its exit code NL_EXIT_LAUNCHER opens it). The user folder is the one its mods are
+// The game's process (main.c): its menu gets the REPORT tab and the Discord button, and Quit to the launcher when a
+// launcher's process started it (its exit code NL_EXIT_LAUNCHER opens the launcher's window). The user folder is the one its mods are
 // found in (beside nl/settings.ini); the logs are read when the tab first opens.
 extern "C" void nl_report_game_start(const char* user_dir) {
     S.user = FromUtf8(user_dir && *user_dir ? user_dir : "user");
     game_reports = ReportOption();
 #ifndef __ANDROID__
-    if (const char* by = std::getenv("NL_STARTED_BY")) game_without_launcher = !std::strcmp(by, "direct") || !std::strcmp(by, "skip");
+    // Quit to the launcher wherever a launcher's process waits for the game (its window or not): since closing the game
+    // ends the program (Launcher), it is the way back to the launcher's window
+    if (std::getenv("NL_STARTED_BY")) game_has_launcher = true;
 #endif
     std::scoped_lock lock{S.lock};
     S.in_game = true;
@@ -3736,6 +3738,16 @@ int Launcher() {
                 S.playing = false;
             }
             if (code == NL_EXIT_RESTART && StartGame()) continue;   // its menu's Restart
+            // The game closed (its window, its menu's Quit): the program ends with it. The launcher comes back for its
+            // menu's Quit to the launcher, and after an error (the REPORT tab). Until 2026-12-05 it came back every
+            // time, a second window to close (the user: "it seems like 2 versions of the game open? Like the launcher
+            // and game").
+            if (code == 0) {
+                std::fprintf(stderr, "launcher: the game was closed: the launcher closes too\n");
+                std::scoped_lock lock{S.lock};
+                S.quit = true;
+                continue;
+            }
             nl_overlay_reload();   // what its menu changed
             CheckCode();
             nl_discord_hold(0);
