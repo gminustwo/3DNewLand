@@ -212,6 +212,13 @@ struct CPU;
 int nl_game_hook(struct CPU *c);
 
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */
+/* Henriko Magnifico's SM3DL 4K pack, from the Textures tab (launcher.cpp): downloaded here (1) or its page opened (2);
+   installed by it; its download's state (0 none, 1 under way, 2 installed, 3 failed) with a note and progress (0..1,
+   -1); started (1) or canceled (0) */
+int  nl_pack_download_option(void);
+int  nl_pack_download_installed(void);
+int  nl_pack_download_state(char *note, int size, float *progress);
+void nl_pack_download(int start);
 int  nl_textures_add_pack(const char *dir);   /* the enabled packs, highest priority first, before the game starts */
 void nl_textures_start(void);
 int  nl_textures_active(void);

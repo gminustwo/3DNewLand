@@ -26,6 +26,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
   anisotropic filtering, video presets.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
+- **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
+  the TEXTURES tab downloads it and puts it in place.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
   controller rebinding, save states (Back + LB to save, Back + RB to load), fast-forward
@@ -88,8 +90,10 @@ The settings menu (F1, Back + Start) has these tabs:
   menus drawn over the game and how much the game behind them is darkened.
 - **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stands
   still).
-- **CONTROLS**, **MODS**, **TEXTURES** and **REPORT** (your session logs, and the bug report
-  form).
+- **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that
+  downloads Henriko Magnifico's SM3DL 4K pack (175 MB) into that folder, and the dumping of the
+  game's textures.
+- **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form).
 
 ## Saves
 
@@ -203,6 +207,8 @@ It needs Python 3 with capstone, and a C++ compiler. The library goes into
 
 3DNewLand is built on [msr2ds](https://github.com/gminustwo/msr2ds), the native
 *Metroid: Samus Returns* port: its recompiler, 3DS runtime, renderer, launcher and menus.
+The SM3DL 4K texture pack the TEXTURES tab downloads is Henriko Magnifico's; it comes from
+their server and is not part of 3DNewLand.
 
 ## License
 

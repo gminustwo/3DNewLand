@@ -74,6 +74,9 @@
 #include "mods.h"
 #include "nl.h"
 #include "nl/overlay.h"
+#ifdef NL_HAVE_ZLIB
+#include <zlib.h>   // (the 4K texture pack's zip)
+#endif
 
 #ifndef NL_NATIVE_VERSION
 #define NL_NATIVE_VERSION "dev"
@@ -2322,6 +2325,281 @@ void OpenPage(const std::string& url) {
 #endif
 }
 
+// ---- Henriko Magnifico's SM3DL 4K texture pack, downloaded from the Textures tab (the launcher's and the game's) ----
+// 2026-12-05, the user: "add a texture pack install link in the launcher/menu". Its zip holds ReShade files and an
+// emulator's user/load/textures/<title ID>/ folder: only the USA game's title folder is unpacked (zlib, each file's
+// CRC checked), beside the download, and becomes mods/textures/SM3DL 4K/ once it is whole. A folder of that name the
+// player put there is never replaced: only one this made (its marker file). Where this can't download (Android, a
+// build without zlib), the button opens the download in the browser instead.
+constexpr const char* PackUrl = "https://download.henrikomagnifico.dev/SM3DL_4K/SM3DL%204K%201.2.0b%20(4K).zip";
+constexpr std::uint64_t PackSize = 183771391;   // (1.2.0b's, for the progress when the server does not say)
+constexpr const char* PackName = "SM3DL 4K";
+constexpr const char* PackTitle = "/textures/0004000000054000/";   // the USA game's, the one 3dnewland plays
+constexpr const char* PackMarker = ".3dnewland-download";
+
+struct PackJob {
+    std::mutex lock;
+    std::thread worker;
+    Child tool;          // curl, while it runs
+    bool cancel = false;
+    int state = 0;       // 0 none, 1 under way, 2 installed, 3 failed
+    std::string note;
+    float progress = -1.f;
+};
+PackJob& PJ() {
+    static PackJob* job = new PackJob;   // (never freed: no static destructor meets a running worker at exit)
+    return *job;
+}
+
+fs::path PackDownloads() { return FromUtf8(NativeMods::UserFolder()) / "nl" / "download"; }
+fs::path PackFolder() { return FromUtf8(NativeMods::TexturePackFolder()) / FromUtf8(PackName); }
+
+void PackStatus(int state, const std::string& note, float progress = -1.f) {
+    std::scoped_lock lock{PJ().lock};
+    PJ().state = state;
+    PJ().note = note;
+    PJ().progress = progress;
+}
+bool PackCanceled() {
+    std::scoped_lock lock{PJ().lock};
+    return PJ().cancel;
+}
+
+// curl, waited for: its output to `out`, or with `file` the file's growth against `total` as the progress
+bool PackTool(const std::vector<std::string>& argv, const fs::path& file, std::uint64_t total, std::string* out = nullptr) {
+    Child c;
+    if (!Spawn(argv, {}, out != nullptr, {}, true, c)) return false;
+    {
+        std::scoped_lock lock{PJ().lock};
+        if (PJ().cancel) Kill(c);
+        PJ().tool = c;
+    }
+    if (out) ReadLines(c, [out](const std::string& line) { *out += line + "\n"; });
+    int code;
+    while ((code = Poll(c, false)) == -1) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (file.empty() || !total) continue;
+        std::error_code e;
+        const std::uint64_t size = fs::exists(file, e) ? fs::file_size(file, e) : 0;
+        PackStatus(1, "Downloading: " + Megabytes(size) + " of " + Megabytes(total),
+                   std::min(1.f, static_cast<float>(size) / static_cast<float>(total)));
+    }
+    {
+        std::scoped_lock lock{PJ().lock};
+        PJ().tool = Child{};
+    }
+    Close(c);
+    return code == 0;
+}
+
+#ifdef NL_HAVE_ZLIB
+// The zip's files under PackTitle, into `to`: "" when all are there and whole, else what went wrong
+std::string UnpackPack(const fs::path& zip, const fs::path& to) {
+    const std::string damaged = "The download is damaged. Try again.";
+    std::ifstream f(zip, std::ios::binary);
+    if (!f) return "The download could not be opened.";
+    f.seekg(0, std::ios::end);
+    const std::uint64_t size = static_cast<std::uint64_t>(f.tellg());
+    const auto u16 = [](const unsigned char* p) { return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8; };
+    const auto u32 = [](const unsigned char* p) {
+        return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8 | std::uint32_t{p[2]} << 16 | std::uint32_t{p[3]} << 24;
+    };
+    // the end of the central directory: in the last 22 bytes, or before a comment of up to 64 KiB
+    const std::uint64_t tail = std::min<std::uint64_t>(size, 22 + 65535);
+    if (tail < 22) return "The download is not a zip file.";
+    std::vector<unsigned char> end(static_cast<std::size_t>(tail));
+    f.seekg(static_cast<std::streamoff>(size - tail));
+    f.read(reinterpret_cast<char*>(end.data()), static_cast<std::streamsize>(tail));
+    if (!f) return "The download could not be read.";
+    std::size_t eocd = end.size();
+    for (std::size_t i = end.size() - 22 + 1; i-- > 0;) {
+        if (u32(&end[i]) == 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd == end.size()) return "The download is not a zip file.";
+    const std::uint32_t count = u16(&end[eocd + 10]), dir_size = u32(&end[eocd + 12]), dir_at = u32(&end[eocd + 16]);
+    if (count == 0xFFFF || dir_at == 0xFFFFFFFF || std::uint64_t{dir_at} + dir_size > size) return damaged;
+    std::vector<unsigned char> dir(dir_size);
+    f.seekg(dir_at);
+    f.read(reinterpret_cast<char*>(dir.data()), dir_size);
+    if (!f) return "The download could not be read.";
+    struct Entry {
+        std::string rel;
+        std::uint32_t method, crc, packed, size, at;
+    };
+    std::vector<Entry> files;
+    std::uint64_t total = 0;
+    for (std::size_t p = 0, i = 0; i < count; ++i) {
+        if (p + 46 > dir.size() || u32(&dir[p]) != 0x02014b50) return damaged;
+        const std::uint32_t method = u16(&dir[p + 10]), crc = u32(&dir[p + 16]), packed = u32(&dir[p + 20]),
+                            unpacked = u32(&dir[p + 24]), name_size = u16(&dir[p + 28]), at = u32(&dir[p + 42]);
+        if (p + 46 + name_size > dir.size()) return damaged;
+        const std::string name(reinterpret_cast<const char*>(&dir[p + 46]), name_size);
+        p += 46 + name_size + u16(&dir[p + 30]) + u16(&dir[p + 32]);
+        const std::size_t title = name.find(PackTitle);
+        if (title == std::string::npos || name.back() == '/') continue;
+        const std::string rel = name.substr(title + std::strlen(PackTitle));
+        bool safe = !rel.empty() && rel.find_first_of("\\:") == std::string::npos;   // never out of the pack's folder
+        for (std::size_t s = 0; safe && s <= rel.size();) {
+            std::size_t e = rel.find('/', s);
+            if (e == std::string::npos) e = rel.size();
+            const std::string part = rel.substr(s, e - s);
+            safe = !part.empty() && part != "." && part != "..";
+            s = e + 1;
+        }
+        if (!safe) {
+            std::fprintf(stderr, "[textures] SM3DL 4K: left out of the pack: %s\n", name.c_str());
+            continue;
+        }
+        if (method != 0 && method != 8) return "The download's zip uses a compression this can't unpack.";
+        files.push_back({rel, method, crc, packed, unpacked, at});
+        total += unpacked;
+    }
+    if (files.empty()) return "The download holds no textures for this game.";
+    std::uint64_t done = 0;
+    std::vector<unsigned char> in(1 << 18), out(1 << 18);
+    for (std::size_t n = 0; n < files.size(); ++n) {
+        const Entry& entry = files[n];
+        if (PackCanceled()) return "Canceled.";
+        unsigned char local[30];
+        f.seekg(entry.at);
+        f.read(reinterpret_cast<char*>(local), sizeof local);
+        if (!f || u32(local) != 0x04034b50) return damaged;
+        const std::uint64_t data = std::uint64_t{entry.at} + 30 + u16(local + 26) + u16(local + 28);
+        if (data + entry.packed > size) return damaged;
+        f.seekg(static_cast<std::streamoff>(data));
+        const fs::path path = to / FromUtf8(entry.rel);
+        std::error_code e;
+        fs::create_directories(path.parent_path(), e);
+        std::ofstream o(path, std::ios::binary | std::ios::trunc);
+        if (!o) return "A file of the pack could not be written: " + entry.rel;
+        z_stream z{};
+        if (entry.method == 8 && inflateInit2(&z, -MAX_WBITS) != Z_OK) return "The download could not be unpacked.";
+        uLong crc = crc32(0L, Z_NULL, 0);
+        std::uint64_t left = entry.packed, written = 0;
+        int result = Z_OK;
+        bool bad = false;
+        while (!bad && (left > 0 || (entry.method == 8 && result != Z_STREAM_END))) {
+            const std::size_t got = static_cast<std::size_t>(std::min<std::uint64_t>(left, in.size()));
+            if (got) {
+                f.read(reinterpret_cast<char*>(in.data()), static_cast<std::streamsize>(got));
+                if (!f) { bad = true; break; }
+                left -= got;
+            }
+            if (entry.method == 0) {   // stored
+                o.write(reinterpret_cast<const char*>(in.data()), static_cast<std::streamsize>(got));
+                crc = crc32(crc, in.data(), static_cast<uInt>(got));
+                written += got;
+                continue;
+            }
+            z.next_in = in.data();
+            z.avail_in = static_cast<uInt>(got);
+            do {
+                z.next_out = out.data();
+                z.avail_out = static_cast<uInt>(out.size());
+                result = inflate(&z, Z_NO_FLUSH);
+                if (result != Z_OK && result != Z_STREAM_END && result != Z_BUF_ERROR) { bad = true; break; }
+                const std::size_t made = out.size() - z.avail_out;
+                o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(made));
+                crc = crc32(crc, out.data(), static_cast<uInt>(made));
+                written += made;
+            } while (z.avail_out == 0 && result != Z_STREAM_END);
+            if (!got && result != Z_STREAM_END) bad = true;   // its data ended before its stream
+        }
+        if (entry.method == 8) inflateEnd(&z);
+        o.close();
+        if (bad || written != entry.size || crc != entry.crc) return damaged;
+        if (!o) return "A file of the pack could not be written: " + entry.rel;
+        done += entry.size;
+        PackStatus(1, "Unpacking: " + std::to_string(n + 1) + " of " + std::to_string(files.size()) + " files",
+                   total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.f);
+    }
+    std::ofstream(to / PackMarker, std::ios::binary) << PackUrl << "\n";
+    return {};
+}
+#endif
+
+void StartPackDownload() {
+    PackJob& job = PJ();
+    {
+        std::scoped_lock lock{job.lock};
+        if (job.state == 1) return;
+        job.state = 1;
+        job.note = "Starting the download";
+        job.progress = 0.f;
+        job.cancel = false;
+    }
+    if (job.worker.joinable()) job.worker.join();
+    job.worker = std::thread([] {
+        const auto started = std::chrono::steady_clock::now();
+        const fs::path dir = PackDownloads(), zip = dir / "sm3dl-4k.zip", unpacked = dir / "sm3dl-4k";
+        std::error_code e;
+        const std::string error = [&]() -> std::string {
+#ifndef NL_HAVE_ZLIB
+            return "This build can't unpack zip files.";
+#else
+            const std::string curl = SystemTool("curl");
+            if (curl.empty()) return "Downloading needs curl, which this system does not have.";
+            if (fs::exists(PackFolder(), e) && !fs::exists(PackFolder() / PackMarker, e)) {
+                return "A folder named \"" + std::string(PackName) + "\" is already in the texture packs folder.";
+            }
+            fs::create_directories(dir, e);
+            fs::remove(zip, e);
+            fs::remove_all(unpacked, e);
+            std::uint64_t total = PackSize;   // the server's size, the last one after any redirect
+            std::string head;
+            if (PackTool({curl, "-sSIL", "--connect-timeout", "15", "--max-time", "30", PackUrl}, {}, 0, &head)) {
+                std::size_t at = 0;
+                while ((at = Lower(head).find("content-length:", at)) != std::string::npos) {
+                    at += 15;
+                    const unsigned long long n = std::strtoull(head.c_str() + at, nullptr, 10);
+                    if (n) total = n;
+                }
+            }
+            std::fprintf(stderr, "[textures] SM3DL 4K: downloading %s from download.henrikomagnifico.dev\n",
+                         Megabytes(total).c_str());
+            if (!PackTool({curl, "-sSfL", "--retry", "2", "--connect-timeout", "30", "-o", Utf8(zip), PackUrl}, zip, total)) {
+                return PackCanceled() ? "Canceled." : "The download failed. Check the internet connection.";
+            }
+            std::fprintf(stderr, "[textures] SM3DL 4K: downloaded %s, unpacking\n",
+                         Megabytes(fs::file_size(zip, e)).c_str());
+            PackStatus(1, "Unpacking", 0.f);
+            if (const std::string why = UnpackPack(zip, unpacked); !why.empty()) return why;
+            fs::remove_all(PackFolder(), e);   // this button's earlier copy (its marker: checked above)
+            fs::rename(unpacked, PackFolder(), e);
+            if (e) return "The pack could not be put in the texture packs folder.";
+            return {};
+#endif
+        }();
+        fs::remove(zip, e);
+        fs::remove_all(unpacked, e);
+        const long seconds = static_cast<long>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count());
+        if (error == "Canceled.") {
+            std::fprintf(stderr, "[textures] SM3DL 4K: canceled after %ld s\n", seconds);
+            PackStatus(0, "");
+        } else if (!error.empty()) {
+            std::fprintf(stderr, "[textures] SM3DL 4K: not installed (%ld s): %s\n", seconds, error.c_str());
+            PackStatus(3, error);
+        } else {
+            std::fprintf(stderr, "[textures] SM3DL 4K: installed in mods/textures/%s/ (%ld s)\n", PackName, seconds);
+            PackStatus(2, "Installed: it's in the list above.");
+        }
+    });
+}
+
+void CancelPackDownload() {
+    std::scoped_lock lock{PJ().lock};
+    if (PJ().state != 1) return;
+    PJ().cancel = true;
+    Kill(PJ().tool);
+}
+
+// The launcher or the game closing: a download under way stopped, its worker joined
+void StopPackDownload() {
+    CancelPackDownload();
+    if (PJ().worker.joinable()) PJ().worker.join();
+}
+
 // ---- bug reports: the REPORT tab, sent to the repository's GitHub Issues with a play session's log ----
 // The player chooses the log of the session where the problem happened (user/logs: one for each start of the game, the
 // newest 10 kept, runtime/log.c), writes what happened and where, and ticks the two checks the repository's bug report
@@ -3132,6 +3410,7 @@ extern "C" void nl_report_tick(void) {
 // The game closing (main.c): a report under way stopped, its request (curl) ended. Windows returns from main, and a
 // worker left running would end the program there (a joinable std::thread); the others leave with _exit.
 extern "C" void nl_report_stop(void) {
+    StopPackDownload();   // (the 4K texture pack's download, if the game's menu started one)
     {
         std::scoped_lock lock{S.lock};
         if (!S.in_game) return;
@@ -3141,6 +3420,38 @@ extern "C" void nl_report_stop(void) {
 #ifdef _WIN32
     if (S.report_worker.joinable()) S.report_worker.join();
 #endif
+}
+
+// The 4K texture pack's download (the Textures tab, overlay_host.cpp): 1 here, 2 in the browser (its page)
+extern "C" int nl_pack_download_option(void) {
+#if defined(__ANDROID__) || !defined(NL_HAVE_ZLIB)
+    return 2;
+#elif defined(_WIN32)
+    static const int option = SystemTool("curl").empty() ? 2 : 1;
+    return option;
+#else
+    return 1;
+#endif
+}
+extern "C" int nl_pack_download_installed(void) {
+    std::error_code e;
+    return fs::exists(PackFolder() / PackMarker, e) ? 1 : 0;
+}
+/// 0 none, 1 under way, 2 installed, 3 failed; its note and progress (0..1, or -1)
+extern "C" int nl_pack_download_state(char* note, int size, float* progress) {
+    std::scoped_lock lock{PJ().lock};
+    if (note && size > 0) std::snprintf(note, static_cast<std::size_t>(size), "%s", PJ().note.c_str());
+    if (progress) *progress = PJ().progress;
+    return PJ().state;
+}
+extern "C" void nl_pack_download(int start) {
+    if (!start) { CancelPackDownload(); return; }
+    if (nl_pack_download_option() == 2) {
+        std::fprintf(stderr, "[textures] SM3DL 4K: its download opened in the browser\n");
+        OpenPage(PackUrl);
+        return;
+    }
+    StartPackDownload();
 }
 
 // The overlay's launcher actions (overlay_host.cpp)
@@ -3458,6 +3769,7 @@ int Launcher() {
     }
     if (S.update_checker.joinable()) S.update_checker.join();
     if (S.update_worker.joinable()) S.update_worker.join();
+    StopPackDownload();   // the 4K texture pack's download, if one is under way
     {   // a report under way: stopped (its sign-in waits for the player; an upload ends with its request)
         std::scoped_lock lock{S.lock};
         S.report_cancel = true;
