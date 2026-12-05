@@ -8,6 +8,7 @@
  * GX commands run on a GPU worker thread (as the real GPU runs beside the CPU): TriggerCmdReqQueue only wakes it.
  * It takes one command at a time out of a queue under G, executes it without G (a software draw can take a long
  * time and must not stall the host VBlank tick), then raises the completion interrupt. */
+#include "frame_interp.h"
 #include "pica_int.h"
 #include "runtime.h"
 #include "release.h"
@@ -398,6 +399,7 @@ int gsp_screens(ScreenSource *top, ScreenSource *bottom) {
     g_lock();
     if (screen_from_regs) { screen_from_lcd_regs(0); screen_from_lcd_regs(1); }
     *top = screens[0]; *bottom = screens[1]; pthread_mutex_unlock(&G);
+    if (top->valid && fi_has_picture()) top->addr = FI_OUT_VA;   /* frame interpolation's picture (frame_interp.c) */
     return top->valid || bottom->valid;
 }
 
@@ -630,7 +632,19 @@ static int pop_gx(uint32_t w[8], int qs[2]) {
 
 /* one GX command, without G (the caller set gx_busy): the worker's, or the game thread's own (gx_inline) */
 unsigned g_gsp_gx_cmds;
-static void gx_exec(const uint32_t *w, uint8_t *snap, int irqs[2]) {
+static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
+    /* frame interpolation (frame_interp.c): the game's commands kept as they run; a frame run again draws into the shadow
+       copies of its VRAM (fills, copies and transfers moved there), the left eye's transfer into the picture (FI_OUT_VA) */
+    uint32_t wr[8]; const uint32_t *w = w_in;
+    if (!g_fi_replaying) fi_note_cmd(w_in, (w_in[0] & 0xff) == 0x01 ? (snap ? snap : g_mem + w_in[1]) : NULL);
+    else {
+        memcpy(wr, w_in, sizeof wr);
+        switch (wr[0] & 0xff) {
+        case 0x00: case 0x03: case 0x04: wr[1] = fi_remap_src(wr[1]); wr[2] = fi_remap_va(wr[2]); break;
+        case 0x02: wr[1] = fi_remap_va(wr[1]); wr[3] = fi_remap_va(wr[3]); wr[4] = fi_remap_va(wr[4]); wr[6] = fi_remap_va(wr[6]); break;
+        }
+        w = wr;
+    }
     g_gsp_gx_cmds++;
     GXT("start %02x %08x %x\n", w[0] & 0xff, w[1], w[2]);
     k_ev(0x10, w[0] & 0xff, w[2]);
@@ -733,6 +747,53 @@ static void gx_exec(const uint32_t *w, uint8_t *snap, int irqs[2]) {
     GXT("end %02x\n", w[0] & 0xff);
     k_ev(0x11, w[0] & 0xff, 0);
     irqs[0] = irq; irqs[1] = irq2;
+    if (!g_fi_replaying && (w[0] & 0xff) == 0x03) {
+        fi_note_transfer(w[4]);
+        { void pica_eye_transfer(uint32_t out_dim); pica_eye_transfer(w[4]); }   /* the right eye left out (pica.c) */
+    }
+}
+
+/* ---- frame interpolation's runs again (frame_interp.c), on the GX worker between the game's commands ---- */
+static double fi_req_t; static unsigned fi_req_seq, fi_done_seq;
+static pthread_cond_t fi_done_cv = PTHREAD_COND_INITIALIZER;
+/* the last whole frame's left eye again, its draws at moment t, into FI_OUT_VA; the PICA state put back afterwards */
+static void gsp_fi_replay(double t) {
+    const uint8_t *arena; const FiCmd *cmds; int ncmd; const SBuf *start;
+    if (!fi_replay_begin(t, &arena, &cmds, &ncmd, &start)) return;
+    SBuf live = { 0 };
+    pica_state_save(&live);
+    { SRd r = { start->p, start->n, 0, 0 }; pica_state_load(&r); }
+    for (int i = 0; i < ncmd; i++) {
+        uint32_t w[8]; memcpy(w, cmds[i].w, sizeof w);
+        uint8_t *snap = NULL;
+        if ((w[0] & 0xff) == 0x01) {
+            if (!cmds[i].size) continue;
+            snap = malloc(cmds[i].size); if (!snap) continue;
+            memcpy(snap, arena + cmds[i].off, cmds[i].size);
+        }
+        if (i == ncmd - 1 && (w[0] & 0xff) == 0x03) w[2] = FI_OUT_VA;   /* the left eye's transfer: the picture */
+        int irqs[2]; gx_exec(w, snap, irqs);   /* (no interrupts: these are not the game's) */
+    }
+    { SRd r = { live.p, live.n, 0, 0 }; pica_state_load(&r); }
+    free(live.p);
+    fi_replay_end();
+}
+/* main.c, at each tick: the picture at moment t, made by the worker when it has none of the game's commands to run;
+   waits up to wait_ms for it. 1 when made. */
+int gsp_fi_request(double t, int wait_ms) {
+    g_lock();
+    fi_req_t = t;
+    const unsigned want = ++fi_req_seq;
+    pthread_cond_signal(&gx_wake);
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += (long)wait_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    while ((int)(fi_done_seq - want) < 0) {
+        if (pthread_cond_timedwait(&fi_done_cv, &G, &ts)) break;
+        g_holder = k_who();
+    }
+    const int done = (int)(fi_done_seq - want) >= 0;
+    pthread_mutex_unlock(&G);
+    return done;
 }
 
 /* under G, after a command: its time, its interrupts (held back while TriggerCmdReqQueue waits), a VBlank held back */
@@ -761,6 +822,18 @@ static void *gx_worker(void *arg) {
         for (;;) {   /* gx_busy: TriggerCmdReqQueue runs commands itself (gx_inline) */
             gx_pending = 0;
             if (!gx_busy && pop_gx(w, qs)) break;
+            if (!gx_busy && fi_req_seq != fi_done_seq) {   /* frame interpolation's picture (gsp_fi_request) */
+                const unsigned seq = fi_req_seq; const double t = fi_req_t;
+                gx_busy = 1;
+                pthread_mutex_unlock(&G);
+                stage_set(STAGE_GX, "making a picture between two game frames (frame interpolation)");
+                gsp_fi_replay(t);
+                stage_set(STAGE_GX, NULL);
+                g_lock();
+                gx_busy = 0; pthread_cond_broadcast(&gx_idle);
+                fi_done_seq = seq; pthread_cond_broadcast(&fi_done_cv);
+                continue;
+            }
             /* the game queues its next command within ~0.1 ms of the last one's interrupt, and a thread woken from a wait can take
                0.15-0.35 ms to run when the PC is lightly loaded (60 FPS): look again for a while before sleeping */
             if (spin_until) {

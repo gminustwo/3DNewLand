@@ -4,6 +4,7 @@
  * The list is padded so every command starts 8-byte aligned. Draws are triggered by writes to 0x22E (DrawArrays)
  * and 0x22F (DrawElements). Upload ports and draws are handed to the software pipeline in pica_sw.c. */
 #include "pica_int.h"
+#include "frame_interp.h"
 #include "state.h"
 #include "nl/nl.h"
 #include <math.h>
@@ -40,6 +41,28 @@ static void order_flush(void) {
     if (order_run) fprintf(stderr, "order: %u draws into %08x %ux%u\n", order_run, order_fb, order_dims & 0x7ff, ((order_dims >> 12) & 0x3ff) + 1);
     order_run = 0;
 }
+/* Super Mario 3D Land draws both eyes of the top screen every frame, whatever the 3D slider says (its transfers: the
+   left eye's, the right eye's, then the touch screen's): the right eye's draws are left out when no stereoscopic 3D is
+   shown (video_stereo), about 40% of the GX thread's work a frame. From the first top transfer after the touch screen's
+   to the next transfer, draws with the top screen's viewport (240 x 400) are left out; one with the touch screen's
+   (240 x 320) ends it (a scene drawing one eye). The register writes go on as the game sends them. PWR_BOTH_EYES=1 draws
+   both (A/B). */
+static int right_eye_skip, eye_after_bottom = 1;
+unsigned long long g_right_eye_draws_skipped;
+static int pica_right_eye_skip(void) {
+    if (!right_eye_skip || g_fi_replaying || pica_overlay_replaying()) return 0;
+    if (f24(regs[0x043]) != 200.f) { right_eye_skip = 0; return 0; }
+    if (!g_right_eye_draws_skipped++) fprintf(stderr, "pica: the right eye's draws are left out (the game draws both eyes every frame; no stereoscopic 3D shown)\n");
+    return 1;
+}
+/* gsp.c: at each display transfer the game sends (out: height << 16 | width) */
+void pica_eye_transfer(uint32_t out_dim) {
+    extern int video_stereo(void);
+    static int both = -1; if (both < 0) both = getenv("PWR_BOTH_EYES") != NULL;
+    const uint32_t h = out_dim >> 16;
+    right_eye_skip = h == 400 && eye_after_bottom && !both && !video_stereo();
+    eye_after_bottom = h == 320;
+}
 static void pica_order_draw(void);
 static void pica_overlay_draw_note(void);
 /* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
@@ -47,6 +70,7 @@ static int overlay_replaying;
 int pica_overlay_replaying(void) { return overlay_replaying; }
 static int jump_req = -1;   /* write_reg: the list jumps to command buffer 0 or 1 (0x23C, 0x23D) */
 static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
+    if (g_fi_replaying) value = fi_remap_reg(id, value);   /* frame interpolation: the shadow VRAM */
     { extern void pica_overlay_rec(uint32_t id, uint32_t value, uint32_t mask); pica_overlay_rec(id, value, mask); }
     if (dump_f) fprintf(dump_f, "%03x %08x %x\n", id, value, mask);
     {   /* PWR_PICA_REGLOG=<hex reg>[,<hex reg>...]: log every write to those registers with the list number */
@@ -83,7 +107,11 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
         if (tst) { regs[0x105] = 1 | 2 << 4 | 0xffu << 8 | 0u << 16 | 0xffu << 24; regs[0x106] = 3u << 8; }
         pica_order_draw();
         pica_overlay_draw_note();
+        if (pica_right_eye_skip()) goto skipped;   /* the right eye, which only stereoscopic 3D shows */
+        fi_draw_pre();   /* frame interpolation: the draw's uniforms kept, or moved toward the frame before's */
         n_draws++; pica_sw_draw(id == 0x22F);
+        fi_draw_post();
+    skipped:;
         if (tfog || tst) { regs[0x0E0] = s0e0; regs[0x0E1] = s0e1; regs[0x105] = s105; regs[0x106] = s106; }
     }
     if (id == 0x23C || id == 0x23D) jump_req = (int)(id - 0x23C);   /* a jump to command buffer 0 or 1 (pica_run_buf) */
@@ -234,7 +262,7 @@ static uint32_t tex_key(void) {
     return hsh ? hsh : 1;
 }
 static void pica_overlay_draw_note(void) {
-    if (overlay_replaying) return;
+    if (overlay_replaying || g_fi_replaying) return;
     if (rec_on && sig_cur_n < 64) {
         const uint32_t k = tex_key();
         int seen = 0;
@@ -377,6 +405,15 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
     const uint32_t w = out_dim & 0xffff, h = out_dim >> 16;
     if ((in_dim & 0xffff) != 240 || w != 240 || (h != 400 && h != 320)) return;
     pthread_mutex_lock(&P);
+    if (g_fi_replaying) {   /* frame interpolation's picture: the menu drawn into it too, nothing else changed */
+        const uint32_t cb = fi_remap_va(pa_to_va((top_fb[3] & 0x0fffffffu) << 3));
+        if (h == 400 && top_fb_ok && cb == in && rec_ready_n && rec_ready_draws && nl_overlay_wanted()) {
+            overlay_replay();
+            if (pica_vk_enabled()) pica_vk_flush();
+        }
+        pthread_mutex_unlock(&P);
+        return;
+    }
     if (h == 400) {   /* a top screen (an eye): the touch screen's last frame drawn into the left eye's, then its next kept */
         const uint32_t cb = pa_to_va((top_fb[3] & 0x0fffffffu) << 3);
         const int left_eye = last_was_bottom;
@@ -417,5 +454,5 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
 }
 
 void pica_overlay_rec(uint32_t id, uint32_t value, uint32_t mask) {
-    if (rec_on && !overlay_replaying && (id < 0x238 || id > 0x23D)) rec_push(id, value, mask);   /* (jumps are followed: their targets' writes come in order) */
+    if (rec_on && !overlay_replaying && !g_fi_replaying && (id < 0x238 || id > 0x23D)) rec_push(id, value, mask);   /* (jumps are followed: their targets' writes come in order) */
 }
