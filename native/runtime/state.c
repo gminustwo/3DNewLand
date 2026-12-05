@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL.h>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -339,7 +340,7 @@ void nl_memscan_tick(void) {
     if (state < 0) {
         state = (script = getenv("PWR_NL_MEMSCAN")) != NULL;
         kind = mem_kind(getenv("PWR_NL_MEMSCAN_KIND"));
-        t0 = 0;
+        t0 = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();   /* (from the program's start, unless PWR_TEST_FROM_LOAD) */
     }
     {   /* PWR_NL_POKE */
         static int poke = -1; static char list[512];

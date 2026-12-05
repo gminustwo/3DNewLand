@@ -65,7 +65,9 @@ the launcher says so when it sees one.
 | Fullscreen | | F11 |
 
 In menus, an Xbox or PlayStation controller chooses with its bottom button (A, Cross) and
-goes back with its right one; in play its buttons keep the game's layout by position. A
+goes back with its right one; in play its buttons keep the game's layout by position. With a
+PlayStation controller the game's own Ⓐ Ⓑ Ⓧ Ⓨ in its text show Cross, Circle, Triangle and
+Square. A
 Nintendo layout for menus, rebinding every control, the right stick's role, the trigger press
 point and the stick's dead zone (5% by default) are on the settings' CONTROLS tab.
 
