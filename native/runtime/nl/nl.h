@@ -86,6 +86,7 @@ void nl_draw_lists_install(void);   /* the level's pieces past the 3DS's budget 
 enum { NL_SCENE_BOOT, NL_SCENE_TITLE, NL_SCENE_MAP, NL_SCENE_DEMO, NL_SCENE_COURSE };
 void nl_scene_note(const char *path);          /* a RomFS file the game read whole (/StageData/<name>Stage<part><n>.szs) */
 int  nl_scene(void);                           /* NL_SCENE_* */
+int  nl_course_shown(void);                    /* the touch screen draws a course's HUD (reliable after a save state) */
 int  nl_scene_name(char *out, int size);       /* the stage's name ("CourseSelectW1"); its length */
 /* pica.c: the touch screen's menu (its draws drawn again into the top screen) shows: the pad takes the menus' layout */
 int  nl_overlay_menu_shown(void);

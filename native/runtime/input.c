@@ -34,7 +34,7 @@ static unsigned char raw_held[12];           /* each held raw joystick button's 
 static int rstick_dpad = 1;                  /* the option: the right stick is the D-pad (the camera), the pad's D-pad the circle pad */
 static uint32_t rstick_bits;                 /* the D-pad direction the right stick holds */
 static int pad_x, pad_y;                     /* gamepad stick, -32768..32767 */
-static int mouse_fire, mouse_aim;            /* the mouse in play (video.c): Y, and L with the circle pad toward aim_x/y */
+static int mouse_fire, mouse_aim;            /* the mouse in play (video.c): mouse_aim the camera's turn, -1 left, 1 right */
 static float aim_x, aim_y;
 
 void input_bind(KObject *mem, KObject *pad0) { pthread_mutex_lock(&I); shmem = mem; pad_event = pad0; pthread_mutex_unlock(&I); }
@@ -292,7 +292,9 @@ int input_stick_active(void) {
                                     abs(pad_x) > 6000 || abs(pad_y) > 6000; pthread_mutex_unlock(&I);
     return a;
 }
-static uint32_t mouse_buttons(void) { return 0; }   /* (Samus Returns' mouse aiming: none in Super Mario 3D Land) */
+/* the mouse's camera turn (video.c mouse_frame: the right button held, moved sideways, in a course): the D-pad's Left
+   or Right, as the right stick gives them */
+static uint32_t mouse_buttons(void) { return mouse_aim > 0 ? B_RIGHT : mouse_aim < 0 ? B_LEFT : 0; }
 uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | keys_second | pad_keys | rstick_bits | mouse_buttons(); pthread_mutex_unlock(&I); return b; }
 
 /* PWR_TEST_TOUCH=<s>:<x>:<y>,...: a test finger on the touch screen (its pixels) from that run time on, going in a

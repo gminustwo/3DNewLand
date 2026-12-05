@@ -1880,18 +1880,19 @@ static double now_s(void) { return (double)SDL_GetPerformanceCounter() / (double
    circle pad toward the pointer from Samus (nl_samus_view: where the game's camera shows her, then the zoom and the
    16:9 squeeze of nl_world_scale, then the top screen's place in the window). Over the top screen in play the pointer
    is a crosshair; it hides while a gamepad is in use and comes back when the mouse moves. */
-static struct { float x, y, ax, ay; int fire, aim; double moved; } mouse = { 0, 0, 1, 0, 0, 0, 0 };
+static struct { float x, y, ax, ay; int fire, aim; double moved; float cam; int cam_dir; double cam_until; } mouse = { 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
 static void mouse_frame(Rect rt) {
     const int play = nl_world_in_play() && !nl_overlay_visible();
     if (!play) mouse.fire = mouse.aim = 0;
-    float h, v, sx, sy;
-    if (mouse.aim && nl_samus_view(&h, &v)) {
-        nl_world_scale(&sx, &sy);   /* clip x is the screen's vertical (the 3DS's top screen is turned), y its horizontal */
-        const float px = rt.x + rt.w * .5f * (1.f + h * sy), py = rt.y + rt.h * .5f * (1.f - v * sx);
-        const float dx = mouse.x - px, dy = py - mouse.y, d = sqrtf(dx * dx + dy * dy);
-        if (d > 3.f) { mouse.ax = dx / d; mouse.ay = dy / d; }   /* on Samus: the last direction */
-    }
-    input_mouse(mouse.fire, mouse.aim, mouse.ax, mouse.ay);
+    /* 3DNewLand: in a course, the right button held and the mouse moved sideways turns the camera as the right stick
+       does (input.c: the D-pad's Left or Right; nl/screen.cpp holds the touch screen's camera arrow for it) while it
+       moves and a moment after */
+    const double t = now_s();
+    if (!mouse.aim || !nl_course_shown()) { mouse.cam = 0.f; mouse.cam_dir = 0; }
+    else if (mouse.cam > 3.f || mouse.cam < -3.f) { mouse.cam_dir = mouse.cam > 0.f ? 1 : -1; mouse.cam_until = t + .15; mouse.cam = 0.f; }
+    if (t >= mouse.cam_until) mouse.cam_dir = 0;
+    mouse.cam *= .5f;   /* (small moves fade) */
+    input_mouse(0, mouse.cam_dir, 0.f, 0.f);
     static SDL_Cursor *cross, *arrow; static int shown = -1, crossed = -1;
     if (!cross) { cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR); arrow = SDL_GetDefaultCursor(); }
     const int over = mouse.x >= rt.x && mouse.x < rt.x + rt.w && mouse.y >= rt.y && mouse.y < rt.y + rt.h;
@@ -2328,6 +2329,7 @@ int video_frame(void) {
             int inside = rb.on && rb.w >= 1 && rb.h >= 1 && mx >= rb.x && mx < rb.x + rb.w && my >= rb.y && my < rb.y + rb.h;
             mouse.x = (float)mx; mouse.y = (float)my;
             if (e.type == SDL_MOUSEMOTION) mouse.moved = now_s();
+            if (e.type == SDL_MOUSEMOTION && mouse.aim) mouse.cam += (float)e.motion.xrel;   /* the camera (mouse_frame) */
             if (e.type != SDL_MOUSEMOTION) {   /* in play: the left button shoots (not on the bottom screen), the right one aims */
                 int dn = e.type == SDL_MOUSEBUTTONDOWN, play = nl_world_in_play();
                 if (e.button.button == SDL_BUTTON_RIGHT) { mouse.aim = dn && play; break; }
