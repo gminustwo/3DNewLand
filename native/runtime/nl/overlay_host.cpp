@@ -59,7 +59,7 @@ void main_set_frame_rate(int fps);
 void main_set_power_saving(int on);
 void main_exit(int code);
 void nl_launcher_action(int kind, const char* text);
-extern unsigned g_gsp_top_swaps;
+extern unsigned g_gsp_top_swaps, g_gsp_top_frames;
 }
 
 namespace {
@@ -717,7 +717,7 @@ extern "C" int nl_overlay_event(const SDL_Event* e, float sx, float sy) {
 extern "C" void nl_overlay_frame(void) {
     using Kind = NL::OverlayAction::Kind;
     {   // the pictures shown: frame interpolation's while it makes them (frame_interp.c), else the game's frames
-        NL::FrameRate::game_frames.store(fi_enabled() && !video_stereo() ? g_fi_pictures : g_gsp_top_swaps,
+        NL::FrameRate::game_frames.store(fi_enabled() && !video_stereo() ? g_fi_pictures : g_gsp_top_frames,
                                          std::memory_order_relaxed);
     }
     if (!launcher_mode) nl_report_tick();   // the REPORT tab's state, as its worker left it (launcher.cpp)

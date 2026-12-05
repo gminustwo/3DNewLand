@@ -47,7 +47,8 @@ static void screen_from_lcd_regs(int scr) {
     screens[scr].right = 0;   /* (only before the game's first swap: the boot logo) */
 }
 
-unsigned g_gsp_top_swaps;   /* top-screen framebuffer swaps = game frames */
+unsigned g_gsp_top_swaps;   /* top-screen framebuffer swaps (Super Mario 3D Land: two a frame) */
+unsigned g_gsp_top_frames;  /* top-screen swaps to another framebuffer: the game's frames (the FPS counter) */
 unsigned g_gsp_bottom_swaps;   /* the bottom screen's (video.c: a picture to present) */
 /* frame times between top-screen swaps, for main.c's 2 s line (stutter: the longest, how many over 10/20/50 ms) */
 double g_frame_max_ms; unsigned g_frame_over[3];
@@ -280,8 +281,17 @@ static void take_fb_info(int screen) {
         screens[screen].right = screen ? 0 : right_eye(rd32(e + 8), rd32(e + 16));
         screens[screen].format = rd32(e + 16) & 7; screens[screen].valid = 1;
         wr8(base + 1, 0);
+        {   /* PWR_GSP_SCREENLOG=1: each swap (the screen, its framebuffers, the format word) */
+            static int sl = -1; if (sl < 0) sl = getenv("PWR_GSP_SCREENLOG") != NULL;
+            if (sl) fprintf(stderr, "gsp: swap screen %d thread %d entry %u: active %u left %08x right %08x format %08x select %08x\n", screen, t, idx,
+                            rd32(e), rd32(e + 4), rd32(e + 8), rd32(e + 16), rd32(e + 20));
+        }
         screen_from_regs = 0;   /* per-frame swaps through shared memory take over from the initial LCD registers */
-        if (screen == 0) { g_gsp_top_swaps++; frame_time_note(); } else g_gsp_bottom_swaps++;
+        if (screen == 0) {
+            g_gsp_top_swaps++; frame_time_note();
+            static uint32_t shown;   /* a new frame: another framebuffer (this game swaps twice a frame, to the same one) */
+            if (screens[0].addr != shown) { shown = screens[0].addr; g_gsp_top_frames++; }
+        } else g_gsp_bottom_swaps++;
     }
 }
 
@@ -763,6 +773,14 @@ static void gsp_fi_replay(double t) {
     SBuf live = { 0 };
     pica_state_save(&live);
     { SRd r = { start->p, start->n, 0, 0 }; pica_state_load(&r); }
+    {   /* the buffers of the state it starts from into the shadow VRAM too, as their registers would be when written: the
+           game sets its color and depth buffers before the frame's commands begin, so every run again drew into the
+           game's own target and its picture was copied from a shadow nothing drew (the frame before's, again: of four
+           pictures a game frame at 120 FPS two showed the same, and cutscenes ran strangely; 2026-12-05) */
+        extern uint32_t pica_regs[];
+        static const uint16_t buffers[] = { 0x11C, 0x11D, 0x085, 0x086, 0x087, 0x088, 0x089, 0x08A, 0x095, 0x09D };
+        for (size_t b = 0; b < sizeof buffers / sizeof *buffers; b++) pica_regs[buffers[b]] = fi_remap_reg(buffers[b], pica_regs[buffers[b]]);
+    }
     for (int i = 0; i < ncmd; i++) {
         uint32_t w[8]; memcpy(w, cmds[i].w, sizeof w);
         uint8_t *snap = NULL;

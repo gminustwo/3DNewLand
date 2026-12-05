@@ -1,7 +1,7 @@
-/* Frame interpolation: 90, 120 and 144 FPS from Super Mario 3D Land's 60.
+/* Frame interpolation: 60, 90, 120 and 144 FPS from Super Mario 3D Land's 30.
  *
- * The game advances by a fixed step a frame at 60 frames a second (a frame a VBlank in play; its cutscenes and some
- * scenes take two), so it keeps its own rate, and the pictures between are made here: each frame's GPU work for the top screen's left eye is kept
+ * The game advances by a fixed step a frame at 30 frames a second (two VBlanks a frame, in play and in its cutscenes),
+ * so it keeps its own rate, and the pictures between are made here: each frame's GPU work for the top screen's left eye is kept
  * (its GX commands from the touch screen's transfer before it to the left eye's transfer, with each command list's bytes,
  * and the PICA state they started from), with the vertex shader's float uniforms at each of its draws. A picture at time t
  * between frame N-1 (t = 0) and frame N (t = 1) is frame N's work run again (gsp.c gsp_fi_replay) with each draw's
@@ -50,6 +50,8 @@ static double fi_t;
 static int replay_draw;                          /* the draw of the run again (index into N's) */
 static V4 saved_cf[96]; static int overridden;
 static unsigned st_pictures, st_draws, st_blended, st_jumps; static double st_ms, st_t, st_begin;   /* fi_stats */
+static unsigned st_frames, st_repeats;
+static int rp_draws, rp_blended, rp_jumped;   /* this picture's (PWR_FI_TRACE) */   /* the game's frames, those that drew the one before again (fi_stats) */
 static pthread_mutex_t L = PTHREAD_MUTEX_INITIALIZER;
 volatile unsigned g_fi_pictures;                 /* pictures made (video.c presents each) */
 static double last_picture_t = -1;
@@ -151,6 +153,12 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
         n->match[i] = best; used[best] = 1;
         if (best >= j) j = best + 1;
     }
+    if (p) {   /* the same draws with the same uniforms: the frame before drawn again (fi_stats) */
+        int same = n->ndraw == p->ndraw && n->ndraw > 0;
+        for (int i = 0; same && i < n->ndraw; i++)
+            same = n->match[i] >= 0 && !memcmp(n->draws[i].cf, p->draws[n->match[i]].cf, sizeof n->draws[i].cf);
+        st_frames++; st_repeats += (unsigned)same;
+    }
 }
 
 /* gsp.c, after a display transfer the game sent ran: out_dim's height 400 a top screen (the first after the touch
@@ -248,6 +256,7 @@ void fi_draw_pre(void) {
     st_draws++;
     if (jumped) st_jumps++;
     if (blended) st_blended++;
+    rp_draws++; rp_blended += blended != 0; rp_jumped += jumped != 0;
     overridden = 1;
 }
 void fi_draw_post(void) {
@@ -288,6 +297,11 @@ int fi_replay_begin(double t, const uint8_t **arena, const FiCmd **cmds, int *nc
     return 1;   /* (L held until fi_replay_end: the frames stay put) */
 }
 void fi_replay_end(void) {
+    {   /* PWR_FI_TRACE=1: each picture's moment, its draws blended and those with a jump (the first 400) */
+        static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
+        if (tr && n < 400) { n++; fprintf(stderr, "fi: picture at %.3f: %d of %d draws run again, %d blended, %d with a jump\n", fi_t, rp_draws, replay_draw, rp_blended, rp_jumped); }
+        rp_draws = rp_blended = rp_jumped = 0;
+    }
     st_ms += (now_s() - st_begin) * 1e3; st_pictures++;
     g_fi_replaying = 0;
     g_fi_pictures++;
@@ -302,6 +316,10 @@ double fi_moment(void) {
     pthread_mutex_unlock(&L);
     if (done < 0) return -1;
     const double t = (now_s() - done) / period;
+    {   /* PWR_FI_TRACE=1: each moment asked, the frame's age and the period (the first 400) */
+        static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
+        if (tr && n < 400) { n++; fprintf(stderr, "fi: moment %.3f (frame %.1f ms old, period %.1f ms)\n", t, (now_s() - done) * 1e3, period * 1e3); }
+    }
     return t < 0 ? 0 : t > 1 ? 1 : t;
 }
 int fi_has_picture(void) { return on && g_fi_pictures > 0 && last_picture_t > 0 && now_s() - last_picture_t < 0.25; }
@@ -312,9 +330,9 @@ void fi_stats(unsigned requests, unsigned missed) {
     pthread_mutex_lock(&L);
     if (st_pictures)
         fprintf(stderr, "[perf] frame interpolation: %u pictures (%u asked, %u not in time), %.1f%% of their matched draws blended (%u jumps), "
-                        "%.2f ms each on the GX thread, moments %.2f on average\n", st_pictures, requests, missed,
-                st_draws ? 100.0 * st_blended / st_draws : 0.0, st_jumps, st_ms / st_pictures, st_t / st_pictures);
+                        "%.2f ms each on the GX thread, moments %.2f on average; %u of the game's %u frames drew the one before again\n", st_pictures, requests, missed,
+                st_draws ? 100.0 * st_blended / st_draws : 0.0, st_jumps, st_ms / st_pictures, st_t / st_pictures, st_repeats, st_frames);
     else fprintf(stderr, "[perf] frame interpolation: no pictures (%u asked)\n", requests);
-    st_pictures = st_draws = st_blended = st_jumps = 0; st_ms = st_t = 0;
+    st_pictures = st_draws = st_blended = st_jumps = st_frames = st_repeats = 0; st_ms = st_t = 0;
     pthread_mutex_unlock(&L);
 }

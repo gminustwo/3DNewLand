@@ -2085,6 +2085,14 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
         if (c->depth || c->addr != in || c->w != iw || c->fmt != 0 || !c->synced || c->h < oh || c->h > ih) continue;
         if (!src || c->use_seq > src->use_seq) src = c;
     }
+    {   /* PWR_FI_TRACE=1: frame interpolation's pictures, copied here or not (the first 200) */
+        extern int g_fi_replaying; static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
+        if (tr && g_fi_replaying && n < 200) {
+            n++;
+            int any = 0, synced = 0; for (int i = 0; i < nsurf; i++) if (!surfs[i].depth && surfs[i].addr == in) { any++; synced += surfs[i].synced; }
+            fprintf(stderr, "fi: transfer %08x -> %08x: %s (targets at that address %d, synced %d)\n", in, out, src ? "on the GPU" : "not on the GPU", any, synced);
+        }
+    }
     if (!src) return 0;
     if (recording) pica_vk_flush();   /* the copy's own submission comes after the target's draws */
     pthread_mutex_lock(&scan_lock);
@@ -2239,6 +2247,10 @@ static int ensure_pass(void) {
     uint32_t caddr = pa_to_va((R(0x11D) & 0x0fffffff) << 3), daddr = pa_to_va((R(0x11C) & 0x0fffffff) << 3);
     int cfmt = (int)((R(0x117) >> 16) & 7), dfmt = (int)(R(0x116) & 3);
     if (cfmt > 4) cfmt = 0;
+    {   /* PWR_FI_TRACE=1: the targets frame interpolation's runs again draw into (the first 100) */
+        extern int g_fi_replaying; static int tr = -1, n; if (tr < 0) tr = getenv("PWR_FI_TRACE") != NULL;
+        if (tr && g_fi_replaying && n < 100) { n++; fprintf(stderr, "fi: pass into %08x (%ux%u, format %d), depth %08x\n", caddr, w, h, cfmt, daddr); }
+    }
     if (!caddr || !w || !h) return -1;
     if (recording && cur_c && cur_c->addr == caddr && cur_c->w == w && cur_c->h == h && cur_c->fmt == cfmt &&
         ((!daddr && !cur_d) || (cur_d && cur_d->addr == daddr && cur_d->fmt == dfmt))) return 0;
