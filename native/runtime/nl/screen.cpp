@@ -131,6 +131,22 @@ extern "C" void nl_ui_scale(float* sx, float* sy) {
 // drawn over the top screen here.
 extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons, float ww, float wh, NlFrame* out) {
     (void)bottom; (void)buttons;
+    {   // the log: where the player is, on each change (a course by its HUD, a menu by the touch screen's: right after a
+        // save state too, which reads no stage file for the "scene:" lines), after it has held for half a second
+        static int shown = -1, pending = -1;
+        static double since;
+        const int course = nl_course_shown(), menu = nl_overlay_menu_shown();
+        const int kind = scene_kind.load(std::memory_order_relaxed);
+        const int where = course ? (menu ? 1 : 0) : menu ? 2 : kind == NL_SCENE_MAP ? 3 : kind == NL_SCENE_TITLE ? 4 :
+                          kind == NL_SCENE_DEMO ? 5 : 6;
+        if (where != pending) { pending = where; since = now_s; }
+        if (pending != shown && now_s - since >= .5) {
+            static const char* const names[] = {"in a course", "a course's pause menu", "a menu", "the world map", "the title",
+                                                "a cutscene", "elsewhere"};
+            shown = pending;
+            std::fprintf(stderr, "[state] %s\n", names[shown]);
+        }
+    }
     const float want = ViewAspectWanted(ww, wh);
     const double dt = last_now > 0.0 ? std::clamp(now_s - last_now, 0.0, 0.1) : 0.0;
     last_now = now_s;
