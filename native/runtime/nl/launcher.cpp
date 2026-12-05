@@ -106,6 +106,7 @@ void nl_mods_init(const char* user, const char* settings, const char* exe);
 void video_keep_crashed_log(const char* log);
 unsigned video_gpu_vendor(void);
 const char* log_path(void);   // (log.c: this session's log in the game, "" in the launcher)
+const char* stage_set(int who, const char* what);   // (main.c: the watchdog's stages; 0 the main thread, NULL idle)
 #ifdef __ANDROID__
 int video_game_ended_opening(void);
 void video_forget_ended_opening(void);
@@ -3728,6 +3729,7 @@ int Launcher() {
             playing = S.playing;
         }
         if (playing) {   // the game runs: wait for it, the window hidden
+            stage_set(0, nullptr);   // idle, not "drawing the frame" (the watchdog said so every 5 s of a game)
             SDL_PumpEvents();
             const int code = Poll(S.game_process, false);
             if (code == -1) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); continue; }

@@ -1358,6 +1358,7 @@ static int SDLCALL pad_thread_main(void *unused) {
     return 0;
 }
 static void pad_thread_start(void) {
+    { const char *e = getenv("PWR_PAD_THREAD"); if (e && !strcmp(e, "0")) return; }   /* (PWR_PAD_THREAD=0: in the frame, as before) */
     SDL_AtomicSet(&pad_thread_quit, 0);
     if (!(pad_thread = SDL_CreateThread(pad_thread_main, "controllers", NULL)))
         fprintf(stderr, "video: the controllers' thread: %s (they are updated each frame instead)\n", SDL_GetError());

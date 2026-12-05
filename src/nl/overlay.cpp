@@ -838,12 +838,14 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     }
 
     const bool show = visible.load();
+    bool pad_pressed = false;   // a controller's button down since the last frame
     {
         std::scoped_lock lock{mutex};
         for (const auto& event : events) {
             switch (event.type) {
             case Event::Type::Key:
                 io.AddKeyEvent(static_cast<ImGuiKey>(event.code), event.down);
+                pad_pressed |= event.down && event.code >= ImGuiKey_GamepadStart && event.code <= ImGuiKey_GamepadR3;
                 break;
             case Event::Type::Analog:
                 io.AddKeyAnalogEvent(static_cast<ImGuiKey>(event.code), event.down, event.x);
@@ -880,6 +882,14 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     ImGui::GetStyle().ScaleAllSizes(scale);
     io.FontGlobalScale = 24.f * scale / font_size;
 
+    // A controller's press shows the focus and acts at once: after the mouse moved over the menu, ImGui hid the focus
+    // and took the next press only to show it again (the launcher's Play wanted A twice, 2026-12-05)
+    if (pad_pressed) {
+        ImGui::GetCurrentContext()->NavCursorVisible = true;
+        static const bool trace = std::getenv("PWR_INPUT_TRACE") != nullptr;
+        if (trace) std::fprintf(stderr, "overlay: pad press: nav id %08x, window %s, visible %d\n", ImGui::GetCurrentContext()->NavId,
+                                ImGui::GetCurrentContext()->NavWindow ? ImGui::GetCurrentContext()->NavWindow->Name : "none", show);
+    }
     new_frame();
     ImGui::NewFrame();
     const bool launching = launcher_active.load();   // the launcher: no game behind the menu
@@ -2171,9 +2181,28 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     }
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
+    // Focused too when it becomes possible after the page showed (the game file and the native code still being
+    // looked at in its first frame left the focus on the GAME tab: the pad's A chose the tab, 2026-12-05), and when
+    // the launcher comes back after a game
+    // (ImGui's first pick of a newly shown window, a frame later, could take the focus back to the tab: Play takes it
+    // again for the next frames until it holds, then never against the player's own moves)
+    static bool could_play = false;
+    static int play_focus_frames = 0;
+    if (ImGui::IsWindowAppearing() || (l.can_play && !could_play)) play_focus_frames = 30;
     if (l.can_play) {
         default_focus();
+        const ImGuiID play = ImGui::GetItemID();
+        if (play_focus_frames > 0) {
+            play_focus_frames--;
+            if (ImGui::GetFocusID() == play) {
+                play_focus_frames = 0;
+            } else {
+                ImGui::SetFocusID(play, ImGui::GetCurrentWindow());
+                ImGui::SetNavCursorVisible(true);
+            }
+        }
     }
+    could_play = l.can_play;
     after_play();
     ImGui::Spacing();
 

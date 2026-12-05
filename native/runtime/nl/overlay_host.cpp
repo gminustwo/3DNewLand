@@ -684,6 +684,7 @@ extern "C" int nl_overlay_event(const SDL_Event* e, float sx, float sy) {
     }
     case SDL_CONTROLLERBUTTONDOWN:
     case SDL_CONTROLLERBUTTONUP:
+        if (trace) std::fprintf(stderr, "overlay: pad button %d %s (visible %d)\n", e->cbutton.button, e->type == SDL_CONTROLLERBUTTONDOWN ? "down" : "up", visible);
         if (!visible) return 0;
         if (const ImGuiKey key = PadKeyOf(e->cbutton.button); key != ImGuiKey_None) {
             O().Key(key, e->type == SDL_CONTROLLERBUTTONDOWN);
