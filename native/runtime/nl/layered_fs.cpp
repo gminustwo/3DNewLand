@@ -811,7 +811,7 @@ void IndexPackages() {
             FileMetadata m{};
             std::memcpy(&m, files.data() + f, sizeof m);
             const std::string name = name_of(files, f + sizeof m, m.name_length);
-            const bool pkg = name.size() > 4 && name.compare(name.size() - 4, 4, ".pkg") == 0;
+            const bool pkg = t.path == "StageData/" && name.size() > 4 && name.compare(name.size() - 4, 4, ".szs") == 0;   // a stage (the scene)
             if (m.file_data_length)   // an empty file shares its offset with the next one: left out
                 packages.push_back({header.file_data_offset + m.file_data_offset, m.file_data_length, t.path + name, pkg});
             f = m.next_sibling_offset;
@@ -849,7 +849,7 @@ extern "C" void nl_romfs_note_read(uint64_t offset, uint64_t length) {
         const double ms = std::chrono::duration<double, std::milli>(now - it->first).count();   // (one read: no time to tell)
         if (ms >= 1) std::fprintf(stderr, "where: %s, %.1f MB, read in %.0f ms\n", it->path.c_str(), static_cast<double>(it->size) / 1048576.0, ms);
         else std::fprintf(stderr, "where: %s, %.1f MB\n", it->path.c_str(), static_cast<double>(it->size) / 1048576.0);
-        nl_discord_scenario(it->path.c_str());   // an area's package: Discord Rich Presence's area (discord.cpp)
+        nl_scene_note(it->path.c_str());   // a stage: the scene (screen.cpp)
     }
 }
 
