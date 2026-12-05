@@ -47,11 +47,14 @@ double last_now = 0.0;
 // The view's aspect for a window: with widescreen, the window's own between 16:10 and 32:9 (ultrawide and 16:10 as the
 // settings allow, else 16:9), the world drawn for it (the squeeze, nl_world_scale, and the camera's wider field of
 // view); without, the 3DS's 5:3. (msr2ds's 4:3 mode is not offered here: a setting left from it is not followed.)
+bool MapFrame();   // (below: the touch screen shows a world map)
+
 float ViewAspectWanted(float ww, float wh) {
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
     const float lo = P::fill_16_10.load(std::memory_order_relaxed) ? P::TallAspect : P::WideAspect;
-    const float hi = P::ultrawide.load(std::memory_order_relaxed) ? P::UltraAspect : P::WideAspect;
+    // a world map: at most 16:9 (its scenery ends a little beyond 16:9: wider, the clear color showed at its left)
+    const float hi = P::ultrawide.load(std::memory_order_relaxed) && !MapFrame() ? P::UltraAspect : P::WideAspect;
     return std::clamp(ww / wh, lo, hi);
 }
 
@@ -253,6 +256,18 @@ bool CourseFrame() {   // the touch screen's frame holds the course's HUD (menus
     return found >= 2;
 }
 }
+// A world map: its touch screen's textures (the worlds' tabs, the course marks), drawn there only
+namespace {
+constexpr uint32_t kMapTextures[] = {0x249082f4, 0x552492bd, 0x92fff6da, 0x146c412f, 0x96b0a9a9, 0xd14c4afc, 0xb912b655,
+                                     0x2102ccb7, 0xa448ef7a};
+bool MapFrame() {
+    std::lock_guard<std::mutex> g(keys_lock);
+    int found = 0;
+    for (int i = 0; i < frame_key_count; i++)
+        for (uint32_t k : kMapTextures) found += frame_keys[i] == k;
+    return found >= 2;
+}
+}  // namespace
 // In a course: its HUD on the touch screen (a pause menu over it or not). Told by the frame, not the stage files read
 // (nl_scene): a save state loads none.
 extern "C" int nl_course_shown(void) { return CourseFrame() ? 1 : 0; }
