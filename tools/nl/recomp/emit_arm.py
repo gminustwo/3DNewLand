@@ -220,9 +220,16 @@ class Arm:
             raise Unsupported('msr spsr')
         mask = bits(raw, 19, 16)
         value = hexu(ror32(bits(raw, 7, 0), bits(raw, 11, 8) * 2)) if imm else 'c.r[%d]' % bits(raw, 3, 0)
+        # In user mode MSR writes the flags field (mask bit 3: N Z C V Q) and the status field's GE bits (mask bit 2,
+        # APSR_g), each only when its mask bit is set (from recomp-force: Federation Force sets GE alone, msr APSR_g,
+        # before a SEL; this emitted nothing for it, and writing the flags alone had also overwritten GE).
+        lines = []
         if mask & 0b1000:
-            return ['SetCpsrFlags(c, %s, false);' % value]
-        return []
+            lines.append('{ const u32 v = %s; c.n = v >> 31; c.z = (v >> 30) & 1; c.c = (v >> 29) & 1; c.v = (v >> 28) & 1; '
+                         'c.q = (v >> 27) & 1; }' % value)
+        if mask & 0b0100:
+            lines.append('c.ge = (%s >> 16) & 0xFu;' % value)
+        return lines
 
     def miscellaneous(self):
         raw, pc = self.raw, self.pc
