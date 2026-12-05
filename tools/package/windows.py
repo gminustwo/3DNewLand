@@ -69,6 +69,13 @@ def main():
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / f, d)
 
+    # the open-source 3DS system archives the game asks for (the Mii data, the bad word list, the font: native/runtime/
+    # sysdata.c reads them from sysdata/ beside the program) and their notes and licenses
+    archives = ROOT / 'externals/open_source_archives'
+    (out / 'sysdata').mkdir(exist_ok=True)
+    for f in ('mii.app.romfs', 'bad_word_list.app.romfs', 'shared_font.app.romfs', 'README.md', 'OFL-Montserrat.txt'):
+        shutil.copy2(archives / f, out / 'sysdata' / f)
+
     # the player's notes and the licenses
     shutil.copy2(ROOT / 'tools/package/README.txt', out / 'README.txt')
     shutil.copy2(ROOT / 'native/LICENSE', out / 'LICENSE-GPL-3.0.txt')

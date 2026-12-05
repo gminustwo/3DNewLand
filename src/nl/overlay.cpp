@@ -1528,7 +1528,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const auto original_note = [&](const char* what) {
         if (!original) return;
         ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored({.43f, .8f, .98f, 1.f}, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
+        ImGui::TextColored({1.f, .82f, .16f, 1.f}, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
         ImGui::PopTextWrapPos();
         Note(what);
         ImGui::Spacing();
@@ -2055,7 +2055,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     using Code = LauncherSnapshot::Code;
     using Update = LauncherSnapshot::Update;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{.43f, .8f, .98f, 1.f};
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{1.f, .82f, .16f, 1.f};
     // A newer release (3dnewland's launcher looks when it starts): put in place here, or its page
     if (l.update != Update::None) {
         ImGui::PushTextWrapPos(0.f);
@@ -2352,7 +2352,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
 void Overlay::DrawReport(const LauncherSnapshot& l, float label_width, const std::function<void()>& default_focus) {
     using Report = LauncherSnapshot::Report;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{.43f, .8f, .98f, 1.f};
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{1.f, .82f, .16f, 1.f};
     const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) / 2.f;
     const auto wrapped = [](const ImVec4& color, const std::string& text) {
         ImGui::PushTextWrapPos(0.f);

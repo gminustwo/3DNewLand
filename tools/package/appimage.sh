@@ -39,6 +39,11 @@ grep -v '^#' "$root/tools/nl/recomp/bundle_files.txt" | tr -d '\r' | while read 
   mkdir -p "$appdir/usr/share/3dnewland/recomp/$(dirname "$file")"
   cp "$root/$file" "$appdir/usr/share/3dnewland/recomp/$file"
 done
+# the open-source 3DS system archives (native/runtime/sysdata.c: sysdata/ beside the program) and their notes
+mkdir -p "$appdir/usr/bin/sysdata"
+for file in mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs README.md OFL-Montserrat.txt; do
+  cp "$root/externals/open_source_archives/$file" "$appdir/usr/bin/sysdata/$file"
+done
 cp "$root/tools/package/README.txt" "$appdir/usr/share/doc/3dnewland/README.txt"
 cp "$root/native/LICENSE" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-3.0.txt"
 cp "$root/license.txt" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-2.0.txt"

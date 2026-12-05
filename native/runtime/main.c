@@ -822,6 +822,7 @@ int main(int argc, char **argv) {   /* SDL_main */
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");   /* Back is the menu's (input.c), not the end of the app */
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     if (chdir(nl_android_root())) return 1;   /* the paths are user/..., as in the PC's folder */
+    { extern void sysdata_android_unpack(void); sysdata_android_unpack(); }   /* the system archives (sysdata.c) */
     if (argc > 1) {
         mkdir("user", 0777);
         log_start("user/logs");   /* this session's own log (log.c); the launcher's is its own */
