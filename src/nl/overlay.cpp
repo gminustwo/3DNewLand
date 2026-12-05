@@ -1683,10 +1683,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10, 4:3 mode and the camera zoom "
                           "wait until it's off.");
             if (e.deck_preset) {
-                // Measured on a Steam Deck OLED with the 4x texture pack (2026-11-03): 3x, the Deck's own 720p,
-                // left 40% of the GPU spare at 60 FPS (about 100 without a limit); 4x held 60 with less to spare.
+                // msr2ds measured on a Steam Deck OLED (2026-11-03, Samus Returns): 3x, the Deck's own 720p, left 40% of
+                // the GPU spare at 60 FPS; Super Mario 3D Land on a Deck is not measured yet.
                 const bool in_use = e.resolution == 3 && e.vsync && p.frame_rate == 60;
-                if (ImGui::Button("Steam Deck: 60 FPS with texture packs", {-FLT_MIN, 0.f})) {
+                if (ImGui::Button("Steam Deck: 3x resolution, 60 FPS, V-Sync", {-FLT_MIN, 0.f})) {
                     e.resolution = 3;
                     e.vsync = true;
                     emulator_changed = true;
