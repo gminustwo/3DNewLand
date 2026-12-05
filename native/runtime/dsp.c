@@ -70,6 +70,7 @@ typedef struct {
     Buf cur; double cur_pos;             /* current buffer and samples consumed in it */
     int ci; int c0[2], c1[2];            /* integer sample index whose value is c0 (c1 = the one before), for linear interpolation */
     int af_idx, af_next, yn1, yn2, ys1, ys2; int16_t af[14]; int16_t coef[16];   /* ADPCM: decoded frame, history (ys = at the buffer start), coefficients */
+    double dc_sum; unsigned dc_n;        /* PWR_DSP_DC (a test): its samples' sum and count over the last second */
 } Src;
 static Src src[N_SRC];
 static float dsp_vol[3] = { 1.0f, 0.0f, 0.0f }; static int dsp_aux_on[2];   /* the mixer's volumes and aux buses (dsp_tick) */
@@ -199,6 +200,7 @@ static void src_frame(Src *s) {
         int fl = (int)s->cur_pos;
         while (s->ci < fl) { s->c1[0] = s->c0[0]; s->c1[1] = s->c0[1]; s->ci++; fetch(s, s->ci, s->c0); }
         float fr = (float)(s->cur_pos - fl), l = (float)s->c1[0] + (float)(s->c0[0] - s->c1[0]) * fr, r = (float)s->c1[1] + (float)(s->c0[1] - s->c1[1]) * fr;
+        s->dc_sum += l; s->dc_n++;
         float t = (float)k / 159.f;
         for (int m = 0; m < 3; m++) {
             const float *g = s->gain[m], *g0 = s->gstart[m];
@@ -332,6 +334,17 @@ static void dsp_tick(void) {
             src_parse(s, rd + CFG_OFF + 192u * (uint32_t)i, rd + COEF_OFF + 32u * (uint32_t)i);
             if (s->enabled) src_frame(s);
             else for (int m = 0; m < 3; m++) { s->ramp[m] = 0; memcpy(s->gstart[m], s->gain[m], 16); }
+            {   /* PWR_DSP_DC=1 (a test): each second, the sources whose samples sat far from zero on average */
+                static int dc = -1; if (dc < 0) dc = getenv("PWR_DSP_DC") != NULL;
+                if (dc && s->dc_n >= 32728) {
+                    const double mean = s->dc_sum / s->dc_n;
+                    if (mean > 300 || mean < -300)
+                        fprintf(stderr, "dspdc: source %d mean %.0f over %u samples (format %d, %s, rate %.3f, buffer %08x len %u, coef %d %d)\n",
+                                (int)(s - src), mean, s->dc_n, s->fmt, s->stereo == 2 ? "stereo" : "mono", s->rate, s->cur.va, s->cur.len,
+                                s->coef[0], s->coef[1]);
+                    s->dc_sum = 0; s->dc_n = 0;
+                }
+            }
             uint32_t st = wr + STAT_OFF + 12u * (uint32_t)i;
             g_mem[st] = (uint8_t)s->enabled; g_mem[st + 1] = (uint8_t)s->buffer_update; if (notify) s->buffer_update = 0;
             wr16(st + 2, s->sync); dsp_w32(st + 4, (uint32_t)s->cur_pos);
