@@ -940,7 +940,7 @@ int video_game_ended_opening(void) {
     if (fscanf(f, " %511[^\r\n]", name) != 1) name[0] = 0;
     fclose(f);
     const char *base = strrchr(name, '/'); base = base ? base + 1 : name;   /* the game's logs: user/logs/3dnewland_<date>... (log.c) */
-    return !strncmp(base, "3dnewland", 10);
+    return !strncmp(base, "3dnewland_", 10);
 }
 /* ...and when it did: the next opening (the launcher's, then the game's with the system's driver) takes no safe level */
 void video_forget_ended_opening(void) { remove(GFX_OPENING); }
