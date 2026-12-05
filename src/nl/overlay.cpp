@@ -902,15 +902,18 @@ void Overlay::DrawHint(float scale, float width, float height) {
         hint_started = -1.0;
         return;
     }
-    const char* label = "Press F1 or Back + Start for settings";
+    // 3DNewLand: the title's own "Press A to Start!" is on the touch screen, which is not shown: the hint says it, with
+    // the button of the device in use (ButtonGlyphs::Keys: Enter on the keyboard)
+    const std::string hint = ButtonGlyphs::Keys("Press {Choose} to start        F1 or Back + Start: settings");
+    const char* label = hint.c_str();
     const float size = 22.f * scale;
     const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, label);
     const float pad = 10.f * scale;
     const ImVec2 pos{18.f * scale + pad, height - 18.f * scale - pad - text.y};
     auto* draw = ImGui::GetForegroundDrawList();
     draw->AddRectFilled({pos.x - pad, pos.y - pad}, {pos.x + text.x + pad, pos.y + text.y + pad},
-                        IM_COL32(4, 14, 22, static_cast<int>(190 * alpha)), 6.f * scale);
-    draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(220, 240, 255, static_cast<int>(255 * alpha)),
+                        IM_COL32(30, 17, 10, static_cast<int>(200 * alpha)), 6.f * scale);
+    draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(255, 247, 230, static_cast<int>(255 * alpha)),
                   label);
     (void)width;
 }
