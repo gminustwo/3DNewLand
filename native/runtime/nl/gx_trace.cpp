@@ -31,3 +31,17 @@ extern "C" void nl_gx_trace_install(void) {
     rt_add_call_hook(0x28488c, [](CPU* c) { Show("run", c); });
     std::fprintf(stderr, "gxq: tracing the GPU request queue\n");
 }
+
+// PWR_NL_VSYNC=<n> (a test): the game's frame controller (its frame wait, 0x1cee48: the object in r0) waits n vblanks a
+// frame (+0x5c; the game's own: 2, 30 FPS). Logged once with the controller's address and its value.
+extern "C" void nl_vsync_test_install(void) {
+    const char* e = std::getenv("PWR_NL_VSYNC");
+    if (!e) return;
+    static uint32_t want = static_cast<uint32_t>(std::atoi(e));
+    rt_add_call_hook(0x1cee48, [](CPU* c) {
+        static bool told;
+        const uint32_t obj = c->r[0];
+        if (!told) { told = true; std::fprintf(stderr, "vsync: frame controller %08x, %u vblanks a frame -> %u\n", obj, rd32(obj + 0x5c), want); }
+        wr32(obj + 0x5c, want);
+    });
+}

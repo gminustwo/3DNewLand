@@ -995,7 +995,8 @@ int main(int argc, char **argv) {
     }
     nl_textures_start();
     { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }
-    { extern void nl_gx_trace_install(void); nl_gx_trace_install(); }   /* PWR_NL_GXQ_TRACE (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
+    { extern void nl_gx_trace_install(void); nl_gx_trace_install(); }   /* PWR_NL_GXQ_TRACE (nl/gx_trace.cpp) */
+    { extern void nl_vsync_test_install(void); nl_vsync_test_install(); }   /* PWR_NL_VSYNC (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
     nl_overlay_start(video_fullscreen(), video_resolution(), video_vsync(), g_mute ? 0 : volume, video_aniso(), video_filter_fsr(),

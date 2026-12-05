@@ -226,8 +226,8 @@ static void emit_outputs(void) {
         for (int c = 0; c < 4; c++) { uint32_t se = (m >> (8 * c)) & 0x1f; if (se < 24) snprintf(sem[se], sizeof sem[se], "o%u.%c", i, comp[c]); }
         o++;
     }
-    if (gl_clip_z) emit("  gl_Position = vec4((%s) * d.xf.x, (%s) * d.xf.y, CLIP_Z(-(%s), %s), %s);\n", sem[0], sem[1], sem[2], sem[3], sem[3]);
-    else emit("  gl_Position = vec4((%s) * d.xf.x, (%s) * d.xf.y, -(%s), %s);\n", sem[0], sem[1], sem[2], sem[3]);   /* xf: pica_vk.c */
+    if (gl_clip_z) emit("  gl_Position = vec4((%s) * d.xf.x + (%s) * d.xf.z, (%s) * d.xf.y + (%s) * d.xf.w, CLIP_Z(-(%s), %s), %s);\n", sem[0], sem[3], sem[1], sem[3], sem[2], sem[3], sem[3]);
+    else emit("  gl_Position = vec4((%s) * d.xf.x + (%s) * d.xf.z, (%s) * d.xf.y + (%s) * d.xf.w, -(%s), %s);\n", sem[0], sem[3], sem[1], sem[3], sem[2], sem[3]);   /* xf: pica_vk.c (scale, then offset times w) */
     emit("  v_col = min(abs(vec4(%s, %s, %s, %s)), vec4(1.0));\n", sem[8], sem[9], sem[10], sem[11]);
     emit("  v_uv01 = vec4(%s, %s, %s, %s);\n  v_uv2tw = vec3(%s, %s, %s);\n", sem[12], sem[13], sem[14], sem[15], sem[22], sem[23], sem[16]);
     emit("  v_quat = vec4(%s, %s, %s, %s);\n  v_view = vec3(%s, %s, %s);\n}\n", sem[4], sem[5], sem[6], sem[7], sem[18], sem[19], sem[20]);

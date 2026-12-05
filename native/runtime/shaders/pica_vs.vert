@@ -20,7 +20,7 @@ layout(std140) uniform VsDraw {
     uvec4 omap[2];       // output map registers 0x050-0x056
     uvec4 fa_[12];       // pica_vsgen.c's attribute fetch (unused here)
     vec4 fdef_[12];
-    vec4 xf;             // clip-space scale of x and y (pica_vk.c: Samus Returns' widescreen and zoom)
+    vec4 xf;             // clip-space scale of x and y, then offsets times w (pica_vk.c: the wide view, the zoom, the HUD anchored)
 } d;
 #ifdef VULKAN
 layout(set = 0, binding = 6, std430) readonly buffer Prog { uint prog[4096]; uint swz[128]; };
@@ -216,9 +216,9 @@ void main() {
         o++;
     }
 #ifdef VULKAN
-    gl_Position = vec4(sem[0] * d.xf.x, sem[1] * d.xf.y, -sem[2], sem[3]);
+    gl_Position = vec4(sem[0] * d.xf.x + sem[3] * d.xf.z, sem[1] * d.xf.y + sem[3] * d.xf.w, -sem[2], sem[3]);
 #else
-    gl_Position = vec4(sem[0] * d.xf.x, sem[1] * d.xf.y, CLIP_Z(-sem[2], sem[3]), sem[3]);
+    gl_Position = vec4(sem[0] * d.xf.x + sem[3] * d.xf.z, sem[1] * d.xf.y + sem[3] * d.xf.w, CLIP_Z(-sem[2], sem[3]), sem[3]);
 #endif
     v_col = min(abs(vec4(sem[8], sem[9], sem[10], sem[11])), vec4(1.0));
     v_uv01 = vec4(sem[12], sem[13], sem[14], sem[15]);

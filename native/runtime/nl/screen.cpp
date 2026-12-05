@@ -172,3 +172,12 @@ extern "C" unsigned nl_gui_atlas(int, const uint8_t**, uint32_t*, uint32_t*) { r
 namespace { std::atomic<int> overlay_menu{0}; }
 extern "C" void nl_overlay_menu_set(int on) { overlay_menu.store(on, std::memory_order_relaxed); }
 extern "C" int nl_overlay_menu_shown(void) { return overlay_menu.load(std::memory_order_relaxed); }
+
+// ---- the HUD's edges in a wider view (pica_sw.c pica_top_ui_scale): clip units from the middle, the view's own, or with
+// "HUD within 16:9" its middle 16:9's ----
+extern "C" void nl_ui_edges(float* ex, float* ey) {
+    *ex = 1.f;
+    *ey = 1.f;
+    const float aspect = P::view_aspect.load(std::memory_order_relaxed);
+    if (P::hud_within_16_9.load(std::memory_order_relaxed) && aspect > P::WideAspect) *ey = P::WideAspect / aspect;
+}

@@ -94,7 +94,7 @@ int pica_num_attrs(void);                          /* attribute count of the cur
 
 /* pica_sw.c: the top screen's interface in a wider view (Samus Returns' single screen) */
 int  pica_top_ui(void);
-void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy);
+void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy);
 
 /* pica_vk.c */
 int  pica_vk_enabled(void);             /* hardware renderer active (PWR_RENDERER != sw and Vulkan 1.3 present) */

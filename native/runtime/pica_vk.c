@@ -2362,7 +2362,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
     /* Samus Returns' single screen (nl/compositor.cpp, as the emulator-based build's vk_rasterizer.cpp): the title
        menus' backdrop quads on the bottom screen are left out, and the top screen's world draws (its 240x400
        viewport, depth-tested, not shadows) are squeezed to 16:9 and zoomed in clip space (x runs down the screen) */
-    float msx = 1, msy = 1;
+    float msx = 1, msy = 1, mox = 0, moy = 0;   /* clip-space scale, then offset (times w) */
     if (nl_single()) {
         uint32_t fw = R(0x11E) & 0x7ff, fh = ((R(0x11E) >> 12) & 0x3ff) + 1;
         if (fw == 240 && fh == 320) {
@@ -2386,7 +2386,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
-                pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy);   /* the game's interface (pica_sw.c) */
+                pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy);   /* the game's interface (pica_sw.c) */
             }
         }
     }
@@ -2468,7 +2468,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             w[8] = R(0x2BB); w[9] = R(0x2BC); w[10] = nattr; w[11] = 0;
             for (int i = 0; i < 7; i++) w[12 + i] = R(0x050 + i);
             w[19] = 0;
-            float *xf = (float *)(vsu + 125 * 16); xf[0] = msx; xf[1] = msy; xf[2] = xf[3] = 0;   /* clip-space scale (above) */
+            float *xf = (float *)(vsu + 125 * 16); xf[0] = msx; xf[1] = msy; xf[2] = mox; xf[3] = moy;   /* clip-space scale and offset (above) */
         }
         {   /* per-draw uniforms: raw registers 0x040-0x1DF + decoded light parameters */
             memcpy(fsu, &pica_regs[0x040], 104 * 16);
@@ -2526,7 +2526,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
         } else {
             Vtx *vd = (Vtx *)(vbuf.ptr + voff);
             for (uint32_t i = 0; i < nvlist; i++) vd[i] = vcache[vlist_slot[i]];
-            if (msx != 1 || msy != 1) for (uint32_t i = 0; i < nvlist; i++) { vd[i].pos.x *= msx; vd[i].pos.y *= msy; }
+            if (msx != 1 || msy != 1 || mox != 0 || moy != 0) for (uint32_t i = 0; i < nvlist; i++) { vd[i].pos.x = vd[i].pos.x * msx + vd[i].pos.w * mox; vd[i].pos.y = vd[i].pos.y * msy + vd[i].pos.w * moy; }
         }
         uint32_t *id = (uint32_t *)(ibuf.ptr + ioff);
         if (raw) for (uint32_t i = 0; i < nidx; i++) id[i] = vlist_index[remap[slots[tri_idx[i]]]] - imin;   /* raw: the vertex's own index */
