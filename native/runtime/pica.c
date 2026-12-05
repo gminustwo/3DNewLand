@@ -62,6 +62,7 @@ void pica_eye_transfer(uint32_t out_dim) {
     const uint32_t h = out_dim >> 16;
     right_eye_skip = h == 400 && eye_after_bottom && !both && !video_stereo();
     eye_after_bottom = h == 320;
+    if (h == 320) { extern unsigned g_pica_ui_frame; g_pica_ui_frame++; }   /* a frame's end: its interface's groups (pica_sw.c) */
 }
 static void pica_order_draw(void);
 static void pica_overlay_draw_note(void);
