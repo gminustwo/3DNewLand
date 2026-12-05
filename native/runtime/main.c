@@ -704,10 +704,9 @@ static void settings_line(int fps) {
     if (res) snprintf(res_text, sizeof res_text, "%dx internal resolution", res); else snprintf(res_text, sizeof res_text, "the window's internal resolution");
     char aniso_text[24];
     if (aniso > 1) snprintf(aniso_text, sizeof aniso_text, "%dx", aniso); else snprintf(aniso_text, sizeof aniso_text, "off");
-    fprintf(stderr, "native: running at %s, %d FPS, V-Sync %s, %s upscaling, anisotropic filtering %s, power-saving waits %s, %s; "
+    fprintf(stderr, "native: running at %s, %d FPS, V-Sync %s, %s upscaling, anisotropic filtering %s, power-saving waits %s; "
             "on %s, %d threads, %s, %.1f GB of memory (%.1f GB free)\n", res_text, fps, video_vsync() ? "on" : "off", video_filter_text(),
-            aniso_text, k_power_saving() ? "on" : "off", nl_settings_wide_culling() ? "the wider view drawn" : "only the 3DS's view drawn",
-            cpu, k_cpu_threads(), cpu_features(), memory_gb(), memory_free_gb());
+            aniso_text, k_power_saving() ? "on" : "off", cpu, k_cpu_threads(), cpu_features(), memory_gb(), memory_free_gb());
 }
 volatile uint64_t g_main_tick_late_ns;   /* how late the main loop gave the VBlank ticks (gsp.c) */
 /* (#37) The game's frames that missed their VBlank (shown twice: the judder players see at 60 FPS on a phone that keeps
