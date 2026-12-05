@@ -6,13 +6,16 @@
  * and the PICA state they started from), with the vertex shader's float uniforms at each of its draws. A picture at time t
  * between frame N-1 (t = 0) and frame N (t = 1) is frame N's work run again (gsp.c gsp_fi_replay) with each draw's
  * uniforms (the camera, each model's matrices, the skeletons' bones, the HUD's places) moved from N's toward those of
- * the same draw in N-1: draws are matched by their shader, vertex and index buffers, count, texture and target, in order.
+ * the same draw in N-1: draws are matched by their shader, vertex and index buffers, count, texture and target, in order,
+ * and among those alike (two birds, two eyes) the one whose uniforms are nearest, each of N-1's taken once.
  * The run again draws into shadow copies of the game's render targets (VRAM addresses moved by FI_SHADOW past the 6 MB
  * the 3DS has), so the game's own targets and its next frame's work are left alone, and its left eye's transfer goes to a
  * picture of its own (FI_OUT_VA), which video.c shows in place of the game's framebuffer. The picture shown is one game
  * frame late (17 ms in play): N-1 to N while N+1 is under way. What the CPU moves itself (some particles) moves at the
  * game's rate.
- * A draw whose uniforms jump (a camera cut, a teleport) is drawn as in N. */
+ * A uniform that jumps (a camera cut, a teleport, a counter) is drawn as in N, and so are the uniforms changed next to it
+ * (the rest of its matrix, its skeleton's other bones): a matrix half blended and half not twisted the title screen's
+ * birds at 120 FPS (2026-12-05, the user: "at 120 fps the birds go CRAZY in the home screen"). */
 #include "frame_interp.h"
 #include "pica_int.h"
 #include "gpu.h"
@@ -116,15 +119,37 @@ void fi_note_cmd(const uint32_t w[8], const uint8_t *list) {
     }
 }
 
-/* the draws of frame N matched with those of N-1: the same key, in order, the nearest ahead (within 64) */
+/* how far apart two draws' uniforms are (the sum of their differences) */
+static float cf_distance(const V4 *a, const V4 *b) {
+    float s = 0.f;
+    for (int r = 0; r < 96; r++) s += fabsf(a[r].x - b[r].x) + fabsf(a[r].y - b[r].y) + fabsf(a[r].z - b[r].z) + fabsf(a[r].w - b[r].w);
+    return s;
+}
+/* the draws of frame N matched with those of N-1: the same key, near the same place in the order (32 back, 64 ahead),
+   each of N-1's once; among several alike (two birds, two eyes), the one whose uniforms are nearest (the first ahead
+   was taken before: alike draws in another order were blended into each other) */
 static void match_frames(FiFrame *n, const FiFrame *p) {
     if (n->capm < n->ndraw) { int *m = realloc(n->match, (size_t)n->ndraw * sizeof *m); if (!m) { n->ndraw = 0; return; } n->match = m; n->capm = n->ndraw; }
+    static unsigned char *used; static int capu;
+    if (p && capu < p->ndraw) {
+        unsigned char *u = realloc(used, (size_t)p->ndraw);
+        if (!u) { for (int i = 0; i < n->ndraw; i++) n->match[i] = -1; return; }
+        used = u; capu = p->ndraw;
+    }
+    if (p) memset(used, 0, (size_t)p->ndraw);
     int j = 0;
     for (int i = 0; i < n->ndraw; i++) {
         n->match[i] = -1;
         if (!p) continue;
-        for (int k = j; k < p->ndraw && k < j + 64; k++)
-            if (!memcmp(n->draws[i].key, p->draws[k].key, sizeof n->draws[i].key)) { n->match[i] = k; j = k + 1; break; }
+        int best = -1; float best_d = 0.f;
+        for (int k = j > 32 ? j - 32 : 0; k < p->ndraw && k < j + 64; k++) {
+            if (used[k] || memcmp(n->draws[i].key, p->draws[k].key, sizeof n->draws[i].key)) continue;
+            const float d = cf_distance(n->draws[i].cf, p->draws[k].cf);
+            if (best < 0 || d < best_d) { best = k; best_d = d; if (d == 0.f) break; }
+        }
+        if (best < 0) continue;
+        n->match[i] = best; used[best] = 1;
+        if (best >= j) j = best + 1;
     }
 }
 
@@ -189,25 +214,36 @@ void fi_draw_pre(void) {
     const FiFrame *n = &frames[cur_i], *p = &frames[prev_i];
     if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) return;
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
-    /* each vector of four blended on its own, unless it jumps (a camera cut, a teleport, a texture's scroll wrapping, a
-       counter): a change of more than 40% of its size (plus 1) between the two frames keeps N's */
+    /* each vector of four blended, unless it jumps (a camera cut, a teleport, a texture's scroll wrapping, a counter): a
+       change of more than 40% of its size (plus 1) between the two frames keeps N's. A jump keeps N's for the whole run
+       of changed vectors around it too: a matrix's rows (and a skeleton's bones, side by side) are never part blended,
+       part not; a vector changed alone (a counter) is a run of its own */
     const float k = (float)(1.0 - fi_t);
     int blended = 0, jumped = 0;
     memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
-    for (int r = 0; r < 96; r++) {
-        const float *x = &a[r].x, *y = &b[r].x;
-        float d = 0.f, m = 0.f;
-        for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
-        if (d == 0.f) continue;
-        if (!isfinite(d) || d > 0.4f * (m + 1.f)) {
-            jumped++;
-            static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
-            if (hist) { counts[r]++; if (++seen % 20000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
-            continue;
+    for (int r0 = 0; r0 < 96;) {
+        float d0 = 0.f;
+        for (int c = 0; c < 4; c++) d0 = fmaxf(d0, fabsf((&a[r0].x)[c] - (&b[r0].x)[c]));
+        if (d0 == 0.f) { r0++; continue; }
+        int r1 = r0, jump = 0;   /* the run [r0, r1): changed vectors side by side */
+        for (; r1 < 96; r1++) {
+            const float *x = &a[r1].x, *y = &b[r1].x;
+            float d = 0.f, m = 0.f;
+            for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
+            if (d == 0.f) break;
+            if (!isfinite(d) || d > 0.4f * (m + 1.f)) {
+                jump = 1;
+                static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
+                if (hist) { counts[r1]++; if (++seen % 20000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
+            }
         }
-        float *o = &pica_vs_cf[r].x;
-        for (int c = 0; c < 4; c++) o[c] = y[c] + (x[c] - y[c]) * k;
-        blended++;
+        if (jump) jumped += r1 - r0;
+        else for (int r = r0; r < r1; r++) {
+            const float *x = &a[r].x, *y = &b[r].x; float *o = &pica_vs_cf[r].x;
+            for (int c = 0; c < 4; c++) o[c] = y[c] + (x[c] - y[c]) * k;
+            blended++;
+        }
+        r0 = r1;
     }
     st_draws++;
     if (jumped) st_jumps++;
