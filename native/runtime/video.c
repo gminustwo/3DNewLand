@@ -163,6 +163,15 @@ static int opt_res = 1, opt_aniso = 1, opt_fps = 0, opt_vsync = 1, opt_res_match
 static int opt_select_layout = 0;   /* the gamepad's Back/Select button: 0 3DS Select (Super Mario 3D Land's stocked item; Back + Start
                                        opens the settings), 1 the next screen layout, 2 these settings (F1) */
 static double select_tap_until;     /* a combo's Select let go without a combo: the game's Select held until then (select_tap) */
+/* Fast-forward (the user's ports: held): the right stick's click on a pad, G on the keyboard, while neither is bound to a
+   control; main.c runs the game 3 times as fast while one is held (video_fast_forward) */
+static int ff_pad, ff_key;
+int video_fast_forward(void) {
+    const int on = (ff_pad || ff_key) && !nl_overlay_visible();
+    static int was;
+    if (on != was) { was = on; fprintf(stderr, "[input] fast-forward %s\n", on ? "on (3x)" : "off"); }
+    return on;
+}
 static int select_tap_button = -1;
 static int opt_free_look = 0;       /* right stick orbits the chase camera (freelook.c) */
 /* The Android app's game: a GPU driver the player installed (--gpu-driver=<its folder's name>, from the launcher's GPU
@@ -2271,6 +2280,8 @@ int video_frame(void) {
                 int c = input_pad_control_now(e.cbutton.button);
                 (void)c;   /* (Samus Returns' ZL and ZR were taps on its HUD; here input.c makes them L and R) */
             }
+            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && input_pad_control_now(e.cbutton.button) < 0) {
+                ff_pad = e.type == SDL_CONTROLLERBUTTONDOWN; break; }   /* fast-forward (video_fast_forward) */
             input_pad_sdl(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN); break;
         case SDL_CONTROLLERAXISMOTION: if (!g_input_none) {
             {   /* a stick pushed past half way or a trigger pulled: this pad is in use */
@@ -2321,6 +2332,7 @@ int video_frame(void) {
                 int c = input_key_control(e.key.keysym.sym);
                 (void)c;
             }
+            if (e.key.keysym.sym == SDLK_g && input_key_control(SDLK_g) < 0) { ff_key = e.type == SDL_KEYDOWN; break; }   /* fast-forward */
             input_key(e.key.keysym.sym, e.type == SDL_KEYDOWN); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: {
             if (e.type == SDL_MOUSEBUTTONDOWN) nl_input_device(0, 0);
