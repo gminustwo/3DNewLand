@@ -5,7 +5,7 @@
 
 /* physical <-> guest virtual (old-3DS application layout) */
 static inline uint32_t pa_to_va(uint32_t pa) {
-    if (pa >= 0x18000000u && pa < 0x18600000u) return pa - 0x18000000u + VA_VRAM;     /* VRAM */
+    if (pa >= 0x18000000u && pa < 0x18C60000u) return pa - 0x18000000u + VA_VRAM;     /* VRAM (then frame_interp.c's shadow copy and picture) */
     if (pa >= 0x20000000u && pa < 0x28000000u) return pa - 0x20000000u + VA_LINEAR;   /* FCRAM, linear heap */
     return 0;
 }

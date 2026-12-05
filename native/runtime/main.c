@@ -22,6 +22,7 @@
 #ifndef _WIN32
 #define _GNU_SOURCE   /* glibc's dladdr, Dl_info and REG_RIP (the crash report, crash_report) */
 #endif
+#include "frame_interp.h"
 #include "gpu.h"
 #include "runtime.h"
 #include "dump.h"
@@ -211,43 +212,18 @@ bad:
 
 static int exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 
-/* 60, 90, 120 or 144 FPS, as the emulator-based build does it (src/nl/frame_rate.h): the main loop's 33 ms limit (cmp r0,
-   #33 and rsb r6, r0, #33) becomes FrameRate::LimitMs (16, 11, 8 or 6 ms), so the VBlank wait at that rate sets the pace (main()
-   runs VBlank at the rate above 60), and the interface parts that step a fixed 1/30 s per frame take the measured frame
-   time. Everything else in the game already advances by measured time, and this runtime's ticks are the host's clock, so
-   the emulator's faster CPU clock has no counterpart here. The recompiled code notices the rewritten words and runs
-   them through interp.c. Returns the rate in effect.
-   Power-saving waits (main_set_power_saving): above 30 FPS the limit is a millisecond shorter (15 ms at 60), so the
-   limiter, waking on the timer alone, still has the time to the VBlank to spare; the VBlank wait sets the pace as before.
-   At 30 FPS the limit itself sets the pace (the VBlank after it was signaled during the frame, so the wait returns at
-   once: 33 ms gives 30.3 FPS, 32 ms gave 31.2, measured 2026-11-05), and a late wake-up only lengthens that one frame. */
+/* 60 (the game's own), 90, 120 or 144 FPS. Super Mario 3D Land advances by a fixed step a frame, a frame a VBlank in play
+   (two in its cutscenes): it keeps its own 60 frames a second (the VBlank stays at 60 Hz, main()'s loop: Samus Returns'
+   30 FPS mode, a VBlank every other tick, had run it at half speed), and above 60 the pictures between are made by frame
+   interpolation (frame_interp.c), at the rate of the loop's ticks. Returns the rate. */
 static int power_saving;
+static unsigned fi_asked, fi_missed;   /* frame interpolation's pictures asked for and not made in time (the stats) */
 static int set_frame_rate(int fps) {
-    static int applied;   /* 1 once the words were checked and changed: then they may be changed again, or put back */
-    uint32_t limit = fps > 30 ? (uint32_t)((1000 + fps - 1) / fps - 1) : 33u;
-    if (power_saving && fps > 30) limit--;
-    const int limit_patched = limit != 33u, steps_patched = fps > 30;   /* the steps take the measured time above 30 FPS */
-    const struct { uint32_t addr, original, replacement; int on; } patches[] = {
-        { 0x156484, 0xE3500021, 0xE3500000 | limit, limit_patched },   /* cmp r0, #33 -> #limit */
-        { 0x15648C, 0xE2606021, 0xE2606000 | limit, limit_patched },   /* rsb r6, r0, #33 -> #limit */
-        { 0x49DFF8, 0xED9F8AA6, 0xEEB08A40, steps_patched },           /* the HUD: vldr s16, =1/30 -> vmov.f32 s16, s0 */
-        { 0x4E3BA4, 0xED9F8AD5, 0xE1A00000, steps_patched },           /* an interface class: vldr s16, =1/30 -> mov r0, r0 */
-        { 0x10C6B4, 0x1D940AD0, 0xE1A00000, steps_patched },           /* the interface's fixed-step mode: vldrne s0, [r4, #0x340] -> nop */
-        { 0x25E300, 0xEDDF8AB2, 0xEE618A00, steps_patched },           /* the credits' scroll (#93): vldr s17, =1/240 -> vmul.f32 s17, s2, s0 */
-    };
-    if (!limit_patched && !steps_patched && !applied) return 30;
-    if (!applied) {
-        for (size_t i = 0; i < sizeof patches / sizeof *patches; i++)
-            if (!nl_addr(patches[i].addr) || rd32(nl_addr(patches[i].addr)) != patches[i].original) {
-                fprintf(stderr, "native: the frame-rate patch does not fit this program (%08x): staying at 30 FPS\n", patches[i].addr);
-                return 30;
-            }
-        applied = 1;
-    }
-    for (size_t i = 0; i < sizeof patches / sizeof *patches; i++)   /* (the release's addresses: release.h) */
-        wr32(nl_addr(patches[i].addr), patches[i].on ? patches[i].replacement : patches[i].original);
-    fprintf(stderr, "native: %d FPS (frame limit %u ms%s)\n", fps > 30 ? fps : 30, limit, power_saving ? ", power-saving waits" : "");
-    return fps > 30 ? fps : 30;
+    fps = fps > 60 ? fps : 60;
+    static int interp = -1; if (interp < 0) interp = getenv("PWR_NO_INTERP") == NULL;   /* PWR_NO_INTERP=1: no pictures between */
+    fi_set_enabled(interp && fps > 60);
+    fprintf(stderr, "native: %d FPS (the game's own 60%s)\n", fps, fps > 60 ? (interp ? ", the pictures between interpolated" : ", no interpolation: each frame shown longer") : "");
+    return fps;
 }
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
@@ -299,7 +275,7 @@ static double next_tick(double next, int fps) {
 
 /* the settings overlay: the frame rate while playing, Restart (NL_EXIT_RESTART: the launcher starts it again) and Quit */
 static volatile int g_fps = 60, g_exit = -1;
-static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : fps >= 60 ? 60 : 30; }
+static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : 60; }   /* (60: the game's own) */
 void main_set_frame_rate(int fps) {
     fps = fps_choice(fps);
     g_fps = set_frame_rate(fps);
@@ -1044,7 +1020,10 @@ int main(int argc, char **argv) {
             static int off = -1, keeping_up = 1, good, told; static unsigned tick, window, swaps;
             if (off < 0) off = getenv("PWR_VBLANK60") != NULL;
             int deliver = 1;
-            if (fps <= 30 && !off) {
+            static double vb_acc;   /* above 60 FPS the loop ticks faster than 60 Hz: the game's VBlank at 60 Hz still */
+            if (fps > 60) { vb_acc += 60.0 / fps; deliver = vb_acc >= 1.0; if (deliver) vb_acc -= 1.0; }
+            else vb_acc = 0;
+            if (0 && fps <= 30 && !off) {   /* (Samus Returns' 30 Hz VBlank: this game takes two VBlanks a frame at 60 Hz) */
                 if (++window >= 30) {   /* 0.5 s: 15 game frames when it keeps up */
                     const unsigned n = g_gsp_top_swaps - swaps; swaps = g_gsp_top_swaps; window = 0;
                     if (keeping_up && n <= 13) {
@@ -1059,7 +1038,7 @@ int main(int argc, char **argv) {
             } else { window = 0; swaps = g_gsp_top_swaps; keeping_up = 1; }
             if (deliver) {   /* its tick and the time to the next one for the game's frame timer (kernel.c, #73) */
                 extern void k_vblank_mark(uint64_t period_ns, uint64_t late_ns);
-                const double step = (fps > 60 ? 1.0 / fps : 1.0 / 60.0) * (fps <= 30 && !off && keeping_up ? 2 : 1);
+                const double step = 1.0 / 60.0;
                 const double late = now_s() - next;
                 k_vblank_mark((uint64_t)(step * 1e9), late > 0 ? (uint64_t)(late * 1e9) : 0);
                 if (late > 0 && late < 0.25) g_main_tick_late_ns += (uint64_t)(late * 1e9);   /* (gsp.c: frames that missed their VBlank) */
@@ -1071,6 +1050,13 @@ int main(int argc, char **argv) {
         nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
         nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
         pt3 = now_s();
+        if (fi_enabled()) {   /* frame interpolation: the picture for this moment, made by the GX worker (gsp.c) */
+            stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
+            const double t = fi_moment();
+            /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up) */
+            const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1;
+            if (t >= 0) { fi_asked++; if (!gsp_fi_request(t, wait_ms)) fi_missed++; }
+        }
         stage_set(STAGE_MAIN, "presenting (video_frame)");
         if (!video_frame()) break;
         stage_set(STAGE_MAIN, NULL);   /* (the wait for the next tick and the 2 s stats) */
@@ -1148,6 +1134,7 @@ int main(int argc, char **argv) {
                     frames, lists, draws, g_vid_presented, g_vid_acquire_fail, g_vid_present_fail, g_vid_last_err, (g_gsp_top_swaps - block_swaps) / span,
                     block_max_ms, block_over[0], block_over[1], block_over[2], span, dip ? ", a dip in its last 2 s" : "");
             load_line(span, g_gsp_top_swaps - block_swaps, block_max_ms, fps);
+            fi_stats(fi_asked, fi_missed); fi_asked = fi_missed = 0;
             missed_line();
             if (!video_gl()) gx_line(g_gsp_top_swaps - block_swaps);
             {   /* the main thread's waits in presenting, per presented frame (video.c) */
