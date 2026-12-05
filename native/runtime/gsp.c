@@ -399,7 +399,7 @@ int gsp_screens(ScreenSource *top, ScreenSource *bottom) {
     g_lock();
     if (screen_from_regs) { screen_from_lcd_regs(0); screen_from_lcd_regs(1); }
     *top = screens[0]; *bottom = screens[1]; pthread_mutex_unlock(&G);
-    if (top->valid && fi_has_picture()) top->addr = FI_OUT_VA;   /* frame interpolation's picture (frame_interp.c) */
+    if (top->valid && fi_has_picture() && !video_stereo()) top->addr = FI_OUT_VA;   /* frame interpolation's picture (frame_interp.c) */
     return top->valid || bottom->valid;
 }
 
