@@ -66,8 +66,8 @@ the launcher says so when it sees one.
 
 In menus, an Xbox or PlayStation controller chooses with its bottom button (A, Cross) and
 goes back with its right one; in play its buttons keep the game's layout by position. A
-Nintendo layout for menus, rebinding every control, the right stick's role and the trigger
-press point are on the settings' CONTROLS tab.
+Nintendo layout for menus, rebinding every control, the right stick's role, the trigger press
+point and the stick's dead zone (5% by default) are on the settings' CONTROLS tab.
 
 On the 3DS the stocked item and the camera arrows are on the touch screen: here they are
 touches 3DNewLand makes for you while a course is on.
