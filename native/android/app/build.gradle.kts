@@ -66,6 +66,7 @@ android {
     sourceSets {
         named("main") {
             java.srcDirs("src/main/java", "$sdlSource/android-project/app/src/main/java")   // SDL's Java side
+            assets.srcDir(layout.buildDirectory.dir("generated/sysdata-assets"))   // sysdata/ (below)
         }
     }
 
@@ -133,3 +134,11 @@ android.applicationVariants.configureEach {
             "3dnewland-$nlVersion-android-arm64${if (buildType.name == "release") "" else "-" + buildType.name}.apk"
     }
 }
+
+// The open-source 3DS system archives (externals/open_source_archives: the Mii data, the bad word list, the font) as the
+// APK's assets/sysdata/: the game unpacks them into its user/sysdata/ at its start (native/runtime/sysdata.c)
+val sysdataAssets = tasks.register<Copy>("sysdataAssets") {
+    from("../../../externals/open_source_archives") { include("*.romfs", "README.md", "OFL-Montserrat.txt") }
+    into(layout.buildDirectory.dir("generated/sysdata-assets/sysdata"))
+}
+tasks.named("preBuild") { dependsOn(sysdataAssets) }
