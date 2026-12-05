@@ -171,7 +171,7 @@ static size_t home_at(const char *s, size_t left) {
         if (strncmp(s, g_home[k], n)) continue;
 #endif
         const unsigned char c = n < left ? (unsigned char)s[n] : 0;
-        if (isalnum(c) || c == '.' || c == '_' || c == '-') continue;   /* C:\Users\Al is not C:\Users\Alice */
+        if (isalnum(c) || c == '.' || c == '_' || c == '-') continue;   /* C:\Users\Al is not C:\Users\Alex */
         return n;
     }
     return 0;

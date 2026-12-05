@@ -1101,14 +1101,15 @@ void Overlay::DrawControls(float scale, float label_width,
         };
         // a pad chooses and goes back in menus with its own layout's buttons (nl/glyphs.cpp), whatever A and B do in play
         const u32 dev = ButtonGlyphs::device.load();
-        // touch navigation: the keyboard's (a pad's L3 no more: its D-pad reaches the touch screen's buttons)
         if (dev == ButtonGlyphs::Xbox || dev == ButtonGlyphs::PlayStation || dev == ButtonGlyphs::Nintendo) {
             reference.push_back(ButtonGlyphs::Keys(snapshot.menu_confirm_right
                 ? "In menus: {Choose} chooses, {Back} goes back"
                 : "In menus: {Choose} chooses, {Back} goes back (the rows above are for play)"));
-        }
-        if (snapshot.right_stick_dpad) {
-            reference.push_back("Camera: the right stick        The D-pad moves Mario, as the left stick");
+            if (snapshot.right_stick_dpad) {
+                reference.push_back("Camera: the right stick        The D-pad moves Mario, as the left stick");
+            }
+        } else if (dev == ButtonGlyphs::Keyboard) {
+            reference.push_back("Camera: the D-pad's Left and Right keys, or drag with the right mouse button");
         }
     } else {
         reference = {
