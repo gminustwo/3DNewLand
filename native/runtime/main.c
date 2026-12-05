@@ -971,6 +971,8 @@ int main(int argc, char **argv) {
     nl_textures_start();
     { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }
     { extern void nl_gx_trace_install(void); nl_gx_trace_install(); }   /* PWR_NL_GXQ_TRACE (nl/gx_trace.cpp) */
+    { extern void nl_hooklog_install(void); nl_hooklog_install(); }   /* PWR_NL_HOOKLOG (nl/gx_trace.cpp) */
+    { extern void nl_sm3dl_cheats_install(void); nl_sm3dl_cheats_install(); }   /* the CHEATS tab's (nl/screen.cpp) */
     { extern void nl_vsync_test_install(void); nl_vsync_test_install(); }   /* PWR_NL_VSYNC (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
@@ -1047,6 +1049,8 @@ int main(int argc, char **argv) {
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
         nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
+        { extern void nl_memscan_tick(void); nl_memscan_tick(); }   /* PWR_NL_MEMSCAN, PWR_NL_POKE: tests (state.c) */
+        { extern void nl_watch_tick(void); nl_watch_tick(); }   /* PWR_NL_WATCH: a test (dispatch.cpp) */
         nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
         pt3 = now_s();
         if (fi_enabled() && !video_stereo()) {   /* frame interpolation: the picture for this moment, made by the GX worker

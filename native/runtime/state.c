@@ -298,3 +298,105 @@ void state_find_strings(void) {
         if (!found) fprintf(stderr, "findstr: \"%s\" not found\n", tok);
     }
 }
+
+/* ---- test tools: finding a value in the game's memory (cheats) ----
+   PWR_NL_MEMSCAN=<t>:<step>,<t>:<step>,...: at those times on the test clock (input.c nl_test_clock: from the quick
+   load with PWR_TEST_FROM_LOAD=1), the candidates (every aligned value of PWR_NL_MEMSCAN_KIND: u8, u16, u32 or f32;
+   u32 by default; the memory above 0x00100000 but the code, not VRAM) narrowed by the step: r<lo>-<hi> in that range, =<v> equal,
+   < decreased since the last step, > increased, ~ unchanged, ! changed. After each step: how many are left, and the
+   first 60 with their values. PWR_NL_POKE=<hex addr>:<kind>:<value>[@<t>],...: that value written there every frame
+   (from that time), to check what an address is. */
+typedef struct { uint32_t addr; double v; } Cand;
+static double mem_read(uint32_t a, int kind) {
+    switch (kind) {
+    case 0: return g_mem[a];
+    case 1: { uint16_t v; memcpy(&v, g_mem + a, 2); return v; }
+    case 3: { float v; memcpy(&v, g_mem + a, 4); return v; }
+    default: { uint32_t v; memcpy(&v, g_mem + a, 4); return v; }
+    }
+}
+static int mem_kind(const char *k) {
+    if (!k) return 2;
+    if (!strcmp(k, "u8")) return 0;
+    if (!strcmp(k, "u16")) return 1;
+    if (!strcmp(k, "f32")) return 3;
+    return 2;
+}
+static int step_keeps(const char *s, double now, double last) {
+    switch (*s) {
+    case 'r': { double lo = 0, hi = 0; if (sscanf(s + 1, "%lf-%lf", &lo, &hi) != 2) return 0; return now >= lo && now <= hi; }
+    case '=': return now == atof(s + 1);
+    case '<': return now < last;
+    case '>': return now > last;
+    case '~': return now == last;
+    case '!': return now != last;
+    }
+    return 0;
+}
+void nl_memscan_tick(void) {
+    extern double nl_test_clock(double t0);
+    static int state = -1, kind = 2, next; static const char *script; static Cand *c; static size_t nc; static double t0;
+    if (state < 0) {
+        state = (script = getenv("PWR_NL_MEMSCAN")) != NULL;
+        kind = mem_kind(getenv("PWR_NL_MEMSCAN_KIND"));
+        t0 = 0;
+    }
+    {   /* PWR_NL_POKE */
+        static int poke = -1; static char list[512];
+        if (poke < 0) { const char *p = getenv("PWR_NL_POKE"); poke = p != NULL; if (p) snprintf(list, sizeof list, "%s", p); }
+        if (poke) {
+            const double t = nl_test_clock(t0);
+            for (const char *p = list; *p;) {
+                char *e; const uint32_t a = (uint32_t)strtoul(p, &e, 16); char k[8] = ""; double v = 0, at = 0;
+                if (*e != ':') break;
+                p = e + 1; int n = 0; while (*p && *p != ':' && n < 7) k[n++] = *p++; k[n] = 0;
+                if (*p == ':') { v = strtod(p + 1, &e); p = e; }
+                if (*p == '@') { at = strtod(p + 1, &e); p = e; }
+                if (*p == ',') p++;
+                if (t < at || a < 0x00100000u) continue;
+                switch (mem_kind(k)) {
+                case 0: g_mem[a] = (uint8_t)v; break;
+                case 1: { uint16_t x = (uint16_t)v; memcpy(g_mem + a, &x, 2); break; }
+                case 3: { float x = (float)v; memcpy(g_mem + a, &x, 4); break; }
+                default: { uint32_t x = (uint32_t)v; memcpy(g_mem + a, &x, 4); break; }
+                }
+            }
+        }
+    }
+    if (state != 1) return;
+    const double t = nl_test_clock(t0);
+    /* the step due: the next entry of the script */
+    const char *p = script; int i = 0;
+    for (; *p && i < next; i++) { p = strchr(p, ','); if (!p) { state = 2; return; } p++; }
+    char *e; const double at = strtod(p, &e);
+    if (e == p || *e != ':' || t < at) return;
+    char step[64]; size_t n = strcspn(e + 1, ","); if (n >= sizeof step) n = sizeof step - 1; memcpy(step, e + 1, n); step[n] = 0;
+    next++;
+    const int size = kind == 0 ? 1 : kind == 1 ? 2 : 4;
+    if (!c) {   /* the first step: every value in the memory */
+        static Range rs[8192];
+        const int nr = memory_ranges(rs, 8192);
+        if (getenv("PWR_NL_MEMSCAN_RANGES"))
+            for (int r = 0; r < nr; r++) fprintf(stderr, "memscan: range %08x-%08x\n", rs[r].addr, rs[r].addr + rs[r].size);
+        size_t cap = 1 << 20; c = malloc(cap * sizeof *c); nc = 0;
+        for (int r = 0; r < nr; r++) {
+            if (rs[r].addr < 0x00100000u || rs[r].addr >= 0x1F000000u) continue;
+            for (uint32_t a = rs[r].addr; a + size <= rs[r].addr + rs[r].size; a += size) {
+                const double v = mem_read(a, kind);
+                if (kind == 3 && !(v == v)) continue;
+                if (!step_keeps(step, v, v)) continue;
+                if (nc == cap) { cap *= 2; Cand *m = realloc(c, cap * sizeof *c); if (!m) break; c = m; }
+                c[nc].addr = a; c[nc].v = v; nc++;
+            }
+        }
+    } else {
+        size_t k = 0;
+        for (size_t j = 0; j < nc; j++) {
+            const double v = mem_read(c[j].addr, kind);
+            if (step_keeps(step, v, c[j].v)) { c[k].addr = c[j].addr; c[k].v = v; k++; }
+        }
+        nc = k;
+    }
+    fprintf(stderr, "memscan: at %.1f s, step \"%s\": %zu left\n", t, step, nc);
+    for (size_t j = 0; j < nc && j < 60; j++) fprintf(stderr, "memscan:   %08x = %g\n", c[j].addr, c[j].v);
+}

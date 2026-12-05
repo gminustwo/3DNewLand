@@ -567,3 +567,81 @@ extern "C" void rt_run(CPU* c) {
         }
     }
 }
+
+// PWR_NL_WATCH=<hex guest address>@<s> (a test, Windows: finding what writes a value, for cheats): from that time on the
+// test clock (input.c nl_test_clock), a hardware write watchpoint on the word there, in every thread: each of the first
+// 40 writes logs the recompiled function that made it (the handler at or below the writing instruction) and the value.
+extern "C" double nl_test_clock(double t0);   // (input.c)
+#ifdef _WIN32
+#include <tlhelp32.h>
+namespace {
+std::vector<std::pair<uintptr_t, uint32_t>> watch_handlers;   // (host handler address, guest pc), sorted
+uint32_t watch_guest;
+std::atomic<int> watch_told{0};
+LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
+    if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
+    x->ContextRecord->Dr6 = 0;
+    if (watch_told.fetch_add(1) < 40) {
+        const uintptr_t at = reinterpret_cast<uintptr_t>(x->ExceptionRecord->ExceptionAddress);
+        auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at, 0xffffffffu));
+        const uint32_t fn = it == watch_handlers.begin() ? 0 : std::prev(it)->second;
+        const uintptr_t off = it == watch_handlers.begin() ? 0 : at - std::prev(it)->first;
+        uint32_t v;
+        std::memcpy(&v, g_mem + watch_guest, 4);
+        std::fprintf(stderr, "watch: %08x written (now %u) in the function at %06x (+0x%zx in its handler)\n", watch_guest, v, fn,
+                     static_cast<size_t>(off));
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+void WatchSet(uintptr_t host) {
+    const DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof te;
+    int n = 0;
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        HANDLE t = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+        if (!t) continue;
+        if (SuspendThread(t) != static_cast<DWORD>(-1)) {
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (GetThreadContext(t, &c)) {
+                c.Dr0 = host;
+                c.Dr7 = (c.Dr7 & ~0xF0003ull) | 1ull | (1ull << 16) | (3ull << 18);   // L0, write, 4 bytes
+                if (SetThreadContext(t, &c)) n++;
+            }
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+    }
+    CloseHandle(snap);
+    std::fprintf(stderr, "watch: %08x (host %p) watched in %d threads\n", watch_guest, reinterpret_cast<void*>(host), n);
+}
+}  // namespace
+extern "C" void nl_watch_tick(void) {
+    static int state = -1;
+    static double at;
+    if (state < 0) {
+        const char* e = std::getenv("PWR_NL_WATCH");
+        state = 0;
+        if (!e || !module) return;
+        char* end;
+        watch_guest = static_cast<uint32_t>(std::strtoul(e, &end, 16));
+        at = *end == '@' ? std::atof(end + 1) : 0.0;
+        for (uint32_t i = 0; i < arm_handlers.size(); ++i)
+            if (arm_handlers[i]) watch_handlers.push_back({reinterpret_cast<uintptr_t>(arm_handlers[i]), module->text_base + 4 * i});
+        for (auto& [pc, h] : thumb_handlers) watch_handlers.push_back({reinterpret_cast<uintptr_t>(h), pc});
+        std::sort(watch_handlers.begin(), watch_handlers.end());
+        AddVectoredExceptionHandler(1, WatchHandler);
+        state = 1;
+    }
+    if (state != 1) return;
+    if (nl_test_clock(0) < at) return;
+    state = 2;
+    WatchSet(reinterpret_cast<uintptr_t>(g_mem + watch_guest));
+}
+#else
+extern "C" void nl_watch_tick(void) {}
+#endif
