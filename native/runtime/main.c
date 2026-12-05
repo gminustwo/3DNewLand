@@ -1010,6 +1010,8 @@ int main(int argc, char **argv) {
         extern double g_main_part_max[5]; double pt0 = now_s(), pt1, pt2, pt3, pt4;   /* PWR_HITCH: each part's longest */
         stage_set(STAGE_MAIN, "reading input");
         input_update(); pt1 = now_s();
+        extern int video_fast_forward(void);
+        const int fast_forward = video_fast_forward();   /* held: the right stick's click, G (video.c) */
         stage_set(STAGE_MAIN, "giving the game its VBlank");
         {   /* 30 FPS: the game's VBlank on every other tick (30 Hz) while it keeps up. Its frame limit (33 ms) runs a little
                short of two 60 Hz VBlanks, so with each tick's VBlank it ran at 30.3 FPS and caught up with a 50 ms frame
@@ -1022,7 +1024,8 @@ int main(int argc, char **argv) {
             if (off < 0) off = getenv("PWR_VBLANK60") != NULL;
             int deliver = 1;
             static double vb_acc;   /* above 60 FPS the loop ticks faster than 60 Hz: the game's VBlank at 60 Hz still */
-            if (fps > 60) { vb_acc += 60.0 / fps; deliver = vb_acc >= 1.0; if (deliver) vb_acc -= 1.0; }
+            if (fast_forward) vb_acc = 0;   /* (fast-forward: a VBlank every tick, the ticks 3 times as often: below) */
+            else if (fps > 60) { vb_acc += 60.0 / fps; deliver = vb_acc >= 1.0; if (deliver) vb_acc -= 1.0; }
             else vb_acc = 0;
             if (0 && fps <= 30 && !off) {   /* (Samus Returns' 30 Hz VBlank: this game takes two VBlanks a frame at 60 Hz) */
                 if (++window >= 30) {   /* 0.5 s: 15 game frames when it keeps up */
@@ -1053,7 +1056,7 @@ int main(int argc, char **argv) {
         { extern void nl_watch_tick(void); nl_watch_tick(); }   /* PWR_NL_WATCH: a test (dispatch.cpp) */
         nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
         pt3 = now_s();
-        if (fi_enabled() && !video_stereo()) {   /* frame interpolation: the picture for this moment, made by the GX worker
+        if (fi_enabled() && !video_stereo() && !fast_forward) {   /* frame interpolation: the picture for this moment, made by the GX worker
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
             stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
             const double t = fi_moment();
@@ -1103,7 +1106,8 @@ int main(int argc, char **argv) {
         { double d[4] = { pt1 - pt0, pt2 - pt1, pt3 - pt2, pt4 - pt3 }; for (int i = 0; i < 4; i++) if (d[i] * 1e3 > g_main_part_max[i]) g_main_part_max[i] = d[i] * 1e3; }
         frames++;
         stage_set(STAGE_MAIN, "timing the next tick (the display's refresh, DWM)");
-        next = next_tick(next, fps);   /* VBlank at the frame rate above 60 (the game waits for it); the display's when that is the rate */
+        next = fast_forward ? next + 1.0 / 180.0   /* fast-forward: the game's 60 Hz 3 times as fast */
+                            : next_tick(next, fps);   /* VBlank at the frame rate above 60 (the game waits for it); the display's when that is the rate */
         stage_set(STAGE_MAIN, NULL);
         double t = now_s();
         if (next > t) k_sleep_ns((int64_t)((next - t) * 1e9));   /* to the microsecond: the game's frame limiter wakes just before it */

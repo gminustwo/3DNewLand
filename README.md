@@ -27,8 +27,9 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
-  controller rebinding, save states (Back + LB to save, Back + RB to load), cheats (infinite
-  lives, stop the timer), a log of every play session, in-game updates.
+  controller rebinding, save states (Back + LB to save, Back + RB to load), fast-forward
+  (held), cheats (infinite lives, stop the timer), a log of every play session, in-game
+  updates.
 
 ## Play
 
@@ -60,6 +61,7 @@ the launcher says so when it sees one.
 | Pause | Start | Tab |
 | Settings | Back + Start | F1 |
 | Save state / load state | Back + LB / Back + RB | F5 / F8 |
+| Fast-forward (held, up to 3x) | Right stick click | G |
 | Fullscreen | | F11 |
 
 In menus, an Xbox or PlayStation controller chooses with its bottom button (A, Cross) and

@@ -64,12 +64,13 @@ Controller (by button position, as on the 3DS):
   Move: left stick or D-pad     Jump: A or B          Run, throw: hold X or Y
   Crouch, ground pound: LB, RB, LT or RT              Turn the camera: right stick
   Use the stocked item: Back    Pause: Start          Settings: Back + Start
-  Save state: Back + LB         Load state: Back + RB
+  Save state: Back + LB         Load state: Back + RB     Fast-forward: hold the right stick's click
 Keyboard (change them in the menu's CONTROLS tab):
   Move WASD or the arrows       Jump Space or F       Run V or R
   Crouch Q, E, Left Shift or C  Camera 2 / 3, or drag with the right mouse button
   Stocked item Backspace
   Pause Tab                     Settings F1           Save state F5, load state F8
+  Fast-forward: hold G
   Fullscreen F11
 The picture fills 16:10, 21:9 and 32:9 screens with more of the level; the HUD keeps its
 shape in the corners.

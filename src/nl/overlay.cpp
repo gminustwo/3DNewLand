@@ -1098,6 +1098,7 @@ void Overlay::DrawControls(float scale, float label_width,
             ButtonGlyphs::Keys("Move: {Stick}        Jump: {A} or {B}        Run: hold {Y} or {X}"),
             ButtonGlyphs::Keys("Crouch: {L} or {R} (also {ZL} or {ZR})        Stocked item: {Select}"),
             ButtonGlyphs::Keys("Settings: {Close}        Fullscreen: F11"),
+            "Fast-forward, held: the right stick's click, or G",
         };
         // a pad chooses and goes back in menus with its own layout's buttons (nl/glyphs.cpp), whatever A and B do in play
         const u32 dev = ButtonGlyphs::device.load();
