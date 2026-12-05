@@ -1713,7 +1713,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     }
                     Note("Opens the invite in your browser. Bug reports go on GitHub Issues, from the REPORT tab.");
                 }
-                if (l.quit_to_launcher) {   // started without the launcher's window: its Quit ends the program
+                if (l.quit_to_launcher) {   // started by a launcher's process: Quit ends the program, this goes back to it
                     if (ImGui::Button("Quit to the launcher", button)) {
                         Act(OverlayAction::Kind::QuitToLauncher);
                         SetVisible(false);

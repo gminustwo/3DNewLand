@@ -803,7 +803,7 @@ extern "C" void nl_overlay_frame(void) {
             nl_settings_save();
             main_exit(NL_EXIT_RESTART);
             break;
-        case Kind::QuitToLauncher:   // (shown only in a game started without the launcher: launcher.cpp opens it)
+        case Kind::QuitToLauncher:   // (shown in a game a launcher's process started: launcher.cpp opens its window)
             if (launcher_mode) break;
             nl_settings_save();
             main_exit(NL_EXIT_LAUNCHER);
