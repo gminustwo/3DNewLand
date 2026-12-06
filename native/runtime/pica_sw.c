@@ -1035,16 +1035,27 @@ static void job_shade(int id, int n) {
    turned for the top screen ((0, cot, 0, 0), (-cot / aspect, 0, 0, 0), then (0, 0, -1, 0) two rows on), found where they
    were last (c86 in the course's shaders); 0 when the draw has none. nl/camera_fov.cpp widens the world's camera to the
    view: such a draw is squeezed only by what its projection lacks. */
+/* A shake of the camera shifts its projection a little (the rows' z: (0, cot, s, 0); Super Mario 3D Land's ground pound
+   landing, 12 frames): such a projection was not found, so the world went unscaled for its shake, as wide as the widened
+   camera (the camera seemed to jump far back: 2026-12-06, the user's clip). */
+static float world_lens_x, world_lens_y;   /* the projection last found: its shift (down the screen, across) */
 float pica_world_aspect(void) {
     static int last = 86;
     for (int pass = 0; pass < 2; pass++)
         for (int k = pass ? 0 : last; k + 3 < 96; k++) {
             const V4 *a = &pica_vs_cf[k], *b = &pica_vs_cf[k + 1], *d = &pica_vs_cf[k + 3];
-            if (a->x == 0.f && a->y > 0.f && a->z == 0.f && a->w == 0.f && b->x < 0.f && b->y == 0.f && b->z == 0.f && b->w == 0.f &&
-                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; return a->y / -b->x; }
+            if (a->x == 0.f && a->y > 0.f && fabsf(a->z) < .25f && a->w == 0.f && b->x < 0.f && b->y == 0.f && fabsf(b->z) < .25f && b->w == 0.f &&
+                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; world_lens_x = a->z; world_lens_y = b->z; return a->y / -b->x; }
             if (!pass) break;
         }
     return 0.f;
+}
+/* The shake is a fraction of the game's own frame: scaled back by G with the rest (msx, msy: their last values), it was G
+   times as strong down the screen and G^2 across; the offsets (times w, w = -z) keep it at the game's own. */
+void pica_world_lens(float g, float msx, float msy, float *mox, float *moy) {
+    if (!(g > 1.f)) return;
+    *mox += msx * (1.f - 1.f / g) * world_lens_x;
+    *moy += msy * (1.f - 1.f / (g * g)) * world_lens_y;
 }
 int pica_top_ui(void) {
     extern int pica_overlay_replaying(void);

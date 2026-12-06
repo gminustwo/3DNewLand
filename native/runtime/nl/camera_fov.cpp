@@ -198,8 +198,41 @@ void HookLog(CPU* c) {
 // game's own framing: a world draw's projection tells its aspect, so G (pica_world_aspect), and it is scaled by G up the
 // screen and G^2 across. The HUD's camera is another. With "Draw only the 3DS's view" (wide_culling off) the game's own
 // camera is kept. PWR_NL_WIDE_CAMERA=0: off (a test).
-constexpr u32 PerspectiveSet = 0x265BC0, CameraUpdateReturn = 0x27463C;
-std::atomic<int> wide_camera_calls{0};
+// The game reads its field of view back (0x2684B0: the set-up's +0x9C, in degrees; nine places), and two of them copy it
+// into a camera's settings: a camera switch starts its blend from it (0x158CB4), and another camera starts from it
+// (0x324334). They got the widened one, which the set-up then widened again: 45 degrees became 78 and eased back over a
+// second each time Mario crossed into another camera's area or ground-pounded (2026-12-06, the user's clip). Just after
+// those two reads (the dispatcher looks up returns too), the widened value becomes the game's own. The rest keep the
+// widened one: the game culls with it (given the game's own, it hid the Goombas and blocks at the view's sides again),
+// and the effects' camera is made from it (0x27B22C), as the world's.
+constexpr u32 PerspectiveSet = 0x265BC0, CameraUpdateReturn = 0x27463C, FovRead = 0x2684B0;
+constexpr std::array<u32, 2> FovCopies{{0x158CB8, 0x324338}};   // (the return addresses of those reads)
+constexpr float Deg = 180.f / 3.14159265f;
+struct FovPair { std::atomic<float> wide{0.f}, own{0.f}; };   // in degrees, as the read returns them
+FovPair fov_pairs[4];   // (the latest widenings: a camera switch blends between two cameras)
+std::atomic<unsigned> fov_next{0};
+std::atomic<int> wide_camera_calls{0}, fov_copies_own{0};
+void FovCopyHook(CPU* c) {
+    float s0; std::memcpy(&s0, &c->s[0], 4);
+    for (auto& p : fov_pairs) {
+        const float w = p.wide.load(std::memory_order_acquire);
+        if (w > 0.f && std::fabs(s0 - w) < 1e-3f) {
+            const float own = p.own.load(std::memory_order_relaxed);
+            std::memcpy(&c->s[0], &own, 4);
+            static const bool told = std::getenv("PWR_NL_PROJLOG") != nullptr;
+            if (told && fov_copies_own.fetch_add(1) < 20) std::fprintf(stderr, "projlog: at %06x the field of view read back as %.3f, given as %.3f\n", c->r[15], s0, own);
+            return;
+        }
+    }
+}
+void NoteWidened(float own_rad, float wide_rad) {
+    const float own = own_rad * Deg, wide = wide_rad * Deg;
+    for (auto& p : fov_pairs) if (p.wide.load(std::memory_order_relaxed) == wide) return;
+    FovPair& p = fov_pairs[fov_next.fetch_add(1, std::memory_order_relaxed) % 4];
+    p.wide.store(0.f, std::memory_order_relaxed);
+    p.own.store(own, std::memory_order_relaxed);
+    p.wide.store(wide, std::memory_order_release);
+}
 void PerspectiveHook(CPU* c) {
     if (c->r[14] != CameraUpdateReturn || !P::wide_culling.load(std::memory_order_relaxed)) return;
     float a; std::memcpy(&a, &c->s[3], 4);
@@ -211,6 +244,7 @@ void PerspectiveHook(CPU* c) {
     if (!(fov > .01f && fov < 2.5f)) return;   // (radians)
     const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g);
     if (!(wide < 3.f)) return;
+    NoteWidened(fov, wide);
     std::memcpy(&c->s[3], &want, 4);
     std::memcpy(&c->s[2], &wide, 4);
     wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
@@ -225,9 +259,25 @@ extern "C" void nl_camera_frame(double now) {
                 const u32 bl = 0xEB000000u | (((PerspectiveSet - (CameraUpdateReturn - 4 + 8)) >> 2) & 0xFFFFFFu);
                 const char* off = std::getenv("PWR_NL_WIDE_CAMERA");
                 if ((rd32(PerspectiveSet) & 0xFFFF0000u) == 0xE92D0000u && call == bl && !(off && *off == '0') &&
-                    rt_add_call_hook(PerspectiveSet, PerspectiveHook))
+                    rt_add_call_hook(PerspectiveSet, PerspectiveHook)) {
                     std::fprintf(stderr, "nl: the world's camera set up for the whole view (0x%06X)\n", PerspectiveSet);
-                else
+                    // the reads that copy it into a camera: a bl to the read just before each return address
+                    // (PWR_NL_OWN_FOV=0: left widened, a test)
+                    const char* own = std::getenv("PWR_NL_OWN_FOV");
+                    int copies = 0;
+                    for (const u32 back : FovCopies) {
+                        const u32 read = 0xEB000000u | (((FovRead - (back - 4 + 8)) >> 2) & 0xFFFFFFu);
+                        if (rd32(back - 4) == read && !(own && *own == '0') && rt_add_call_hook(back, FovCopyHook)) copies++;
+                    }
+                    if (copies != static_cast<int>(FovCopies.size()))
+                        std::fprintf(stderr, "nl: %d of the camera's copies of its field of view see the game's own (%s)\n", copies,
+                                     own && *own == '0' ? "PWR_NL_OWN_FOV=0" : "not this game's code");
+                    // (a test) PWR_NL_OWN_FOV_AT=<hex return address>,...: more reads given the game's own
+                    for (const char* p = std::getenv("PWR_NL_OWN_FOV_AT"); p && *p;) {
+                        char* e; const u32 back = static_cast<u32>(std::strtoul(p, &e, 16)); if (e == p) break;
+                        rt_add_call_hook(back, FovCopyHook); p = *e == ',' ? e + 1 : e;
+                    }
+                } else
                     std::fprintf(stderr, "nl: the world's camera kept at the 3DS's view (%s)\n", off && *off == '0' ? "PWR_NL_WIDE_CAMERA=0" : "not this game's code");
             }
             if (const char* out = std::getenv("PWR_NL_DUMP_TEXT")) {   // (a test) the game's code (from 0x100000, as loaded) to a file
