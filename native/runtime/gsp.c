@@ -851,8 +851,14 @@ static void *gx_worker(void *arg) {
         uint32_t w[8]; int qs[2];
         for (;;) {   /* gx_busy: TriggerCmdReqQueue runs commands itself (gx_inline) */
             gx_pending = 0;
-            if (!gx_busy && pop_gx(w, qs)) break;
-            if (!gx_busy && fi_req_seq != fi_done_seq) {   /* frame interpolation's picture (gsp_fi_request) */
+            /* frame interpolation's picture (gsp_fi_request) before the game's commands queued: the picture is wanted at
+               this tick (the main loop waits half a tick for it) and the game's frame has 33 ms; behind the game's
+               frame's work (2-3 ms) it came late now and then, the picture before shown again (a jitter in a pan,
+               2026-12-06, the user's clip), and a frame of the game finished first moved the pictures' pair of frames
+               under the moment asked for them. PWR_GX_GAME_FIRST=1: the game's commands first (as before, a test) */
+            static int game_first = -1; if (game_first < 0) game_first = getenv("PWR_GX_GAME_FIRST") != NULL;
+            if (game_first && !gx_busy && pop_gx(w, qs)) break;
+            if (!gx_busy && fi_req_seq != fi_done_seq) {
                 const unsigned seq = fi_req_seq; const double t = fi_req_t;
                 gx_busy = 1;
                 pthread_mutex_unlock(&G);
@@ -864,6 +870,7 @@ static void *gx_worker(void *arg) {
                 fi_done_seq = seq; pthread_cond_broadcast(&fi_done_cv);
                 continue;
             }
+            if (!game_first && !gx_busy && pop_gx(w, qs)) break;
             /* the game queues its next command within ~0.1 ms of the last one's interrupt, and a thread woken from a wait can take
                0.15-0.35 ms to run when the PC is lightly loaded (60 FPS): look again for a while before sleeping */
             if (spin_until) {
