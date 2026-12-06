@@ -69,6 +69,7 @@ static void pica_overlay_draw_note(void);
 /* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
 static int overlay_replaying;
 int pica_overlay_replaying(void) { return overlay_replaying; }
+uint32_t g_pica_list_va;   /* (a test, PWR_DRAWSTAT) the command buffer being read */
 static int jump_req = -1;   /* write_reg: the list jumps to command buffer 0 or 1 (0x23C, 0x23D) */
 static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
     if (g_fi_replaying) value = fi_remap_reg(id, value);   /* frame interpolation: the shadow VRAM */
@@ -149,7 +150,7 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
             q += 8 + 4 * x + ((x & 1) ? 4 : 0);
         }
     }
-    uint32_t p = va, end = va + size, jumps = 0;
+    uint32_t p = va, end = va + size, jumps = 0; g_pica_list_va = va;
     jump_req = -1;
     while (p + 8 <= end) {
         uint32_t param = LW(p), hdr = LW(p + 4);
@@ -167,7 +168,22 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
                 static int told; if (told++ < 5) fprintf(stderr, "pica: list %u: a jump to %08x (%u bytes) not taken\n", n_lists, to, n);
                 break;
             }
-            buf = g_mem + to; va = to; p = to; end = to + n;
+            { static int jl = -1; if (jl < 0) jl = getenv("PWR_PICA_LISTLOG") != NULL; if (jl) fprintf(stderr, "pica: list %u jumps to %08x size %x\n", n_lists, to, n); }   /* (a test) */
+            {   /* (a test) PWR_PICA_DUMP_JUMP=<hex lo>-<hex hi>,<seconds>[,<lists>]: from then on, each jump into that range
+                   and the rest of its list written to pica_dump_jump_<list>.txt (default 4 lists) */
+                static long jlo = -2, jhi; static double jat, jt0; static int jleft = 4;
+                if (jlo == -2) { const char *e = getenv("PWR_PICA_DUMP_JUMP"); jlo = -1;
+                    if (e) { char *x; jlo = strtol(e, &x, 16); jhi = *x == '-' ? strtol(x + 1, &x, 16) : jlo + 1; if (*x == ',') jat = strtod(x + 1, &x); if (*x == ',') jleft = atoi(x + 1);
+                             struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); jt0 = ts.tv_sec + ts.tv_nsec * 1e-9; } }
+                if (jlo >= 0 && jleft > 0 && (long)to >= jlo && (long)to < jhi) {
+                    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+                    if (ts.tv_sec + ts.tv_nsec * 1e-9 - jt0 >= jat) {
+                        if (!dump_f) { char fn[64]; snprintf(fn, sizeof fn, "pica_dump_jump_%u.txt", n_lists); dump_f = fopen(fn, "w"); jleft--; }
+                    }
+                }
+                if (dump_f) fprintf(dump_f, "# jump to %08x size %x\n", to, n);
+            }
+            buf = g_mem + to; va = to; p = to; end = to + n; g_pica_list_va = to;
         }
     }
     pica_sw_imm_flush();

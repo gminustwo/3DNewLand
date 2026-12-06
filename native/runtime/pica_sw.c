@@ -1235,6 +1235,21 @@ static void job_raster(int id, int n) {
    shaded on the CPU (shaded != 0). PWR_DRAWDBG_BOX=1: one `box:` line per draw (needs PWR_VK_CPU_VS=1). PWR_DRAWDBG_TEX=<hex va>[-<hex va>]: only draws sampling a texture at that address (range) on unit 0, 1 or 2 */
 static int force_dd;   /* PWR_SKIP_DUMP: print the draws PWR_SKIP selects (once, in one frame) instead of dropping them */
 static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
+    static int stat = -1;   /* PWR_DRAWSTAT=1 (a test): every 0.1 s, the draws since by target, vertex shader entry and geometry stage */
+    if (stat < 0) stat = getenv("PWR_DRAWSTAT") != NULL;
+    if (stat) {
+        static uint32_t key[64], cnt[64]; static int nk; static double last;
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+        extern uint32_t g_pica_list_va;
+        uint32_t k = (g_pica_list_va >> 24) << 24 | (R(0x229) & 3) << 20 | (R(0x2BA) & 0xffff);   /* (the command buffer's top byte)*/
+        int i = 0; while (i < nk && key[i] != k) i++;
+        if (i == nk && nk < 64) { key[nk] = k; cnt[nk++] = 0; }
+        if (i < 64) cnt[i]++;
+        if (now - last >= 0.1) {
+            fprintf(stderr, "drawstat:"); for (int j = 0; j < nk; j++) fprintf(stderr, " %02x/%x/%x:%u", key[j] >> 24, (key[j] >> 20) & 3, key[j] & 0xffff, cnt[j]); fputc('\n', stderr);
+            nk = 0; last = now;
+        }
+    }
     static char *dd = (char *)1; static uint32_t dd_addr, dd_entry = ~0u; static double dd_after, dd_t0; static int left = 400;
     if (dd == (char *)1) {
         dd = getenv("PWR_DRAWDBG");
@@ -1249,6 +1264,10 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
                         if (e) { dd_tex = strtol(e, NULL, 16); const char *d = strchr(e, '-'); dd_tex_hi = d ? strtol(d + 1, NULL, 16) : dd_tex + 1; } }
     #define IN_TEX(r) ((long)pa_to_va(R(r) << 3) >= dd_tex && (long)pa_to_va(R(r) << 3) < dd_tex_hi)
     int tex_ok = dd_tex < 0 || IN_TEX(0x085) || IN_TEX(0x095) || IN_TEX(0x09D);
+    {   /* PWR_DRAWDBG_LIST=<hex lo>-<hex hi>: only draws read from a command buffer there */
+        static long ll = -2, lh; if (ll == -2) { const char *e = getenv("PWR_DRAWDBG_LIST"); ll = -1; if (e) { ll = strtol(e, NULL, 16); const char *d = strchr(e, '-'); lh = d ? strtol(d + 1, NULL, 16) : ll + 1; } }
+        extern uint32_t g_pica_list_va; if (ll >= 0 && ((long)g_pica_list_va < ll || (long)g_pica_list_va >= lh)) tex_ok = 0;
+    }
     #undef IN_TEX
     int dd_hit = force_dd || (dd && left > 0 && (dd_addr == 0 || dd_addr == cbuf) && tex_ok && (dd_entry == ~0u || dd_entry == (R(0x2BA) & 0xffff)));
     if (dd_hit && dd_after > 0) {

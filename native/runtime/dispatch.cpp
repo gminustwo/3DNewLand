@@ -446,6 +446,7 @@ struct FuncCount {
     double from = 0, to = 0, t0 = 0;
     std::mutex lock;
     std::unordered_map<uint32_t, uint64_t> counts;
+    std::unordered_map<uint32_t, double> first;   // each function's first entry (run time)
 };
 FuncCount func_count;
 double FuncNow() {
@@ -459,7 +460,8 @@ void FuncCountNote(uint32_t pc) {
         std::lock_guard<std::mutex> g(func_count.lock);
         if (func_count.state.load() < 0) {
             const char* e = std::getenv("PWR_FUNC_COUNT");
-            if (e && std::sscanf(e, "%lf,%lf", &func_count.from, &func_count.to) == 2) { func_count.t0 = FuncNow(); func_count.state.store(1); }
+            if (e && std::sscanf(e, "%lf,%lf", &func_count.from, &func_count.to) == 2) { func_count.t0 = FuncNow(); func_count.state.store(1);
+                std::fprintf(stderr, "funccount: run time 0 (the times in funccount.txt count from this line)\n"); }
             else func_count.state.store(0);
         }
         return;
@@ -475,12 +477,12 @@ void FuncCountNote(uint32_t pc) {
             std::fprintf(stderr, "funccount: %zu functions entered from %.1f s to %.1f s\n", v.size(), func_count.from, func_count.to);
             for (size_t i = 0; i < v.size() && i < 200; i++) std::fprintf(stderr, "funccount: %08x %llu\n", v[i].second, static_cast<unsigned long long>(v[i].first));
             std::FILE* f = std::fopen("funccount.txt", "w");   // all of them, for comparing two runs
-            if (f) { for (auto& [n, a] : v) std::fprintf(f, "%08x %llu\n", a, static_cast<unsigned long long>(n)); std::fclose(f); }
+            if (f) { for (auto& [n, a] : v) std::fprintf(f, "%08x %llu %.3f\n", a, static_cast<unsigned long long>(n), func_count.first[a]); std::fclose(f); }
         }
         return;
     }
     func_count.state.store(2, std::memory_order_relaxed);
-    func_count.counts[pc]++;
+    if (!func_count.counts[pc]++) func_count.first[pc] = t;
 }
 }  // namespace
 

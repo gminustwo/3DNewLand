@@ -824,6 +824,8 @@ void IndexPackages() {
         }
     }
     std::sort(packages.begin(), packages.end(), [](const Package& a, const Package& b) { return a.start < b.start; });
+    if (std::getenv("PWR_NL_LIST_FILES"))   // (a test) the RomFS's files: offset, size, path
+        for (const auto& p : packages) std::fprintf(stderr, "romfs: %010llx %9llu %s\n", static_cast<unsigned long long>(p.start), static_cast<unsigned long long>(p.size), p.path.c_str());
 }
 
 } // namespace
@@ -835,7 +837,8 @@ extern "C" void nl_romfs_note_read(uint64_t offset, uint64_t length) {
     auto it = std::upper_bound(packages.begin(), packages.end(), offset, [](u64 o, const Package& p) { return o < p.start; });
     if (it == packages.begin()) return;
     --it;
-    if (!it->package || offset >= it->start + it->size) return;
+    static const bool all = std::getenv("PWR_NL_READ_LOG") != nullptr;   // (a test: every file read, not only the stages)
+    if ((!it->package && !all) || offset >= it->start + it->size) return;
     std::scoped_lock lock{packages_lock};
     const auto now = std::chrono::steady_clock::now();
     if (!it->reading || offset == it->start) {
