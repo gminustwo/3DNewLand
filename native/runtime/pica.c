@@ -89,7 +89,9 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
     uint32_t m = (mask & 1 ? 0xffu : 0) | (mask & 2 ? 0xff00u : 0) | (mask & 4 ? 0xff0000u : 0) | (mask & 8 ? 0xff000000u : 0);
     regs[id] = (regs[id] & ~m) | (value & m);
     if (id >= 0x232 || (id >= 0x1C5 && id <= 0x1CF) || id == 0x0E6 || (id >= 0x0E8 && id <= 0x0EF)) pica_sw_write(id, regs[id]);
-    if ((id == 0x22E || id == 0x22F) && (value & 1)) {
+    /* any write starts the draw, whatever its value (as on the PICA and in Azahar): the game's effect library writes 0, and
+       its particles (the world map's sparkle and rings as Mario jumps into a course, 2026-12-05) were never drawn */
+    if (id == 0x22E || id == 0x22F) {
         {   /* first real use of fog / gas / stencil (none seen in the title, menus, trial flight or the first mission): say where */
             static int seen[3]; int fm = regs[0x0E0] & 7, k = fm == 5 ? 0 : fm == 7 ? 1 : (regs[0x105] & 1) && (regs[0x116] & 3) == 3 ? 2 : -1;
             if (k >= 0 && !seen[k]) { seen[k] = 1; static const char *nm[3] = { "fog", "gas (not implemented)", "stencil" };
@@ -387,7 +389,7 @@ static void overlay_replay(void) {
         if (id == 0x065) { L065 = (L065 & ~M) | (w->value & M); continue; }
         if (id == 0x066) { L066 = (L066 & ~M) | (w->value & M); continue; }
         if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
-        if ((id == 0x22E || id == 0x22F) && (w->value & 1)) {
+        if (id == 0x22E || id == 0x22F) {   /* (any write draws: write_reg) */
             static int tr = -1, told; if (tr < 0) tr = getenv("PWR_NL_OVTRACE") != NULL;
             if (tr && told < 12) { told++; fprintf(stderr, "ovtrace: draw vp %.1f x %.1f off %08x scissor %08x %08x %08x -> vp %.1f x %.1f off %08x (base %u, place %.1f %.1f %.3f %.3f)\n",
                                                 f24(L041), f24(L043), L068, L065, L066, L067, f24(overlay_reg(0x041, L041)), f24(overlay_reg(0x043, L043)), overlay_reg(0x068, L068),
