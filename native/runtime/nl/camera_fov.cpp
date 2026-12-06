@@ -233,6 +233,13 @@ void NoteWidened(float own_rad, float wide_rad) {
     p.own.store(own, std::memory_order_relaxed);
     p.wide.store(wide, std::memory_order_release);
 }
+constexpr u32 MapObjViewSet = 0x24DDF8, MapObjViewCall = 0x1C5994;   // (the map objects' view: its set-up, the call)
+constexpr float MapObjFar = 3000.f;
+void MapObjViewHook(CPU* c) {
+    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed)) return;
+    float far; std::memcpy(&far, &c->s[3], 4);
+    if (far < MapObjFar) std::memcpy(&c->s[3], &MapObjFar, 4);
+}
 void PerspectiveHook(CPU* c) {
     if (c->r[14] != CameraUpdateReturn || !P::wide_culling.load(std::memory_order_relaxed)) return;
     float a; std::memcpy(&a, &c->s[3], 4);
@@ -272,6 +279,28 @@ extern "C" void nl_camera_frame(double now) {
                     if (copies != static_cast<int>(FovCopies.size()))
                         std::fprintf(stderr, "nl: %d of the camera's copies of its field of view see the game's own (%s)\n", copies,
                                      own && *own == '0' ? "PWR_NL_OWN_FOV=0" : "not this game's code");
+                    // The map objects' view (crates and the like: 0x1C5970 sets it up by 0x24DDF8, s2 its near 300, s3 its
+                    // far 2000) reaches 3000: a crate 2000 from a camera high over the lift in 1-1 was left out until the
+                    // camera came down, mid-view (2026-12-06, the user's clip; shown from 2500 on). Not the 10000 of the
+                    // game's other two views: at 9x internal resolution and 120 FPS that drew 40% more and frame
+                    // interpolation's pictures took 0.8 ms more, late more often; 3000 takes about 0.3 ms. With "Draw only
+                    // the 3DS's view" (wide_culling off) its own 2000.
+                    if (rd32(MapObjViewCall) == (0xEB000000u | (((MapObjViewSet - (MapObjViewCall + 8)) >> 2) & 0xFFFFFFu)) &&
+                        rd32(0x1C59C0) == 0x44FA0000u /* 2000.f */ && rt_add_call_hook(MapObjViewSet, MapObjViewHook))
+                        std::fprintf(stderr, "nl: the map objects drawn to 3000 from the camera (0x%06X)\n", MapObjViewCall);
+                    // (a test) PWR_NL_FAR_AT=<hex return address>:<factor>: the frustum set up there (0x24DDF8, s2 near,
+                    // s3 far) made that much deeper
+                    if (const char* e = std::getenv("PWR_NL_FAR_AT")) {
+                        static u32 far_back; static float far_k;
+                        far_back = static_cast<u32>(std::strtoul(e, nullptr, 16));
+                        const char* k = std::strchr(e, ':'); far_k = k ? std::strtof(k + 1, nullptr) : 1.f;
+                        rt_add_call_hook(0x24DDF8, [](CPU* c) {
+                            if (c->r[14] != far_back) return;
+                            float f; std::memcpy(&f, &c->s[3], 4);
+                            static int told; if (told++ < 3) std::fprintf(stderr, "farat: near %g far %g -> %g\n", [&] { float n; std::memcpy(&n, &c->s[2], 4); return n; }(), f, f * far_k);
+                            f *= far_k; std::memcpy(&c->s[3], &f, 4);
+                        });
+                    }
                     // (a test) PWR_NL_OWN_FOV_AT=<hex return address>,...: more reads given the game's own
                     for (const char* p = std::getenv("PWR_NL_OWN_FOV_AT"); p && *p;) {
                         char* e; const u32 back = static_cast<u32>(std::strtoul(p, &e, 16)); if (e == p) break;
