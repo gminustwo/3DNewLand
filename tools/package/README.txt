@@ -64,7 +64,7 @@ Controller (by button position, as on the 3DS):
   Move: left stick or D-pad     Jump: A or B          Run, throw: hold X or Y
   Crouch, ground pound: LB, RB, LT or RT              Turn the camera: right stick
   Use the stocked item: Back    Pause: Start          Settings: Back + Start
-  Save state: Back + LB         Load state: Back + RB     Fast-forward: hold the right stick's click
+  Save state: Back + RB         Load state: Back + LB     Fast-forward: hold the right stick's click
 Keyboard (change them in the menu's CONTROLS tab):
   Move WASD or the arrows       Jump Space or F       Run V or R
   Crouch Q, E, Left Shift or C  Camera 2 / 3, or drag with the right mouse button

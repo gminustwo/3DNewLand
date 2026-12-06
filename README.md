@@ -32,9 +32,9 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   the TEXTURES tab downloads it and puts it in place.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
-  controller rebinding, save states (Back + LB to save, Back + RB to load), fast-forward
-  (held), cheats (infinite lives, stop the timer), a log of every play session, in-game
-  updates.
+  controller rebinding, save states (Select + R to save, Select + L to load: Back + RB and
+  Back + LB on an Xbox pad), fast-forward (held), cheats (infinite lives, stop the timer), a
+  log of every play session, in-game updates.
 
 ## Play
 
@@ -65,7 +65,7 @@ the launcher says so when it sees one.
 | Use the stocked item | Back (View, Share, -) | Backspace |
 | Pause | Start | Tab |
 | Settings | Back + Start | F1 |
-| Save state / load state | Back + LB / Back + RB | F5 / F8 |
+| Save state / load state | Back + RB / Back + LB (Select + R / Select + L) | F5 / F8 |
 | Fast-forward (held, up to 3x) | Right stick click | G |
 | Fullscreen | | F11 |
 

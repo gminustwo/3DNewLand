@@ -178,11 +178,13 @@ void input_bind_pad(int c, int button) {
 /* Gamepad combos for Quick save and Quick load (2026-11-14, the user: "multiple button combos such as back+L on the
    controller for save state and back+R to load state"; the settings' main and Controls tabs, which take whatever is
    held when a 5 s count ends; settings.ini [native_controls] quick_save_combo, quick_load_combo): a bit per SDL
-   button, the triggers (past their press point) bits 24 and 25. video.c sets them off. */
+   button, the triggers (past their press point) bits 24 and 25. video.c sets them off. By default Select + R saves and
+   Select + L loads (2026-12-06, the user: "change the default save state button to be select+R and load state to be
+   select+L"; Select is the pad's Back, L and R its shoulders). */
 #define COMBO_LT (1u << 24)
 #define COMBO_RT (1u << 25)
-static unsigned combo[COMBO_COUNT] = { 1u << SDL_CONTROLLER_BUTTON_BACK | 1u << SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
-                                       1u << SDL_CONTROLLER_BUTTON_BACK | 1u << SDL_CONTROLLER_BUTTON_RIGHTSHOULDER };
+static unsigned combo[COMBO_COUNT] = { 1u << SDL_CONTROLLER_BUTTON_BACK | 1u << SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+                                       1u << SDL_CONTROLLER_BUTTON_BACK | 1u << SDL_CONTROLLER_BUTTON_LEFTSHOULDER };
 unsigned input_combo_bit(int b) {
     if (b == PAD_TRIGGER_LEFT) return COMBO_LT;
     if (b == PAD_TRIGGER_RIGHT) return COMBO_RT;

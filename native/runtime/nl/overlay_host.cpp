@@ -143,7 +143,7 @@ void LoadControls() {
     nl_set_menu_confirm_right(file.Bool("native_controls", "menu_confirm_right", nl_menu_confirm_right() != 0));
     input_set_trigger_press(static_cast<int>(file.Number("native_controls", "trigger_press", input_trigger_press())));
     input_set_stick_deadzone(static_cast<int>(file.Number("native_controls", "stick_deadzone", input_stick_deadzone())));
-    for (int i = 0; i < COMBO_COUNT; ++i) {   // (none saved: Back + LB and Back + RB)
+    for (int i = 0; i < COMBO_COUNT; ++i) {   // (none saved: Back + RB and Back + LB)
         const char* key = i == COMBO_SAVE ? "quick_save_combo" : "quick_load_combo";
         if (file.Raw("native_controls", key)) {
             input_set_combo(i, static_cast<unsigned>(file.Number("native_controls", key, input_combo(i))));

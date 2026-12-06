@@ -241,7 +241,7 @@ struct ControlsSnapshot {
     bool trigger_option = false;     ///< 3dnewland: the triggers are buttons with a press point (#35)
     int trigger_press = 50;          ///< How far a trigger is pulled to press it, % of its travel (10..90)
     int stick_deadzone = 5;          ///< 3DNewLand: the left stick's dead zone, % of its travel (0..30)
-    /// 3dnewland: gamepad combos for Quick save and Quick load, rows ComboRow and ComboRow + 1 ("Back + LB", "" for
+    /// 3dnewland: gamepad combos for Quick save and Quick load, rows ComboRow and ComboRow + 1 ("Back + RB", "" for
     /// none). A capture takes whatever is held when its count ends: combo_until (steady clock, seconds).
     static constexpr int ComboRow = 200;
     std::string combos[2];
