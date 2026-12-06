@@ -578,13 +578,18 @@ extern "C" double nl_test_clock(double t0);   // (input.c)
 namespace {
 std::vector<std::pair<uintptr_t, uint32_t>> watch_handlers;   // (host handler address, guest pc), sorted
 uint32_t watch_guest;
-bool watch_rw;
+bool watch_rw, watch_game;
 std::atomic<int> watch_told{0};
 LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
     if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
     x->ContextRecord->Dr6 = 0;
+    const uintptr_t at0 = reinterpret_cast<uintptr_t>(x->ExceptionRecord->ExceptionAddress);
+    if (watch_game) {   // (:game) only the game's own code: the runtime's fills and copies left out
+        auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at0, 0xffffffffu));
+        if (it == watch_handlers.begin() || it == watch_handlers.end()) return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (watch_told.fetch_add(1) < (watch_rw ? 400 : 40)) {
-        const uintptr_t at = reinterpret_cast<uintptr_t>(x->ExceptionRecord->ExceptionAddress);
+        const uintptr_t at = at0;
         auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at, 0xffffffffu));
         const uint32_t fn = it == watch_handlers.begin() ? 0 : std::prev(it)->second;
         const uintptr_t off = it == watch_handlers.begin() ? 0 : at - std::prev(it)->first;
@@ -632,7 +637,7 @@ extern "C" void nl_watch_tick(void) {
         char* end;
         watch_guest = static_cast<uint32_t>(std::strtoul(e, &end, 16));
         at = *end == '@' ? std::atof(end + 1) : 0.0;
-        watch_rw = std::strstr(e, ":rw") != nullptr;
+        watch_rw = std::strstr(e, ":rw") != nullptr; watch_game = std::strstr(e, ":game") != nullptr;
         for (uint32_t i = 0; i < arm_handlers.size(); ++i)
             if (arm_handlers[i]) watch_handlers.push_back({reinterpret_cast<uintptr_t>(arm_handlers[i]), module->text_base + 4 * i});
         for (auto& [pc, h] : thumb_handlers) watch_handlers.push_back({reinterpret_cast<uintptr_t>(h), pc});
