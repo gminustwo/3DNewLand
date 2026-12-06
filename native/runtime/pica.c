@@ -48,6 +48,7 @@ static void order_flush(void) {
    (240 x 320) ends it (a scene drawing one eye). The register writes go on as the game sends them. PWR_BOTH_EYES=1 draws
    both (A/B). */
 static int right_eye_skip, eye_after_bottom = 1;
+static unsigned eye_count[2];   /* this frame's top-screen draws: drawn (the left eye), left out (the right eye's) */
 unsigned long long g_right_eye_draws_skipped;
 static int pica_right_eye_skip(void) {
     if (!right_eye_skip || g_fi_replaying || pica_overlay_replaying()) return 0;
@@ -63,6 +64,12 @@ void pica_eye_transfer(uint32_t out_dim) {
     right_eye_skip = h == 400 && eye_after_bottom && !both && !video_stereo();
     eye_after_bottom = h == 320;
     if (h == 320) { extern unsigned g_pica_ui_frame; g_pica_ui_frame++; }   /* a frame's end: its interface's groups (pica_sw.c) */
+    if (h == 320) {   /* PWR_EYE_LOG=1 (a test): frames whose eyes' draw counts differ (a left eye's draw left out?) */
+        static int el = -1, told; if (el < 0) el = getenv("PWR_EYE_LOG") != NULL;
+        if (el && eye_count[1] && eye_count[0] != eye_count[1] && told++ < 200)
+            fprintf(stderr, "eyes: frame with %u top draws drawn, %u left out as the right eye's\n", eye_count[0], eye_count[1]);
+        eye_count[0] = eye_count[1] = 0;
+    }
 }
 static void pica_order_draw(void);
 static void pica_overlay_draw_note(void);
@@ -111,7 +118,8 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
         if (tst) { regs[0x105] = 1 | 2 << 4 | 0xffu << 8 | 0u << 16 | 0xffu << 24; regs[0x106] = 3u << 8; }
         pica_order_draw();
         pica_overlay_draw_note();
-        if (pica_right_eye_skip()) goto skipped;   /* the right eye, which only stereoscopic 3D shows */
+        if (pica_right_eye_skip()) { eye_count[1]++; goto skipped; }   /* the right eye, which only stereoscopic 3D shows */
+        if (f24(regs[0x043]) == 200.f && !g_fi_replaying && !pica_overlay_replaying()) eye_count[0]++;
         fi_draw_pre();   /* frame interpolation: the draw's uniforms kept, or moved toward the frame before's */
         n_draws++; pica_sw_draw(id == 0x22F);
         fi_draw_post();
@@ -383,9 +391,12 @@ int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) 
     if (count && x0 <= -.97f && x1 >= .97f && y0 <= -.97f && y1 >= .97f) return 1;
     /* the course's HUD under a menu (screen.cpp nl_overlay_hidden_texture: the item ring, the camera arrows): left out */
     const uint32_t key = tex_key();
-    static int dbg = -1, told;
-    if (dbg < 0) dbg = getenv("PWR_NL_OVKEYS") != NULL;
-    if (dbg && told < 400) { told++; fprintf(stderr, "ovkeys: %08x box x %.2f..%.2f y %.2f..%.2f (%u vertices)\n", key, x0, x1, y0, y1, count); }
+    static int dbg = -1, told; static double dbg_from, dbg_t0;   /* PWR_NL_OVKEYS=<s>: from that long after the first */
+    if (dbg < 0) { const char *e = getenv("PWR_NL_OVKEYS"); dbg = e != NULL; dbg_from = e ? atof(e) : 0;
+                   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); dbg_t0 = (double)ts.tv_sec + ts.tv_nsec * 1e-9; }
+    int dbg_now = dbg;
+    if (dbg && dbg_from > 1) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); dbg_now = (double)ts.tv_sec + ts.tv_nsec * 1e-9 - dbg_t0 >= dbg_from; }
+    if (dbg_now && told < 400) { told++; fprintf(stderr, "ovkeys: %08x box x %.2f..%.2f y %.2f..%.2f (%u vertices)\n", key, x0, x1, y0, y1, count); }
     extern int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1);
     return key && nl_overlay_hidden_texture(key, x0, x1, y0, y1);
 }
