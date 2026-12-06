@@ -89,7 +89,9 @@ The settings menu (F1, Back + Start) has these tabs:
   3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90,
   120, 144), V-Sync, the FPS counter, the menu's size.
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
-  menus drawn over the game and how much the game behind them is darkened.
+  menus drawn over the game and how much the game behind them is darkened. In a course, the
+  touch screen's HUD is drawn on the top screen too, by the game itself: the stocked item's
+  ring at the top, the course's number, the medals and the lives along the bottom.
 - **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stays at
   its full time and never runs down).
 - **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that

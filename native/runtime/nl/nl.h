@@ -93,6 +93,7 @@ int  nl_overlay_menu_shown(void);
 void nl_overlay_menu_set(int on);              /* pica.c: it was drawn into this frame's top screen */
 /* pica.c, at each top-screen frame: whether the touch screen's menu goes on the top screen now */
 int  nl_overlay_wanted(void);
+int  nl_course_hud_on_top(void);               /* the touch screen's course HUD drawn on the top screen too (pica.c hud_replay) */
 /* pica.c, at each touch screen frame: the keys of the textures it drew with (their content: pica.c tex_key) */
 void nl_overlay_textures(const uint32_t *keys, int count);
 /* ...and where, in the top screen's color buffer (240 across x 400 along): its top-left place[0], place[1], its scale
