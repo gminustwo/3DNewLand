@@ -1031,6 +1031,21 @@ static void job_shade(int id, int n) {
    16:9). Draws across the whole width (fades, backdrops) fill the view as before, and so do draws in perspective (w not 1:
    the sky, effects), those with depth test (the world) and those sampling a render target in VRAM (the post-processing).
    2D draws are few and small: shaded on the CPU, for their corners. With "HUD within 16:9" the edges are the middle 16:9's. */
+/* The aspect a world draw's perspective projection was made for: its rows as Super Mario 3D Land's shaders keep them,
+   turned for the top screen ((0, cot, 0, 0), (-cot / aspect, 0, 0, 0), then (0, 0, -1, 0) two rows on), found where they
+   were last (c86 in the course's shaders); 0 when the draw has none. nl/camera_fov.cpp widens the world's camera to the
+   view: such a draw is squeezed only by what its projection lacks. */
+float pica_world_aspect(void) {
+    static int last = 86;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = pass ? 0 : last; k + 3 < 96; k++) {
+            const V4 *a = &pica_vs_cf[k], *b = &pica_vs_cf[k + 1], *d = &pica_vs_cf[k + 3];
+            if (a->x == 0.f && a->y > 0.f && a->z == 0.f && a->w == 0.f && b->x < 0.f && b->y == 0.f && b->z == 0.f && b->w == 0.f &&
+                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; return a->y / -b->x; }
+            if (!pass) break;
+        }
+    return 0.f;
+}
 int pica_top_ui(void) {
     extern int pica_overlay_replaying(void);
     if (!nl_single() || f24(R(0x041)) != 120.f || f24(R(0x043)) != 200.f || (R(0x107) & 1) || pica_overlay_replaying()) return 0;

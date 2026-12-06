@@ -676,14 +676,18 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         break;
     }
     case 0x02:                                                                                    /* MemoryFill */
+        {   static int fl = -1, n; if (fl < 0) fl = getenv("PWR_GSP_FILLLOG") != NULL;   /* (a test) the fills' targets and values */
+            if (fl && n < 40) { n++; fprintf(stderr, "gsp: fill %08x-%08x value %08x, %08x-%08x value %08x, control %08x\n", w[1], w[3], w[2], w[4], w[6], w[5], w[7]); } }
         if (w[1]) pica_vk_discard_range(w[1], w[3]);   /* render targets' bytes on their way there: overwritten anyway */
         if (w[4]) pica_vk_discard_range(w[4], w[6]);
-        memory_fill(w[1], w[2], w[3], w[7] & 0xffff); memory_fill(w[4], w[5], w[6], w[7] >> 16);
+        extern uint32_t nl_top_clear(uint32_t value);   /* the top screen's clear color (a world map's, nl/screen.cpp) */
+        const uint32_t fill1 = w[1] && ((w[7] >> 8) & 3) >= 2 ? nl_top_clear(w[2]) : w[2];
+        memory_fill(w[1], fill1, w[3], w[7] & 0xffff); memory_fill(w[4], w[5], w[6], w[7] >> 16);
         if (w[1]) rt_mem_written(w[1], w[3]);   /* (before pica_vk_filled notes the targets' new bytes) */
         if (w[4]) rt_mem_written(w[4], w[6]);
         {   /* (memory_fill's widths: 16, 24 or 32 bits) */
             static const uint32_t bytes[4] = { 2, 3, 4, 4 };
-            if (w[1]) { pica_vk_filled(w[1], w[3], w[2], bytes[(w[7] >> 8) & 3]); pica_vk_scanout_invalidate(w[1], w[3]); }
+            if (w[1]) { pica_vk_filled(w[1], w[3], fill1, bytes[(w[7] >> 8) & 3]); pica_vk_scanout_invalidate(w[1], w[3]); }
             if (w[4]) { pica_vk_filled(w[4], w[6], w[5], bytes[(w[7] >> 24) & 3]); pica_vk_scanout_invalidate(w[4], w[6]); }
         }
         /* One completion for the command, PSC0 (PSC1 when only the second buffer is filled): Super Mario 3D Land's nngx

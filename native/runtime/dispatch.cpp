@@ -568,27 +568,29 @@ extern "C" void rt_run(CPU* c) {
     }
 }
 
-// PWR_NL_WATCH=<hex guest address>@<s> (a test, Windows: finding what writes a value, for cheats): from that time on the
-// test clock (input.c nl_test_clock), a hardware write watchpoint on the word there, in every thread: each of the first
-// 40 writes logs the recompiled function that made it (the handler at or below the writing instruction) and the value.
+// PWR_NL_WATCH=<hex guest address>@<s>[:rw] (a test, Windows: finding what writes a value, for cheats): from that time on
+// the test clock (input.c nl_test_clock), a hardware write watchpoint on the word there, in every thread: each of the
+// first 40 writes logs the recompiled function that made it (the handler at or below the writing instruction) and the
+// value. With :rw, reads too (the first 400 accesses: what uses a value, a camera's aspect for its culling).
 extern "C" double nl_test_clock(double t0);   // (input.c)
 #ifdef _WIN32
 #include <tlhelp32.h>
 namespace {
 std::vector<std::pair<uintptr_t, uint32_t>> watch_handlers;   // (host handler address, guest pc), sorted
 uint32_t watch_guest;
+bool watch_rw;
 std::atomic<int> watch_told{0};
 LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
     if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
     x->ContextRecord->Dr6 = 0;
-    if (watch_told.fetch_add(1) < 40) {
+    if (watch_told.fetch_add(1) < (watch_rw ? 400 : 40)) {
         const uintptr_t at = reinterpret_cast<uintptr_t>(x->ExceptionRecord->ExceptionAddress);
         auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at, 0xffffffffu));
         const uint32_t fn = it == watch_handlers.begin() ? 0 : std::prev(it)->second;
         const uintptr_t off = it == watch_handlers.begin() ? 0 : at - std::prev(it)->first;
         uint32_t v;
         std::memcpy(&v, g_mem + watch_guest, 4);
-        std::fprintf(stderr, "watch: %08x written (now %u) in the function at %06x (+0x%zx in its handler)\n", watch_guest, v, fn,
+        std::fprintf(stderr, "watch: %08x %s (now %08x) in the function at %06x (+0x%zx in its handler)\n", watch_guest, watch_rw ? "accessed" : "written", v, fn,
                      static_cast<size_t>(off));
     }
     return EXCEPTION_CONTINUE_EXECUTION;
@@ -609,7 +611,7 @@ void WatchSet(uintptr_t host) {
             c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
             if (GetThreadContext(t, &c)) {
                 c.Dr0 = host;
-                c.Dr7 = (c.Dr7 & ~0xF0003ull) | 1ull | (1ull << 16) | (3ull << 18);   // L0, write, 4 bytes
+                c.Dr7 = (c.Dr7 & ~0xF0003ull) | 1ull | ((watch_rw ? 3ull : 1ull) << 16) | (3ull << 18);   // L0, write (or read/write), 4 bytes
                 if (SetThreadContext(t, &c)) n++;
             }
             ResumeThread(t);
@@ -630,6 +632,7 @@ extern "C" void nl_watch_tick(void) {
         char* end;
         watch_guest = static_cast<uint32_t>(std::strtoul(e, &end, 16));
         at = *end == '@' ? std::atof(end + 1) : 0.0;
+        watch_rw = std::strstr(e, ":rw") != nullptr;
         for (uint32_t i = 0; i < arm_handlers.size(); ++i)
             if (arm_handlers[i]) watch_handlers.push_back({reinterpret_cast<uintptr_t>(arm_handlers[i]), module->text_base + 4 * i});
         for (auto& [pc, h] : thumb_handlers) watch_handlers.push_back({reinterpret_cast<uintptr_t>(h), pc});

@@ -98,6 +98,7 @@ int  pica_overlay_replaying(void);   /* pica.c: the touch screen's menu being dr
 /* the game's interface in a wider view (pica_sw.c): 0 not the interface, 1 placed (kept within the HUD's edges), 2 a panel
    across the screen (the view's) */
 typedef struct { int on; float ax, ay, kx, ky, gx[3][2], gy[3][2]; } UiExtend;
+float pica_world_aspect(void);   /* the aspect a world draw's projection was made for (0: none found) */
 int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy, UiExtend *ext);
 void pica_top_ui_extend(Vtx *v, uint32_t n, const UiExtend *e);
 

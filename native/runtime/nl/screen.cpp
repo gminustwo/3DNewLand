@@ -58,14 +58,22 @@ float ViewAspectWanted(float ww, float wh) {
     return std::clamp(ww / wh, lo, hi);
 }
 
-// A world map's scenery ends a little beyond 16:9: wider, the game's clear color (blue) showed past its sky at the
-// first course's end. It was shown at 16:9 between bars, a smaller picture in an ultrawide view (2026-12-05, the user:
-// "in the stage select screen it goes back to a smaller resolution"). Now it fills the view, its 3D zoomed in by the
-// view's width over 16:9's, so it reaches as far across as at 16:9 (less of it up and down); its HUD stays in place.
-// PWR_NL_MAP_UW=1: no zoom (a test: the wider map with its edges).
+// A world map at the game's own framing in every view: the world's camera, widened for the whole view
+// (nl/camera_fov.cpp), draws its scenery to the sides. It had been zoomed in by the view's width over 16:9's, to keep
+// the game's clear color (blue) out where the map's sky ends at the first course's end, which in an ultrawide view
+// framed Mario too close (2026-12-05, the user: "the level select screen is zoomed in too far"); that corner is the sky's
+// color now (nl_top_clear). PWR_NL_MAP_ZOOM=1: zoomed as before (a test).
+}  // namespace
+// gsp.c, at a memory fill: the top screen's clear color on a world map. Super Mario 3D Land clears it pure blue
+// (0x0000FFFF, RGBA8), which its sky always covers on the 3DS; past the map's sky, in a view wider than the 3DS's, it
+// is the pale blue of the sky's edge (209, 251, 255) instead.
+extern "C" uint32_t nl_top_clear(uint32_t value) {
+    return value == 0x0000FFFFu && MapFrame() ? 0xD1FBFFFFu : value;
+}
+namespace {
 float MapZoom(float aspect) {
-    static const bool off = std::getenv("PWR_NL_MAP_UW") != nullptr;
-    return !off && MapFrame() && aspect > P::WideAspect ? aspect / P::WideAspect : 1.f;
+    static const bool zoom = std::getenv("PWR_NL_MAP_ZOOM") != nullptr;
+    return zoom && MapFrame() && aspect > P::WideAspect ? aspect / P::WideAspect : 1.f;
 }
 
 void Layout(float ww, float wh, float top[4]) {

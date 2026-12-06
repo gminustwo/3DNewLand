@@ -2412,12 +2412,21 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             }
             if (depth && !shadow) {
                 nl_world_scale(&msx, &msy);
+                {   /* the game's camera made G times wider (nl/camera_fov.cpp, G its aspect over the 3DS's): back to its framing */
+                    const float au = pica_world_aspect(), g = au * (240.f / 400.f);
+                    if (au > 1.7f && au < 8.f) { msx *= g; msy *= g * g; }
+                }
                 nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
-                ui_draw = pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy, &ui_ext) == 1;   /* the game's interface (pica_sw.c) */
+                const int ui_kind = pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy, &ui_ext);   /* the game's interface (pica_sw.c) */
+                ui_draw = ui_kind == 1;
+                if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
+                    const float au = pica_world_aspect(), g = au * (240.f / 400.f);
+                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy); }
+                }
             }
         }
     }
