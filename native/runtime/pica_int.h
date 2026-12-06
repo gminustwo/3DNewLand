@@ -95,7 +95,11 @@ int pica_num_attrs(void);                          /* attribute count of the cur
 /* pica_sw.c: the top screen's interface in a wider view (Samus Returns' single screen) */
 int  pica_top_ui(void);
 int  pica_overlay_replaying(void);   /* pica.c: the touch screen's menu being drawn again into the top screen */
-void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy);
+/* the game's interface in a wider view (pica_sw.c): 0 not the interface, 1 placed (kept within the HUD's edges), 2 a panel
+   across the screen (the view's) */
+typedef struct { int on; float ax, ay, kx, ky, gx[3][2], gy[3][2]; } UiExtend;
+int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy, UiExtend *ext);
+void pica_top_ui_extend(Vtx *v, uint32_t n, const UiExtend *e);
 
 /* pica_vk.c */
 int  pica_vk_enabled(void);             /* hardware renderer active (PWR_RENDERER != sw and Vulkan 1.3 present) */
