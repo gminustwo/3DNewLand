@@ -161,7 +161,56 @@ void SetViewHook(CPU* c) {
 } // namespace
 
 // Each VBlank (main.c), on the main thread: find the camera, choose the gain the zoom asks for.
+namespace {
+// (a test) PWR_NL_HOOKLOG=<hex pc>,...: each function's first 16 calls: its arguments (r0-r3, s0-s3) and return address
+std::atomic<int> hooklog_n{0};
+void HookLog(CPU* c) {
+    if (hooklog_n.fetch_add(1) >= 16 * 4) return;
+    float s[4]; std::memcpy(s, c->s, sizeof s);
+    std::fprintf(stderr, "hooklog: pc %06x lr %06x r0 %08x r1 %08x r2 %08x r3 %08x s0-s3 %g %g %g %g\n", c->r[15], c->r[14], c->r[0], c->r[1], c->r[2], c->r[3], s[0], s[1], s[2], s[3]);
+}
+}
 extern "C" void nl_camera_frame(double now) {
+    {   static bool hooked;
+        if (!hooked) { hooked = true;
+            for (const char* p = std::getenv("PWR_NL_HOOKLOG"); p && *p;) { char* e; const u32 pc = static_cast<u32>(std::strtoul(p, &e, 16)); if (e == p) break; rt_add_call_hook(pc, HookLog); p = *e == ',' ? e + 1 : e; } }
+    }
+    {   // (a test) PWR_NL_ASPECT_SCAN=<s>: once, that long after the start (or the quick load, PWR_TEST_FROM_LOAD), every
+        // float 5/3 (the top screen's 400 / 240) in the game's memory, with the floats around it
+        static double at_s = -2, t0;
+        if (at_s == -2) { const char* e = std::getenv("PWR_NL_ASPECT_SCAN"); at_s = e ? std::atof(e) : -1; t0 = now; }
+        extern double nl_test_clock(double t0);
+        if (at_s >= 0 && (std::getenv("PWR_TEST_FROM_LOAD") ? nl_test_clock(t0) : now - t0) >= at_s) {
+            at_s = -1;
+            uint32_t base[64], size[64], state[64];
+            const int n = k_region_list(base, size, state, 64);
+            int found = 0;
+            for (int r = 0; r < n && found < 200; ++r) {
+                if (state[r] != 5 && state[r] != 7) continue;
+                for (u32 o = 0; o + 4 <= size[r] && found < 200; o += 4) {
+                    const u32 a = base[r] + o, w = rd32(a);
+                    if (w != 0x3FD55555u && w != 0x3FD55556u) continue;
+                    found++;
+                    std::fprintf(stderr, "aspectscan: %08x (region %08x+%x):", a, base[r], size[r]);
+                    static const int wide = std::getenv("PWR_NL_ASPECT_WIDE") ? 40 : 8;
+                    if (wide > 8) for (int k = -24; k <= wide; ++k) { const u32 b = a + 4 * static_cast<u32>(k); std::fprintf(stderr, " [%+d]%08x=%g", 4 * k, rd32(b), Rf(b)); }
+                    else for (int k = -8; k <= 8; ++k) { const u32 b = a + 4 * static_cast<u32>(k); if (b >= base[r] && b + 4 <= base[r] + size[r]) std::fprintf(stderr, " %g", Rf(b)); }
+                    std::fprintf(stderr, "\n");
+                }
+            }
+            std::fprintf(stderr, "aspectscan: %d found\n", found);
+        }
+        // (a test) PWR_NL_ASPECT_PATCH=<hex address>:<float>,...: those words written each VBlank
+        static const char* patch = std::getenv("PWR_NL_ASPECT_PATCH");
+        const bool before_load = patch && std::getenv("PWR_TEST_FROM_LOAD") && nl_test_clock(t0) < .5;   // (after the quick load only)
+        for (const char* p = before_load ? nullptr : patch; p && *p;) {
+            char* e; const u32 a = static_cast<u32>(std::strtoul(p, &e, 16));
+            if (*e != ':') break;
+            const float v = std::strtof(e + 1, &e);
+            if (Valid(a)) Wf(a, v);
+            p = *e == ',' ? e + 1 : e;
+        }
+    }
     return;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
 
     if (cam.supported < 0) {
