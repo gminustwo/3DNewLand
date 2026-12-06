@@ -428,7 +428,10 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
 // PWR_NL_WATCH). Installed only when the code there is the game's.
 // - Stop the timer (Cheats::StopTimer): time is taken off a course's timer by 0x176a98, the amount in r0 (the timer is
 //   its course object's +0x18, in 22nds of a second; the time gone by at +0x1c), each frame: on its entry the amount
-//   becomes 0.
+//   becomes 0. The timer stays at the course's full time (2026-12-06, the user: "keeps it at whatever is the max time
+//   and doesn't count it down"): a course sets it by 0x176af0 (r0 its seconds, from the course's settings; times 22, at
+//   most 21978), and just after 0x176a98 has found the object (0x176aa4: r0) a timer below that is put back up (one a
+//   clock added to stays).
 // - Infinite lives (Cheats::InfiniteLives): a life is taken by 0x138c38, which decrements the current player's record
 //   +0x3e (16 bits; 0x138c7c adds). On its entry the record gets a life more, which the decrement then takes back. The
 //   record: the game's root (*0x28e68c's word, then +0x14, +0x1c, +0x90: 0x28e680, 0x28e670), +0x1b0, +0x20 (0x2913c4):
@@ -446,13 +449,38 @@ uint32_t PlayerRecord() {
     return records && index < 8 ? records + index * 96 : 0;
 }
 }  // namespace
+std::atomic<uint32_t> course_full_time{0};   // the course's full time (22nds of a second), as 0x176af0 set it
+constexpr uint32_t TimerCap = 21978;   // (its most: 999 seconds)
+extern "C" void nl_sm3dl_cheats_reset(void) { course_full_time.store(0, std::memory_order_relaxed); }   // (a save state loaded)
 extern "C" void nl_sm3dl_cheats_install(void) {
-    constexpr uint32_t TakeTime = 0x176a98, TakeLife = 0x138c38;
-    if (rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u) {
+    constexpr uint32_t TakeTime = 0x176a98, TakeTimeFound = 0x176aa4, SetTime = 0x176af0;
+    constexpr uint32_t TakeLife = 0x138c38;
+    // push {r4, lr}; mov r4, r0; bl (the object); mov r1, r4 (each); SetTime: mov r1, #0x16 after its bl; the cap
+    if (rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u || rd32(TakeTimeFound) != 0xE1A01004u ||
+        rd32(SetTime) != 0xE92D4010u || rd32(SetTime + 0xC) != 0xE3A01016u || rd32(0x176aec) != TimerCap) {
         std::fprintf(stderr, "[cheats] the timer's code is not where it was expected: Stop the timer is off\n");
     } else {
         rt_add_call_hook(TakeTime, [](CPU* c) {
             if (NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::StopTimer) c->r[0] = 0;
+        });
+        rt_add_call_hook(SetTime, [](CPU* c) {
+            const int32_t seconds = static_cast<int32_t>(c->r[0]);
+            course_full_time.store(seconds <= 0 ? 0u : std::min<uint32_t>(static_cast<uint32_t>(seconds) * 22u, TimerCap),
+                                   std::memory_order_relaxed);
+        });
+        rt_add_call_hook(TakeTimeFound, [](CPU* c) {
+            if (!(NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::StopTimer)) return;
+            if (c->r[0] < 0x00100000u || c->r[0] >= 0x20000000u) return;
+            const uint32_t timer = c->r[0] + 0x18;
+            uint32_t full = course_full_time.load(std::memory_order_relaxed);
+            if (!full) {   // (a save state loaded in a course: the time it was set to is not known) the timer and the time gone by
+                const int32_t now = static_cast<int32_t>(rd32(timer)), gone = static_cast<int32_t>(rd32(c->r[0] + 0x1c));
+                if (now < 0 || gone < 0) return;
+                full = std::min<uint32_t>(static_cast<uint32_t>(now) + static_cast<uint32_t>(gone), TimerCap);
+                if (!full) return;
+                course_full_time.store(full, std::memory_order_relaxed);
+            }
+            if (static_cast<int32_t>(rd32(timer)) < static_cast<int32_t>(full)) wr32(timer, full);
         });
     }
     // push {r4, lr}; ...; ldrsh r1, [r0, #0x3e]; the root's code: ldr r0, [pc, #4]; ldr r0, [r0]; ldr r0, [r0, #0x14]

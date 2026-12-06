@@ -2060,7 +2060,8 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             Note("Mario loses no life when he falls, is hit or runs out of time: the count stays where it is.");
             row("Stop the timer");
             player_changed |= OnOff("##stoptimer", &p.stop_timer);
-            Note("A course's timer stands still while this is on: it neither runs down nor runs out.");
+            Note("A course's timer stays at its full time while this is on: it never runs down or out. Turned on "
+                 "partway through a course, the timer fills back up; time a clock adds is kept.");
             end_tab_item();
         }
         if (l.report_tab && tab_item("Report", 7)) {
