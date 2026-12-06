@@ -38,8 +38,10 @@ typedef struct {
     int *match; int capm;
     SBuf start;
     double done;
+    double anchor;   /* its place on a steady timeline of the game's frames (fi_note_transfer): pictures' moments count from it */
     int ok;
     int menu;   /* the touch screen's menu was drawn into its left eye (pica.c): its pictures get it too */
+    int hud;    /* the touch screen's course HUD was drawn into it (pica.c hud_replay): its pictures get it too */
     unsigned seq;   /* the game's frames shown when it was recorded (gsp.c g_gsp_top_frames) */
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
 } FiFrame;
@@ -212,8 +214,10 @@ void fi_note_transfer(uint32_t out_dim) {
         FiFrame *f = &frames[rec_i];
         f->ok = f->ncmd > 0;
         { extern int nl_overlay_menu_shown(void); f->menu = nl_overlay_menu_shown(); }
+        { extern int pica_overlay_hud_shown(void); f->hud = pica_overlay_hud_shown(); }
         { extern unsigned g_gsp_top_frames; f->seq = g_gsp_top_frames; }
         f->done = now_s();
+        f->anchor = f->done;
         if (cur_i >= 0 && frames[cur_i].ok) {   /* the time between the game's frames, smoothed (1/60 s in play) */
             const double gap = f->done - frames[cur_i].done;
             if (gap > 1.0 / 400 && gap < 0.1) period = period * 0.9 + gap * 0.1;
@@ -411,6 +415,7 @@ double fi_moment(void) {
 /* pica.c, while running frame N again: whether the game's own frame N had the touch screen's menu drawn into it (a fade
    after the file select has none: the menu put into its pictures anyway blinked over it, 2026-12-05) */
 int fi_frame_menu(void) { return cur_i >= 0 && frames[cur_i].menu; }
+int fi_frame_hud(void) { return cur_i >= 0 && frames[cur_i].hud; }
 /* the last frame recorded is behind the game's: it showed frames this did not record (a fade after the file select draws
    no touch screen, whose transfer starts a recording), and pictures from that frame went over them (the file select
    again, blinking through the fade; 2026-12-05). Its own frames are shown then. Recorded, a frame is the one shown or the

@@ -387,6 +387,9 @@ double Seconds() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 }
+// The touch screen's course HUD (its stocked item's ring, the course's name, the medals, the lives) drawn on the top screen
+// too (pica.c hud_replay): in a course, no menu over it (and there with the top's own HUD shown: its timer places them).
+extern "C" int nl_course_hud_on_top(void) { return CourseHud() ? 1 : 0; }
 extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
     static int turn_dir;                 // the arrow held: -1 left, 1 right, 0 none
     static double ring_until, lift_until;  // the ring's touch (at least 0.12 s); a lifted finger between two touches

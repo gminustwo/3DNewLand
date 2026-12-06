@@ -1071,6 +1071,18 @@ int pica_top_ui(void) {
    The HUD's corners stay apart (the coins and the time, the world map's course name, medals and lives), and so do the
    title's logo and its copyright line beside it; a line of text in the middle stays together. */
 unsigned g_pica_ui_frame;
+static float hud_tr[4]; static unsigned hud_tr_frame = ~0u;   /* the HUD's upper-right group this frame (x0, x1, y0, y1 placed) */
+/* pica.c: the top screen's HUD timer as this frame placed it (clip units: x up the screen, y from the right), 0 when the
+   frame drew none (no HUD shown). Its height is held while it stays within a tenth of the one before (a pulse leaves the
+   touch screen's pieces their size). */
+int pica_top_hud_timer(float box[4]) {
+    static float held_h;
+    if (hud_tr_frame != g_pica_ui_frame || !(hud_tr[1] > hud_tr[0])) return 0;
+    const float h = hud_tr[1] - hud_tr[0];
+    if (!(held_h > 0.f) || fabsf(h - held_h) <= held_h * .1f) held_h = h;
+    box[1] = hud_tr[1]; box[0] = hud_tr[1] - held_h; box[2] = hud_tr[2]; box[3] = hud_tr[3];
+    return 1;
+}
 typedef struct { float x0, x1, y0, y1; } UiBox;
 #define UI_BOXES 256
 static UiBox ui_now[UI_BOXES], ui_groups[UI_BOXES];
@@ -1246,6 +1258,15 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
+    {   /* the HUD's upper right (a course's timer): its box as placed, this frame's (pica_top_hud_timer) */
+        extern int g_fi_replaying;
+        if (!g_fi_replaying && cx > 1.f / 3 && cy < -1.f / 3) {
+            if (hud_tr_frame != g_pica_ui_frame) { hud_tr_frame = g_pica_ui_frame; hud_tr[0] = hud_tr[2] = 1e9f; hud_tr[1] = hud_tr[3] = -1e9f; }
+            const float px0 = x0 * sx + *mox, px1 = x1 * sx + *mox, py0 = y0 * sy + *moy, py1 = y1 * sy + *moy;
+            if (px0 < hud_tr[0]) hud_tr[0] = px0; if (px1 > hud_tr[1]) hud_tr[1] = px1;
+            if (py0 < hud_tr[2]) hud_tr[2] = py0; if (py1 > hud_tr[3]) hud_tr[3] = py1;
+        }
+    }
     if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void);
                 fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
                         x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
