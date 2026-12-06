@@ -1679,7 +1679,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 }
                 default_focus();
                 ImGui::BeginDisabled(!e.quick_saves);
-                // 3dnewland: beside each, its gamepad combo (Back + LB, Back + RB by default); choosing it counts down
+                // 3dnewland: beside each, its gamepad combo (Back + RB, Back + LB by default); choosing it counts down
                 // five seconds and takes what is held then (overlay_host.cpp)
                 ControlsSnapshot c;
                 {

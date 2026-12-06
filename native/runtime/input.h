@@ -32,7 +32,7 @@ enum { COMBO_SAVE, COMBO_LOAD, COMBO_COUNT };
 unsigned input_combo_bit(int sdl_button);        /* an SDL_GameControllerButton or PAD_TRIGGER_*: its bit (0: none) */
 unsigned input_combo(int which);
 void input_set_combo(int which, unsigned mask);  /* taken from the other one if it had the same */
-void input_combo_text(int which, char *buf, size_t n);   /* "Back + LB", "" for none */
+void input_combo_text(int which, char *buf, size_t n);   /* "Back + RB", "" for none */
 void input_set_trigger_press(int percent);       /* 10..90 */
 int input_trigger_press(void);                    /* the press point, % */
 void input_set_stick_deadzone(int percent);       /* the left stick's dead zone, 0..30 % of its travel (default 5) */

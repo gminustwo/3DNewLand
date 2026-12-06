@@ -1579,11 +1579,11 @@ unsigned video_pad_combo_held(void) {   /* the pad's buttons held now, as combo 
     return m;
 }
 
-/* Quick save and Quick load on gamepad combos (input.c input_combo; Back + LB and Back + RB by default): one goes off in
+/* Quick save and Quick load on gamepad combos (input.c input_combo; Back + RB and Back + LB by default): one goes off in
    play (not while the settings show, nor in the launcher) when the last of its buttons goes down, once until one of them
    comes up. That last button goes no further; the combo's others, which reached the game as they went down, are let
    go there. The Select button (Back, which opens these settings) in a combo with others does its own thing when it
-   comes up instead, if no combo went off while it was down: Back + LB saves without opening the settings first. */
+   comes up instead, if no combo went off while it was down: Back + RB saves without opening the settings first. */
 static unsigned combo_held, combo_fired;    /* the pad's buttons held (combo bits); the combos gone off (a bit each) */
 static SDL_JoystickID combo_pad = -1;
 static int combo_trig[2];                   /* the triggers past their press point (as input.c counts them) */
