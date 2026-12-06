@@ -221,6 +221,14 @@ void fi_note_transfer(uint32_t out_dim) {
         if (cur_i >= 0 && frames[cur_i].ok) {   /* the time between the game's frames, smoothed (1/60 s in play) */
             const double gap = f->done - frames[cur_i].done;
             if (gap > 1.0 / 400 && gap < 0.1) period = period * 0.9 + gap * 0.1;
+            /* A frame is done when the GPU has drawn it, a millisecond or two later or sooner with its work: the moments
+               counted from that moved each frame, the pictures' steps uneven (a pan's 10.3 px came as 9.9 to 11.1 in a
+               rhythm, 2026-12-06, the user's clip). They count from a steady timeline instead: one period after the frame
+               before's place, drawn a tenth of the way toward the frame's own time, half the way when the frame came
+               late (else the pictures reached its end before the next and repeated it); a frame a half period off
+               starts the timeline again (a pause, a load) */
+            const double pred = frames[cur_i].anchor + period, err = f->done - pred;
+            f->anchor = fabs(err) < period * 0.5 ? pred + err * (err > period * 0.1 ? 0.5 : 0.1) : f->done;
         }
         match_frames(f, cur_i >= 0 && frames[cur_i].ok ? &frames[cur_i] : NULL);
         const int old_prev = prev_i;
@@ -291,12 +299,15 @@ void fi_draw_pre(void) {
         int r1 = r0, jumps = 0, broken = 0;   /* the run [r0, r1): changed vectors side by side */
         for (; r1 < 96; r1++) {
             const float *x = &a[r1].x, *y = &b[r1].x;
-            float d = 0.f, m = 0.f, e = 0.f;   /* e: how far its change is from the change the frame before */
+            float d = 0.f, m = 0.f, e = 0.f, pd = 0.f;   /* e: how far its change is from the change the frame before (pd) */
             for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
             if (d == 0.f) break;
             if (!isfinite(d)) broken = 1;
-            if (dp) for (int c = 0; c < 4; c++) e = fmaxf(e, fabsf((y[c] - x[c]) - (&dp[r1].x)[c]));
-            if (!isfinite(d) || (d > 0.4f * (m + 1.f) && (!dp || !(e <= 0.4f * (m + 1.f))))) {
+            if (dp) for (int c = 0; c < 4; c++) { e = fmaxf(e, fabsf((y[c] - x[c]) - (&dp[r1].x)[c])); pd = fmaxf(pd, fabsf((&dp[r1].x)[c])); }
+            /* (steady: within 40% of its size of the change before, or within half the larger change: a frame the game took
+               longer over moves the camera further, 14 then 28) */
+            const int steady = dp && (e <= 0.4f * (m + 1.f) || e <= 0.5f * fmaxf(d, pd));
+            if (!isfinite(d) || (d > 0.4f * (m + 1.f) && !steady)) {
                 jumps++;
                 static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
                 if (hist) { counts[r1]++; if (++seen % 2000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
@@ -397,17 +408,24 @@ void fi_replay_end(void) {
     pthread_mutex_unlock(&L);
 }
 
-/* main.c, at each tick: where the picture is between N-1 and N now (by the time between the game's frames): 0..1, -1 none */
+/* main.c, at each tick: where the picture is between N-1 and N now (by the time between the game's frames, from the
+   frame's place on the steady timeline; its own time when that is still ahead): 0..1, -1 none.
+   PWR_FI_RAW_TIMES=1: from the frame's own time (as before, a test) */
 static int behind(void);
 double fi_moment(void) {
+    static int raw = -1; if (raw < 0) raw = getenv("PWR_FI_RAW_TIMES") != NULL;
     pthread_mutex_lock(&L);
-    const double done = cur_i >= 0 && frames[cur_i].ok ? frames[cur_i].done : -1;
+    const int ok = cur_i >= 0 && frames[cur_i].ok;
+    const double own = ok ? frames[cur_i].done : -1, anchor = ok ? frames[cur_i].anchor : -1;
+    const unsigned seq = ok ? frames[cur_i].seq : 0;
     pthread_mutex_unlock(&L);
-    if (done < 0) return -1;
-    const double t = (now_s() - done) / period;
+    if (own < 0) return -1;
+    const double at = now_s();
+    const double done = raw || anchor > at ? own : anchor;
+    const double t = (at - done) / period;
     {   /* PWR_FI_TRACE=1: each moment asked, the frame's age and the period (the first 400) */
         static int n;
-        if (fi_trace(&n, 400)) { fprintf(stderr, "fi: moment %.3f (frame %.1f ms old, period %.1f ms)\n", t, (now_s() - done) * 1e3, period * 1e3); }
+        if (fi_trace(&n, 400)) { fprintf(stderr, "fi: moment %.3f (frame %.1f ms old, period %.1f ms, frame %u, at %.4f)\n", t, (at - done) * 1e3, period * 1e3, seq, at); }
     }
     if (behind()) return -1;   /* (none: the game's own frame) */
     return t < 0 ? 0 : t > 1 ? 1 : t;
