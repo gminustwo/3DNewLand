@@ -2415,6 +2415,30 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 {   /* the game's camera made G times wider (nl/camera_fov.cpp, G its aspect over the 3DS's): back to its framing */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
                     if (au > 1.7f && au < 8.f) { msx *= g; msy *= g * g; }
+                    {   /* PWR_NL_PROJLOG=1 (a test): world draws by the projection found, each half second */
+                        static int pl = -1; static unsigned none, native, wide; static double last; static int told;
+                        if (pl < 0) pl = getenv("PWR_NL_PROJLOG") != NULL;
+                        if (pl) {
+                            if (au == 0.f) { none++;
+                                if (told < 12) { told++; fprintf(stderr, "projlog: none, shader %x, c84-c91:", R(0x2BA) & 0xffff);
+                                    for (int k = 84; k < 92; k++) fprintf(stderr, " (%g %g %g %g)", pica_vs_cf[k].x, pica_vs_cf[k].y, pica_vs_cf[k].z, pica_vs_cf[k].w); fputc('\n', stderr); } }
+                            else if (au > 1.7f) wide++; else native++;
+                            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+                            if (now - last > .5) { last = now; fprintf(stderr, "projlog: %u none, %u the 3DS's, %u widened\n", none, native, wide); none = native = wide = 0; }
+                            {   /* each game frame's first world projection (P11, aspect), when it changes */
+                                extern unsigned g_pica_ui_frame; static unsigned seen_frame; static float last_p11, last_au;
+                                extern int g_fi_replaying;
+                                if (!g_fi_replaying && seen_frame != g_pica_ui_frame && au > 0.f) {
+                                    seen_frame = g_pica_ui_frame;
+                                    for (int k = 0; k + 3 < 96; k++) if (pica_vs_cf[k + 3].z == -1.f && pica_vs_cf[k].y > 0.f && pica_vs_cf[k + 1].x < 0.f && pica_vs_cf[k].x == 0.f) {
+                                        const float p11 = pica_vs_cf[k].y;
+                                        if (fabsf(p11 - last_p11) > 1e-4f || fabsf(au - last_au) > 1e-4f) fprintf(stderr, "projlog: frame %u P11 %.4f aspect %.4f (field of view %.2f)\n", g_pica_ui_frame, p11, au, 2.f * atanf(1.f / p11) * 57.29578f);
+                                        last_p11 = p11; last_au = au; break;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }

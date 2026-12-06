@@ -33,6 +33,7 @@ extern "C" {
 #include "kernel.h"
 }
 extern "C" unsigned g_gsp_top_swaps;   /* gsp.c: game frames */
+extern "C" double nl_test_clock(double t0);   /* input.c: the test clock */
 
 namespace {
 
@@ -164,11 +165,25 @@ void SetViewHook(CPU* c) {
 namespace {
 // (a test) PWR_NL_HOOKLOG=<hex pc>,...: the first 400 calls at those points: r0-r11, sp, s0-s3 and the return address
 std::atomic<int> hooklog_n{0};
+double hooklog_t0;   // (the clock when the hooks went in, at the start)
 void HookLog(CPU* c) {
-    if (hooklog_n.fetch_add(1) >= 400) return;
+    static double from = -1;   // PWR_NL_HOOKLOG_FROM=<s>: only that long after the start
+    static int most;   // PWR_NL_HOOKLOG_MAX: the most calls logged (400)
+    if (from < 0) { const char* e = std::getenv("PWR_NL_HOOKLOG_FROM"); from = e ? std::atof(e) : 0; e = std::getenv("PWR_NL_HOOKLOG_MAX"); most = e ? std::atoi(e) : 400; }
+    if (from > 0 && nl_test_clock(hooklog_t0) < from) return;
+    if (hooklog_n.fetch_add(1) >= most) return;
     float s[4]; std::memcpy(s, c->s, sizeof s);
     std::fprintf(stderr, "hooklog: pc %06x lr %06x r0 %08x r1 %08x r2 %08x r3 %08x r4 %08x r5 %08x r6 %08x r7 %08x r8 %08x r9 %08x r10 %08x r11 %08x sp %08x s0-s3 %g %g %g %g\n",
                  c->r[15], c->r[14], c->r[0], c->r[1], c->r[2], c->r[3], c->r[4], c->r[5], c->r[6], c->r[7], c->r[8], c->r[9], c->r[10], c->r[11], c->r[13], s[0], s[1], s[2], s[3]);
+    static int dump_reg[2] = {-2, -1}, dump_bytes[2];   // PWR_NL_HOOKLOG_DUMP=<register>,<bytes>[,<register>,<bytes>]: the words there too
+    if (dump_reg[0] == -2) { const char* e = std::getenv("PWR_NL_HOOKLOG_DUMP"); dump_reg[0] = -1; if (e) std::sscanf(e, "%d,%d,%d,%d", &dump_reg[0], &dump_bytes[0], &dump_reg[1], &dump_bytes[1]); }
+    for (int d = 0; d < 2; ++d) {
+        const int r = dump_reg[d];
+        if (r < 0 || r >= 16 || !Valid(c->r[r]) || !Valid(c->r[r] + static_cast<u32>(dump_bytes[d]) - 4)) continue;
+        std::fprintf(stderr, "hookdump: r%d %08x:", r, c->r[r]);
+        for (int k = 0; k < dump_bytes[d] / 4; ++k) std::fprintf(stderr, " %08x", rd32(c->r[r] + 4 * static_cast<u32>(k)));
+        std::fprintf(stderr, "\n");
+    }
 }
 // Super Mario 3D Land (3DNewLand): its world's camera set up for the whole view. The game hides every actor outside its
 // camera's view (the Goombas, blocks, coins and platforms beside the 3DS's frame appeared and vanished at 85% of a 21:9
@@ -218,11 +233,14 @@ extern "C" void nl_camera_frame(double now) {
             if (const char* out = std::getenv("PWR_NL_DUMP_TEXT")) {   // (a test) the game's code (from 0x100000, as loaded) to a file
                 uint32_t base[64], size[64], state[64];
                 const int n = k_region_list(base, size, state, 64);
-                for (int r = 0; r < n; ++r) if (base[r] == 0x00100000u) {
-                    if (FILE* f = std::fopen(out, "wb")) { std::fwrite(g_mem + base[r], 1, size[r], f); std::fclose(f);
-                        std::fprintf(stderr, "nl: code %08x+%x written to %s\n", base[r], size[r], out); }
+                for (int r = 0; r < n; ++r) if (base[r] >= 0x00100000u && base[r] < 0x08000000u) {   // (code, then its data)
+                    char path[1024];
+                    std::snprintf(path, sizeof path, base[r] == 0x00100000u ? "%s" : "%s.%08x", out, base[r]);
+                    if (FILE* f = std::fopen(path, "wb")) { std::fwrite(g_mem + base[r], 1, size[r], f); std::fclose(f);
+                        std::fprintf(stderr, "nl: region %08x+%x written to %s\n", base[r], size[r], path); }
                 }
             }
+            hooklog_t0 = nl_test_clock(0);
             for (const char* p = std::getenv("PWR_NL_HOOKLOG"); p && *p;) { char* e; const u32 pc = static_cast<u32>(std::strtoul(p, &e, 16)); if (e == p) break; rt_add_call_hook(pc, HookLog); p = *e == ',' ? e + 1 : e; } }
     }
     {   // (a test) PWR_NL_ASPECT_SCAN=<s>: once, that long after the start (or the quick load, PWR_TEST_FROM_LOAD), every

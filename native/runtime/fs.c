@@ -268,6 +268,13 @@ static void file_handle(KThread *t, uint32_t *cmd, KObject *s) {
             n = dump_read(g_dump, g_romfs_offset + off, g_mem + buf, size) ? 0 : size;
             if (n < size) nl_romfs_read_failed(off, size);   /* the log names the file and why (layered_fs.cpp) */
             nl_romfs_note_read(off, n);
+        }
+        if (ff->romfs) {   /* (a test) PWR_FS_READ_MBPS=<MB/s>: each RomFS read takes as long as at that speed (the
+                              game's other threads go on meanwhile, as above) */
+            static double mbps = -1; if (mbps < 0) { const char *e = getenv("PWR_FS_READ_MBPS"); mbps = e ? atof(e) : 0; }
+            if (mbps > 0) { const double s = 0.0001 + (double)n / (mbps * 1048576.0); struct timespec ts = { (time_t)s, (long)((s - (double)(time_t)s) * 1e9) }; nanosleep(&ts, NULL); }
+        }
+        if (ff->romfs) {
         } else {
             fseeko(ff->f, (off_t)off, SEEK_SET);
             rt_mem_commit(buf, size);

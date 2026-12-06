@@ -69,6 +69,7 @@ static void pica_overlay_draw_note(void);
 /* the touch screen's menu being drawn again into the top screen (pica_sw.c: its draws are placed already) */
 static int overlay_replaying;
 int pica_overlay_replaying(void) { return overlay_replaying; }
+uint32_t g_pica_list_va;   /* (a test, PWR_DRAWSTAT) the command buffer being read */
 static int jump_req = -1;   /* write_reg: the list jumps to command buffer 0 or 1 (0x23C, 0x23D) */
 static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
     if (g_fi_replaying) value = fi_remap_reg(id, value);   /* frame interpolation: the shadow VRAM */
@@ -89,7 +90,9 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
     uint32_t m = (mask & 1 ? 0xffu : 0) | (mask & 2 ? 0xff00u : 0) | (mask & 4 ? 0xff0000u : 0) | (mask & 8 ? 0xff000000u : 0);
     regs[id] = (regs[id] & ~m) | (value & m);
     if (id >= 0x232 || (id >= 0x1C5 && id <= 0x1CF) || id == 0x0E6 || (id >= 0x0E8 && id <= 0x0EF)) pica_sw_write(id, regs[id]);
-    if ((id == 0x22E || id == 0x22F) && (value & 1)) {
+    /* any write starts the draw, whatever its value (as on the PICA and in Azahar): the game's effect library writes 0, and
+       its particles (the world map's sparkle and rings as Mario jumps into a course, 2026-12-05) were never drawn */
+    if (id == 0x22E || id == 0x22F) {
         {   /* first real use of fog / gas / stencil (none seen in the title, menus, trial flight or the first mission): say where */
             static int seen[3]; int fm = regs[0x0E0] & 7, k = fm == 5 ? 0 : fm == 7 ? 1 : (regs[0x105] & 1) && (regs[0x116] & 3) == 3 ? 2 : -1;
             if (k >= 0 && !seen[k]) { seen[k] = 1; static const char *nm[3] = { "fog", "gas (not implemented)", "stencil" };
@@ -147,7 +150,7 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
             q += 8 + 4 * x + ((x & 1) ? 4 : 0);
         }
     }
-    uint32_t p = va, end = va + size, jumps = 0;
+    uint32_t p = va, end = va + size, jumps = 0; g_pica_list_va = va;
     jump_req = -1;
     while (p + 8 <= end) {
         uint32_t param = LW(p), hdr = LW(p + 4);
@@ -165,7 +168,22 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
                 static int told; if (told++ < 5) fprintf(stderr, "pica: list %u: a jump to %08x (%u bytes) not taken\n", n_lists, to, n);
                 break;
             }
-            buf = g_mem + to; va = to; p = to; end = to + n;
+            { static int jl = -1; if (jl < 0) jl = getenv("PWR_PICA_LISTLOG") != NULL; if (jl) fprintf(stderr, "pica: list %u jumps to %08x size %x\n", n_lists, to, n); }   /* (a test) */
+            {   /* (a test) PWR_PICA_DUMP_JUMP=<hex lo>-<hex hi>,<seconds>[,<lists>]: from then on, each jump into that range
+                   and the rest of its list written to pica_dump_jump_<list>.txt (default 4 lists) */
+                static long jlo = -2, jhi; static double jat, jt0; static int jleft = 4;
+                if (jlo == -2) { const char *e = getenv("PWR_PICA_DUMP_JUMP"); jlo = -1;
+                    if (e) { char *x; jlo = strtol(e, &x, 16); jhi = *x == '-' ? strtol(x + 1, &x, 16) : jlo + 1; if (*x == ',') jat = strtod(x + 1, &x); if (*x == ',') jleft = atoi(x + 1);
+                             struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); jt0 = ts.tv_sec + ts.tv_nsec * 1e-9; } }
+                if (jlo >= 0 && jleft > 0 && (long)to >= jlo && (long)to < jhi) {
+                    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+                    if (ts.tv_sec + ts.tv_nsec * 1e-9 - jt0 >= jat) {
+                        if (!dump_f) { char fn[64]; snprintf(fn, sizeof fn, "pica_dump_jump_%u.txt", n_lists); dump_f = fopen(fn, "w"); jleft--; }
+                    }
+                }
+                if (dump_f) fprintf(dump_f, "# jump to %08x size %x\n", to, n);
+            }
+            buf = g_mem + to; va = to; p = to; end = to + n; g_pica_list_va = to;
         }
     }
     pica_sw_imm_flush();
@@ -387,7 +405,7 @@ static void overlay_replay(void) {
         if (id == 0x065) { L065 = (L065 & ~M) | (w->value & M); continue; }
         if (id == 0x066) { L066 = (L066 & ~M) | (w->value & M); continue; }
         if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
-        if ((id == 0x22E || id == 0x22F) && (w->value & 1)) {
+        if (id == 0x22E || id == 0x22F) {   /* (any write draws: write_reg) */
             static int tr = -1, told; if (tr < 0) tr = getenv("PWR_NL_OVTRACE") != NULL;
             if (tr && told < 12) { told++; fprintf(stderr, "ovtrace: draw vp %.1f x %.1f off %08x scissor %08x %08x %08x -> vp %.1f x %.1f off %08x (base %u, place %.1f %.1f %.3f %.3f)\n",
                                                 f24(L041), f24(L043), L068, L065, L066, L067, f24(overlay_reg(0x041, L041)), f24(overlay_reg(0x043, L043)), overlay_reg(0x068, L068),
