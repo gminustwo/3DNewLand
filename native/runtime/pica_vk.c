@@ -2421,7 +2421,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                         if (pl < 0) pl = getenv("PWR_NL_PROJLOG") != NULL;
                         if (pl) {
                             if (au == 0.f) { none++;
-                                if (told < 12) { told++; fprintf(stderr, "projlog: none, shader %x, c84-c91:", R(0x2BA) & 0xffff);
+                                if (told < 40 && none <= 2) { told++; fprintf(stderr, "projlog: none, shader %x, c84-c91:", R(0x2BA) & 0xffff);
                                     for (int k = 84; k < 92; k++) fprintf(stderr, " (%g %g %g %g)", pica_vs_cf[k].x, pica_vs_cf[k].y, pica_vs_cf[k].z, pica_vs_cf[k].w); fputc('\n', stderr); } }
                             else if (au > 1.7f) wide++; else native++;
                             struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
