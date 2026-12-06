@@ -162,17 +162,67 @@ void SetViewHook(CPU* c) {
 
 // Each VBlank (main.c), on the main thread: find the camera, choose the gain the zoom asks for.
 namespace {
-// (a test) PWR_NL_HOOKLOG=<hex pc>,...: each function's first 16 calls: its arguments (r0-r3, s0-s3) and return address
+// (a test) PWR_NL_HOOKLOG=<hex pc>,...: the first 400 calls at those points: r0-r11, sp, s0-s3 and the return address
 std::atomic<int> hooklog_n{0};
 void HookLog(CPU* c) {
-    if (hooklog_n.fetch_add(1) >= 16 * 4) return;
+    if (hooklog_n.fetch_add(1) >= 400) return;
     float s[4]; std::memcpy(s, c->s, sizeof s);
-    std::fprintf(stderr, "hooklog: pc %06x lr %06x r0 %08x r1 %08x r2 %08x r3 %08x s0-s3 %g %g %g %g\n", c->r[15], c->r[14], c->r[0], c->r[1], c->r[2], c->r[3], s[0], s[1], s[2], s[3]);
+    std::fprintf(stderr, "hooklog: pc %06x lr %06x r0 %08x r1 %08x r2 %08x r3 %08x r4 %08x r5 %08x r6 %08x r7 %08x r8 %08x r9 %08x r10 %08x r11 %08x sp %08x s0-s3 %g %g %g %g\n",
+                 c->r[15], c->r[14], c->r[0], c->r[1], c->r[2], c->r[3], c->r[4], c->r[5], c->r[6], c->r[7], c->r[8], c->r[9], c->r[10], c->r[11], c->r[13], s[0], s[1], s[2], s[3]);
+}
+// Super Mario 3D Land (3DNewLand): its world's camera set up for the whole view. The game hides every actor outside its
+// camera's view (the Goombas, blocks, coins and platforms beside the 3DS's frame appeared and vanished at 85% of a 21:9
+// view as Mario walked: 2026-12-05, the user's clip), and the wider picture came from squeezing its draws. Its perspective
+// cameras are set up each frame by 0x265BC0 (r0 the projection, s0-s3 near, far, field of view and aspect; it keeps the
+// half angle's sine, cosine and tangent and the aspect at +0xA0..+0xAC and builds the matrices from them); the scene's
+// camera update calls it at 0x274638 (the course's camera and the title's, with the top screen's 400 / 240). There, with
+// G the view's aspect over the 3DS's (over a world map's zoom, which shows 16:9's width): the aspect becomes the view's,
+// and the field of view's half-angle tangent G times wider. The game culls by its field of view, not its aspect (a wider
+// aspect alone, in its projection or in every 5/3 of its memory and code, left the culling as it was; a wider field of
+// view kept every actor at the sides), so it now draws all of the view. The renderer brings the picture back to the
+// game's own framing: a world draw's projection tells its aspect, so G (pica_world_aspect), and it is scaled by G up the
+// screen and G^2 across. The HUD's camera is another. With "Draw only the 3DS's view" (wide_culling off) the game's own
+// camera is kept. PWR_NL_WIDE_CAMERA=0: off (a test).
+constexpr u32 PerspectiveSet = 0x265BC0, CameraUpdateReturn = 0x27463C;
+std::atomic<int> wide_camera_calls{0};
+void PerspectiveHook(CPU* c) {
+    if (c->r[14] != CameraUpdateReturn || !P::wide_culling.load(std::memory_order_relaxed)) return;
+    float a; std::memcpy(&a, &c->s[3], 4);
+    if (!(std::fabs(a - P::NativeAspect) < 1e-3f)) return;
+    const float zoom = P::world_zoom.load(std::memory_order_relaxed);
+    const float want = P::view_aspect.load(std::memory_order_relaxed) / (zoom > 1.f ? zoom : 1.f);
+    if (!(want > a + 1e-3f && want < 8.f)) return;
+    float fov; std::memcpy(&fov, &c->s[2], 4);
+    if (!(fov > .01f && fov < 2.5f)) return;   // (radians)
+    const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g);
+    if (!(wide < 3.f)) return;
+    std::memcpy(&c->s[3], &want, 4);
+    std::memcpy(&c->s[2], &wide, 4);
+    wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
 }
 }
 extern "C" void nl_camera_frame(double now) {
     {   static bool hooked;
         if (!hooked) { hooked = true;
+            {
+                // this game's code: a push at the set-up, a bl to it just before the camera update's return address
+                const u32 call = rd32(CameraUpdateReturn - 4);
+                const u32 bl = 0xEB000000u | (((PerspectiveSet - (CameraUpdateReturn - 4 + 8)) >> 2) & 0xFFFFFFu);
+                const char* off = std::getenv("PWR_NL_WIDE_CAMERA");
+                if ((rd32(PerspectiveSet) & 0xFFFF0000u) == 0xE92D0000u && call == bl && !(off && *off == '0') &&
+                    rt_add_call_hook(PerspectiveSet, PerspectiveHook))
+                    std::fprintf(stderr, "nl: the world's camera set up for the whole view (0x%06X)\n", PerspectiveSet);
+                else
+                    std::fprintf(stderr, "nl: the world's camera kept at the 3DS's view (%s)\n", off && *off == '0' ? "PWR_NL_WIDE_CAMERA=0" : "not this game's code");
+            }
+            if (const char* out = std::getenv("PWR_NL_DUMP_TEXT")) {   // (a test) the game's code (from 0x100000, as loaded) to a file
+                uint32_t base[64], size[64], state[64];
+                const int n = k_region_list(base, size, state, 64);
+                for (int r = 0; r < n; ++r) if (base[r] == 0x00100000u) {
+                    if (FILE* f = std::fopen(out, "wb")) { std::fwrite(g_mem + base[r], 1, size[r], f); std::fclose(f);
+                        std::fprintf(stderr, "nl: code %08x+%x written to %s\n", base[r], size[r], out); }
+                }
+            }
             for (const char* p = std::getenv("PWR_NL_HOOKLOG"); p && *p;) { char* e; const u32 pc = static_cast<u32>(std::strtoul(p, &e, 16)); if (e == p) break; rt_add_call_hook(pc, HookLog); p = *e == ',' ? e + 1 : e; } }
     }
     {   // (a test) PWR_NL_ASPECT_SCAN=<s>: once, that long after the start (or the quick load, PWR_TEST_FROM_LOAD), every
