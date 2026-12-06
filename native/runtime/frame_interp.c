@@ -29,7 +29,8 @@
 
 extern V4 pica_vs_cf[96];
 
-typedef struct { uint32_t key[6]; V4 cf[96]; } FiDraw;
+typedef struct { uint32_t key[6]; V4 cf[96]; V4 dcf[96]; int has_d; } FiDraw;   /* dcf: its uniforms' change from its match in
+                                                                               the frame before (has_d: it had one) */
 typedef struct {
     FiCmd *cmds; int ncmd, capc;
     uint8_t *arena; size_t narena, capa;
@@ -182,6 +183,17 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
     qsort(cand, nc, sizeof *cand, cand_order);
     for (size_t c = 0; c < nc; c++)
         if (n->match[cand[c].i] < 0 && !used[cand[c].k]) { n->match[cand[c].i] = cand[c].k; used[cand[c].k] = 1; }
+    for (int i = 0; i < n->ndraw; i++) {   /* each draw's change since its match (the next frame's jumps are judged by it) */
+        FiDraw *d = &n->draws[i];
+        d->has_d = n->match[i] >= 0;
+        if (d->has_d) {
+            const V4 *a = p->draws[n->match[i]].cf;
+            for (int r = 0; r < 96; r++) {
+                d->dcf[r].x = d->cf[r].x - a[r].x; d->dcf[r].y = d->cf[r].y - a[r].y;
+                d->dcf[r].z = d->cf[r].z - a[r].z; d->dcf[r].w = d->cf[r].w - a[r].w;
+            }
+        }
+    }
     if (p) {   /* the same draws with the same uniforms: the frame before drawn again (fi_stats) */
         int same = n->ndraw == p->ndraw && n->ndraw > 0;
         for (int i = 0; same && i < n->ndraw; i++)
@@ -246,6 +258,7 @@ void fi_draw_pre(void) {
             if (db) made_add(f, db, db + w * h * 4);
         }
         memcpy(d->cf, pica_vs_cf, sizeof d->cf);
+        d->has_d = 0;
         return;
     }
     const int i = replay_draw++;
@@ -256,10 +269,14 @@ void fi_draw_pre(void) {
         return;
     }
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
+    const V4 *dp = p->draws[n->match[i]].has_d ? p->draws[n->match[i]].dcf : NULL;   /* N-1's change from N-2 */
     /* each vector of four blended, unless it jumps (a camera cut, a teleport, a texture's scroll wrapping, a counter): a
-       change of more than 40% of its size (plus 1) between the two frames keeps N's. A jump keeps N's for the whole run
-       of changed vectors around it too: a matrix's rows (and a skeleton's bones, side by side) are never part blended,
-       part not; a vector changed alone (a counter) is a run of its own */
+       change of more than 40% of its size (plus 1) between the two frames keeps N's, unless it changed about as much
+       the frame before (by no more than that 40% apart): steady motion, as a camera following Mario sideways moves its
+       place by 14 a frame, which beside 0 (1-1 past its first bridge: 30 to 16) was a jump, so the camera was held and
+       the whole picture moved at 30 Hz, the blocks' shadows and the crate seeming to jitter (2026-12-06, the user's
+       clip). A jump keeps N's for the whole run of changed vectors around it too: a matrix's rows (and a skeleton's
+       bones, side by side) are never part blended, part not; a vector changed alone (a counter) is a run of its own */
     const float k = (float)(1.0 - fi_t);
     int blended = 0, jumped = 0;
     memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
@@ -270,11 +287,12 @@ void fi_draw_pre(void) {
         int r1 = r0, jumps = 0, broken = 0;   /* the run [r0, r1): changed vectors side by side */
         for (; r1 < 96; r1++) {
             const float *x = &a[r1].x, *y = &b[r1].x;
-            float d = 0.f, m = 0.f;
+            float d = 0.f, m = 0.f, e = 0.f;   /* e: how far its change is from the change the frame before */
             for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
             if (d == 0.f) break;
             if (!isfinite(d)) broken = 1;
-            if (!isfinite(d) || d > 0.4f * (m + 1.f)) {
+            if (dp) for (int c = 0; c < 4; c++) e = fmaxf(e, fabsf((y[c] - x[c]) - (&dp[r1].x)[c]));
+            if (!isfinite(d) || (d > 0.4f * (m + 1.f) && (!dp || !(e <= 0.4f * (m + 1.f))))) {
                 jumps++;
                 static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
                 if (hist) { counts[r1]++; if (++seen % 2000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
@@ -290,7 +308,22 @@ void fi_draw_pre(void) {
         extern uint32_t pica_regs[];
         const int jump = broken || ((pica_regs[0x107] & 1) ? jumps * 2 > r1 - r0 : jumps > 0);
         {   static int rl = -1, n; if (rl < 0) rl = getenv("PWR_FI_RUNLOG") != NULL;   /* PWR_FI_RUNLOG=1 (with PWR_FI_TRACE): the runs with a jump */
-            if (rl && jumps && fi_trace(&n, 3000)) fprintf(stderr, "fi run: draw %d c%d-%d: %d changed, %d jump, depth %d, kept %d\n", i, r0, r1 - 1, r1 - r0, jumps, (int)(pica_regs[0x107] & 1), jump); }
+            if (rl && jumps && fi_trace(&n, 3000)) {
+                fprintf(stderr, "fi run: draw %d c%d-%d: %d changed, %d jump, depth %d, kept %d:", i, r0, r1 - 1, r1 - r0, jumps, (int)(pica_regs[0x107] & 1), jump);
+                for (int r = r0; r < r1; r++) fprintf(stderr, " c%d (%g %g %g %g)->(%g %g %g %g)", r, a[r].x, a[r].y, a[r].z, a[r].w, b[r].x, b[r].y, b[r].z, b[r].w);
+                {   /* (the same run elsewhere in N-1: the nearest at another offset) */
+                    int bs = 0; float bd = 1e30f;
+                    for (int s = -r0; r1 + s <= 96; s++) {
+                        if (!s) continue;
+                        float dd = 0.f;
+                        for (int r = r0; r < r1; r++) for (int c = 0; c < 4; c++) dd += fabsf((&a[r + s].x)[c] - (&b[r].x)[c]);
+                        if (dd < bd) { bd = dd; bs = s; }
+                    }
+                    float d0 = 0.f; for (int r = r0; r < r1; r++) for (int c = 0; c < 4; c++) d0 += fabsf((&a[r].x)[c] - (&b[r].x)[c]);
+                    fprintf(stderr, " | in place %g, best elsewhere %+d: %g", d0, bs, bd);
+                }
+                fputc('\n', stderr);
+            } }
         if (jump) jumped += r1 - r0;
         else for (int r = r0; r < r1; r++) {
             const float *x = &a[r].x, *y = &b[r].x; float *o = &pica_vs_cf[r].x;
