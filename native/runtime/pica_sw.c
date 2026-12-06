@@ -1077,25 +1077,113 @@ static void ui_frame_end(void) {   /* this frame's boxes -> groups (connected wh
     }
     ui_nnow = 0;
 }
-void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy) {
+/* A panel across the screen, along one axis (lo..hi: its extent in the 3DS's clip units; squeeze: the view's, keeping
+   shapes): the edge nearer the screen stays where it is (a curtain's leading edge sweeps the whole view, as it swept the
+   3DS's screen), the rest at the panel's own shape when that still reaches as far past the view's other edge as it
+   reached past the screen's (at its own shape: a curtain's far edge, its teeth, stays out of sight), stretched as far as
+   it must otherwise (a backdrop the size of the screen: across the whole view) */
+static void panel_axis(float lo, float hi, float squeeze, float *scale, float *off, float *anchor) {
+    float a, f, e;   /* the edge kept, the far edge, the screen's edge on the far side */
+    if (lo + 1.f >= 1.f - hi) { a = lo; f = hi; e = 1.f; } else { a = hi; f = lo; e = -1.f; }
+    float s = (e - a + (f - e) * squeeze) / (f - a);
+    if (s < squeeze) s = squeeze;
+    if (s > 1.f) s = 1.f;
+    *scale = s; *off = a * (1.f - s); *anchor = a;
+}
+int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, float *msx, float *msy, float *mox, float *moy, UiExtend *ext) {
     /* its box on the screen (x/w, y/w: Super Mario 3D Land draws its HUD through a perspective camera, w about 290, for
        the stereoscopic 3D's depth); clip x runs down the screen, y across (the top screen is turned). Its vertices at one
        depth (w within 15%): a draw whose w varies (the sky, an effect without depth test) is not the interface. */
+    if (ext) ext->on = 0;
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, w0 = 1e30f, w1 = 0.f;
     for (uint32_t i = 0; i < count; i++) {
         const Vtx *v = &shaded[slots[i]];
-        if (!(v->pos.w > 1e-6f)) return;
+        if (!(v->pos.w > 1e-6f)) return 0;
         const float x = v->pos.x / v->pos.w, y = v->pos.y / v->pos.w;
         if (x < x0) x0 = x; if (x > x1) x1 = x;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
         if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w;
     }
-    if (!count || w1 > w0 * 1.15f || (y0 <= -.98f && y1 >= .98f)) return;
+    if (!count || w1 > w0 * 1.15f) return 0;
     float sx, sy;
     nl_ui_scale(&sx, &sy);
     /* the edges the HUD keeps to (clip units from the middle): the view's, or with "HUD within 16:9" its middle 16:9's */
     float ex = 1.f, ey = 1.f;
     nl_ui_edges(&ex, &ey);
+    /* PWR_NL_UIDBG=<n>[,<count>]: the boxes of <count> (400) interface draws after the first n */
+    static long dbg = -2, seen, dbg_n = 400;
+    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; if (e && strchr(e, ',')) dbg_n = atol(strchr(e, ',') + 1); }
+    const int told = dbg >= 0 && seen++ >= dbg && seen <= dbg + dbg_n;
+    /* Across the whole screen, or down all of it: the screen's panels (2026-12-05: the title's curtain and the course's
+       yellow card, the file select's backdrop, the world map's bottom bar, fades and wipes). Laid out for the 3DS's screen
+       alone, each reaches the whole view (panel_axis), and a repeating pattern goes on beyond the 3DS's screen at its own
+       size (its texture coordinates extended: pica_top_ui_extend) where its texture repeats. A picture shown whole (a
+       texture of at least 64 x 64, its coordinates within 0..1: the title's logo) keeps its shape among the rest, but a
+       copy of the screen (240 x 400 of its texture, over the whole screen) is the view's. Nothing of a panel is cut at the
+       HUD's edges. */
+    const int across = y1 - y0 >= 1.96f, down = x1 - x0 >= 1.96f;
+    if (across || down) {
+        int picture = 0;
+        float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+        const uint32_t dim = R(0x082), tw = dim >> 16 & 0x7ff, th = dim & 0x7ff;
+        if (R(0x080) & 1) {
+            for (uint32_t i = 0; i < count; i++) {
+                const Vtx *v = &shaded[slots[i]];
+                if (v->uv[0][0] < u0) u0 = v->uv[0][0]; if (v->uv[0][0] > u1) u1 = v->uv[0][0];
+                if (v->uv[0][1] < v0) v0 = v->uv[0][1]; if (v->uv[0][1] > v1) v1 = v->uv[0][1];
+            }
+            if (tw >= 64 && th >= 64 && u0 >= -.01f && u1 <= 1.01f && v0 >= -.01f && v1 <= 1.01f) {
+                const int capture = fabsf((u1 - u0) - 240.f / (float)tw) < .01f && fabsf((v1 - v0) - 400.f / (float)th) < .01f;
+                picture = !capture;
+                if (capture) { *msx = *msy = 1.f; *mox = *moy = 0.f;
+                               if (told) fprintf(stderr, "uidbg: a copy of the screen, x %.3f..%.3f y %.3f..%.3f (tex %08x)\n", x0, x1, y0, y1, R(0x085) << 3);
+                               return 2; }
+            }
+        }
+        if (!picture) {
+            float ay = 0.f, ax = 0.f;
+            if (across) panel_axis(y0, y1, sy, msy, moy, &ay);
+            else { const float cy = (y0 + y1) * .5f; *msy = sy; *moy = cy * (1.f - sy); ay = cy; }   /* (down only: its middle in proportion) */
+            if (down) panel_axis(x0, x1, sx, msx, mox, &ax);
+            else { const float cx = (x0 + x1) * .5f; *msx = sx; *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f; ax = cx; }
+            if (ext && (R(0x080) & 7)) {   /* its texture coordinates, an affine function of its place, extended about the anchor */
+                ext->ax = ax; ext->ay = ay; ext->kx = *msx / sx; ext->ky = *msy / sy;
+                static const uint16_t param[3] = { 0x083, 0x093, 0x09B };
+                for (int u = 0; u < 3; u++) for (int c = 0; c < 2; c++) ext->gx[u][c] = ext->gy[u][c] = 0.f;
+                /* least squares: uv = a + b x + c y over its vertices */
+                double sxx = 0, sxy = 0, syy = 0, sx1 = 0, sy1 = 0, n1 = 0;
+                for (uint32_t i = 0; i < count; i++) {
+                    const Vtx *v = &shaded[slots[i]]; const double X = v->pos.x / v->pos.w, Y = v->pos.y / v->pos.w;
+                    sxx += X * X; sxy += X * Y; syy += Y * Y; sx1 += X; sy1 += Y; n1 += 1;
+                }
+                const double m[3][3] = { { n1, sx1, sy1 }, { sx1, sxx, sxy }, { sy1, sxy, syy } };
+                const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                                 + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+                if (fabs(det) > 1e-9) for (int u = 0; u < 3; u++) {
+                    if (!(R(0x080) >> u & 1)) continue;
+                    const uint32_t pr = R(param[u]), wrap[2] = { pr >> 12 & 7, pr >> 8 & 7 };   /* s, t: 2 repeat, 3 mirrored */
+                    for (int c = 0; c < 2; c++) {
+                        if (wrap[c] != 2 && wrap[c] != 3) continue;   /* clamped (a gradient, a solid): stretched as it is */
+                        double r[3] = { 0, 0, 0 };
+                        for (uint32_t i = 0; i < count; i++) {
+                            const Vtx *v = &shaded[slots[i]]; const double X = v->pos.x / v->pos.w, Y = v->pos.y / v->pos.w, t = v->uv[u][c];
+                            r[0] += t; r[1] += X * t; r[2] += Y * t;
+                        }
+                        /* Cramer's rule for b (x) and c (y) */
+                        const double db = m[0][0] * (r[1] * m[2][2] - m[1][2] * r[2]) - r[0] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                                        + m[0][2] * (m[1][0] * r[2] - r[1] * m[2][0]);
+                        const double dc = m[0][0] * (m[1][1] * r[2] - r[1] * m[2][1]) - m[0][1] * (m[1][0] * r[2] - r[1] * m[2][0])
+                                        + r[0] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+                        ext->gx[u][c] = (float)(db / det); ext->gy[u][c] = (float)(dc / det);
+                        ext->on = 1;
+                    }
+                }
+            }
+            if (told) fprintf(stderr, "uidbg: panel x %.3f..%.3f y %.3f..%.3f -> scale %.3f %.3f off %.3f %.3f, pattern %d (%u vertices, tex %08x %ux%u, param %08x)\n",
+                              x0, x1, y0, y1, *msx, *msy, *mox, *moy, ext && ext->on, count, R(0x085) << 3, tw, th, R(0x083));
+            return 2;
+        }
+    }
     float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
     {   /* its group's middle (last frame's groups), and its box for this frame's (not the pictures frame interpolation
            makes: the game's own frames) */
@@ -1110,10 +1198,18 @@ void pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count,
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
-    /* PWR_NL_UIDBG=<n>[,<count>]: the boxes of <count> (400) interface draws after the first n */
-    static long dbg = -2, seen, dbg_n = 400;
-    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; if (e && strchr(e, ',')) dbg_n = atol(strchr(e, ',') + 1); }
-    if (dbg >= 0 && seen++ >= dbg && seen <= dbg + dbg_n) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
+    if (told) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
+    return 1;
+}
+/* pica_vk.c / pica_gl.c: a panel's vertices as they are sent, its pattern's texture coordinates extended (each moved as
+   its place would be at the panel's own shape: about the anchor, by its stretch over its shape) */
+void pica_top_ui_extend(Vtx *v, uint32_t n, const UiExtend *e) {
+    if (!e->on) return;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!(v[i].pos.w > 1e-6f)) continue;
+        const float dx = (v[i].pos.x / v[i].pos.w - e->ax) * (e->kx - 1.f), dy = (v[i].pos.y / v[i].pos.w - e->ay) * (e->ky - 1.f);
+        for (int u = 0; u < 3; u++) for (int c = 0; c < 2; c++) v[i].uv[u][c] += e->gx[u][c] * dx + e->gy[u][c] * dy;
+    }
 }
 static void job_raster(int id, int n) {
     for (size_t i = 0; i < ntris; i++) raster(&tris[3 * i], &tris[3 * i + 1], &tris[3 * i + 2], id, n);

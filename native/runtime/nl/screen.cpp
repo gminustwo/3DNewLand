@@ -261,12 +261,20 @@ constexpr uint32_t kMenuTextures[] = {
     0xca1f3915, 0xafe5f24b, 0x6eda0dd8,                                                   // dialog windows
     0xc092a841, 0xe581d045,                                                               // the file select's backdrop
 };
+// The title's controls guide (its circle pad, B and L buttons, the wireless icon): as the curtain opens, the touch screen
+// draws the file select's buttons, unseen, under it for three frames, and they were taken for the file select (the
+// guide dimmed over the title for a tenth of a second, 2026-12-05). A frame with two of them is not a menu.
+constexpr uint32_t kTitleGuide[] = {0xffb245fa, 0xaf0b94e4, 0xebe9c903, 0xdeba7f8d};
 }
 extern "C" int nl_overlay_wanted(void) {
     static int force = -2;
     if (force == -2) { const char* e = std::getenv("PWR_NL_OVERLAY"); force = e ? std::atoi(e) : -1; }
     if (force >= 0) return force;
     std::lock_guard<std::mutex> g(keys_lock);
+    int guide = 0;
+    for (int i = 0; i < frame_key_count; i++)
+        for (uint32_t k : kTitleGuide) guide += frame_keys[i] == k;
+    if (guide >= 2) return 0;
     for (int i = 0; i < frame_key_count; i++)
         for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return 1;
     return 0;

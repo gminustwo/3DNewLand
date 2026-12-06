@@ -141,31 +141,47 @@ static float cf_distance(const V4 *a, const V4 *b) {
     return s;
 }
 /* the draws of frame N matched with those of N-1: the same key, near the same place in the order (32 back, 64 ahead),
-   each of N-1's once; among several alike (two birds, two eyes), the one whose uniforms are nearest (the first ahead
-   was taken before: alike draws in another order were blended into each other) */
+   each of N-1's once; among several alike (two birds, two eyes), the nearest uniforms pair first, over the whole frame
+   (the first ahead was taken before: alike draws in another order were blended into each other; then each draw in
+   order took the nearest left: a bird the game drew again after skipping it (beside its 3DS view, the title's) took
+   the other bird's place in N-1 when it came first, and was drawn between the two, 2026-12-05) */
+typedef struct { int i, k; float d; } FiCand;
+static int cand_order(const void *x, const void *y) {
+    const FiCand *a = x, *b = y;
+    return a->d < b->d ? -1 : a->d > b->d ? 1 : a->i != b->i ? a->i - b->i : a->k - b->k;
+}
 static void match_frames(FiFrame *n, const FiFrame *p) {
     if (n->capm < n->ndraw) { int *m = realloc(n->match, (size_t)n->ndraw * sizeof *m); if (!m) { n->ndraw = 0; return; } n->match = m; n->capm = n->ndraw; }
     static unsigned char *used; static int capu;
-    if (p && capu < p->ndraw) {
+    static FiCand *cand; static size_t capc;
+    for (int i = 0; i < n->ndraw; i++) n->match[i] = -1;
+    if (!p) return;
+    if (capu < p->ndraw) {
         unsigned char *u = realloc(used, (size_t)p->ndraw);
-        if (!u) { for (int i = 0; i < n->ndraw; i++) n->match[i] = -1; return; }
+        if (!u) return;
         used = u; capu = p->ndraw;
     }
-    if (p) memset(used, 0, (size_t)p->ndraw);
+    memset(used, 0, (size_t)p->ndraw);
+    size_t nc = 0;
     int j = 0;
-    for (int i = 0; i < n->ndraw; i++) {
-        n->match[i] = -1;
-        if (!p) continue;
+    for (int i = 0; i < n->ndraw; i++) {   /* each draw's candidates (the window follows the nearest's place) */
         int best = -1; float best_d = 0.f;
         for (int k = j > 32 ? j - 32 : 0; k < p->ndraw && k < j + 64; k++) {
-            if (used[k] || memcmp(n->draws[i].key, p->draws[k].key, sizeof n->draws[i].key)) continue;
+            if (memcmp(n->draws[i].key, p->draws[k].key, sizeof n->draws[i].key)) continue;
             const float d = cf_distance(n->draws[i].cf, p->draws[k].cf);
+            if (nc == capc) {
+                size_t cap = capc ? capc * 2 : 4096;
+                FiCand *c = realloc(cand, cap * sizeof *c); if (!c) return;
+                cand = c; capc = cap;
+            }
+            cand[nc++] = (FiCand){ i, k, d };
             if (best < 0 || d < best_d) { best = k; best_d = d; if (d == 0.f) break; }
         }
-        if (best < 0) continue;
-        n->match[i] = best; used[best] = 1;
         if (best >= j) j = best + 1;
     }
+    qsort(cand, nc, sizeof *cand, cand_order);
+    for (size_t c = 0; c < nc; c++)
+        if (n->match[cand[c].i] < 0 && !used[cand[c].k]) { n->match[cand[c].i] = cand[c].k; used[cand[c].k] = 1; }
     if (p) {   /* the same draws with the same uniforms: the frame before drawn again (fi_stats) */
         int same = n->ndraw == p->ndraw && n->ndraw > 0;
         for (int i = 0; same && i < n->ndraw; i++)
@@ -264,11 +280,17 @@ void fi_draw_pre(void) {
                 if (hist) { counts[r1]++; if (++seen % 2000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
             }
         }
-        /* a jump keeps the run as in N when most of its changed vectors jump (a camera cut, a teleport: everything; a
-           counter alone: its run of one); a few among many (one row of each of a skeleton's bones as it walks, at the
-           game's 30 frames a second) are blended with the rest: kept, they held Mario's whole skeleton at 30 Hz while
-           the camera following him moved at 120, and he jittered back and forth on the world map (2026-12-05) */
-        const int jump = broken || jumps * 2 > r1 - r0;
+        /* a jump keeps the run as in N. In the world (depth-tested draws) when most of its changed vectors jump (a camera
+           cut, a teleport: everything; a counter alone: its run of one); a few among many (one row of each of a
+           skeleton's bones as it walks, at the game's 30 frames a second) are blended with the rest: kept, they held
+           Mario's whole skeleton at 30 Hz while the camera following him moved at 120, and he jittered back and forth on
+           the world map (2026-12-05). In 2D (no depth test) any jump: the interface's text is glyphs placed by vectors
+           that change whole with a character (the world map's star medal slots: a ring to a medal, blended, was an
+           empty slot for three pictures) */
+        extern uint32_t pica_regs[];
+        const int jump = broken || ((pica_regs[0x107] & 1) ? jumps * 2 > r1 - r0 : jumps > 0);
+        {   static int rl = -1, n; if (rl < 0) rl = getenv("PWR_FI_RUNLOG") != NULL;   /* PWR_FI_RUNLOG=1 (with PWR_FI_TRACE): the runs with a jump */
+            if (rl && jumps && fi_trace(&n, 3000)) fprintf(stderr, "fi run: draw %d c%d-%d: %d changed, %d jump, depth %d, kept %d\n", i, r0, r1 - 1, r1 - r0, jumps, (int)(pica_regs[0x107] & 1), jump); }
         if (jump) jumped += r1 - r0;
         else for (int r = r0; r < r1; r++) {
             const float *x = &a[r].x, *y = &b[r].x; float *o = &pica_vs_cf[r].x;
