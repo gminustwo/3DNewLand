@@ -256,6 +256,7 @@ static uint32_t to_f24(float f) {
 typedef struct { uint16_t id; uint8_t mask; uint32_t value; } RecWrite;
 static RecWrite *rec_cur, *rec_ready;
 static size_t rec_n, rec_cap, rec_ready_n, rec_ready_cap;
+static unsigned rec_ready_gen;   /* the touch screen's frames kept so far (hud_replay looks at each once) */
 static int rec_on, rec_draws, rec_ready_draws;
 static uint32_t rec_base_rows, rec_ready_base_rows;   /* the touch screen's first line in the buffer (80) */
 static uint32_t top_fb[5], top_fb_ok;                  /* the top screen's 0x116, 0x117, 0x11C, 0x11D, 0x11E at its last draw */
@@ -480,7 +481,9 @@ static void hud_run(int classify) {
         if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
         if (id == 0x22E || id == 0x22F) {
             hud_draw++;
-            if (!classify && hud_draw < HUD_MAX_DRAWS && hud_group[hud_draw] != HUD_NONE) {   /* its group's place */
+            /* (a draw in no group is not started: nothing of it shaded) */
+            if (!classify && (hud_draw >= HUD_MAX_DRAWS || hud_group[hud_draw] == HUD_NONE)) continue;
+            if (!classify) {   /* its group's place */
                 const float *t = hud_place[(int)hud_group[hud_draw]];
                 ov_sx = t[0]; ov_sy = t[1]; ov_x0 = t[2]; ov_y0 = t[3];
             }
@@ -507,9 +510,17 @@ static int hud_replay(void) {
     pica_state_save(&saved);
     overlay_replaying = 1;
     ov_sx = ov_sy = 1.f; ov_x0 = ov_y0 = 0.f;
-    memset(hud_boxed, 0, sizeof hud_boxed);
-    hud_classify = 1; hud_run(1); hud_classify = 0;
-    const int n = hud_draw + 1 < HUD_MAX_DRAWS ? hud_draw + 1 : HUD_MAX_DRAWS;
+    /* the looking pass once for each of the touch screen's frames (not again for frame interpolation's pictures of it:
+       twice for each of those it took 0.4-0.7 ms of the GX thread's time a picture, and some came late) */
+    static unsigned looked_gen = ~0u; static int looked_n;
+    const int look = looked_gen != rec_ready_gen;
+    if (look) {
+        memset(hud_boxed, 0, sizeof hud_boxed);
+        hud_classify = 1; hud_run(1); hud_classify = 0;
+        looked_n = hud_draw + 1 < HUD_MAX_DRAWS ? hud_draw + 1 : HUD_MAX_DRAWS;
+        looked_gen = rec_ready_gen;
+    }
+    const int n = looked_n;
     float gb[HUD_GROUPS][4];
     for (int g = 0; g < HUD_GROUPS; g++) { gb[g][0] = gb[g][2] = 1e9f; gb[g][1] = gb[g][3] = -1e9f; }
     for (int i = 0; i < n; i++) {
@@ -555,7 +566,7 @@ static int hud_replay(void) {
             fputc('\n', stderr);
         }
     }
-    {   /* the state the looking pass left undone, then the groups drawn */
+    if (look) {   /* the state the looking pass left undone, then the groups drawn */
         SRd r = { saved.p, saved.n, 0, 0 };
         pica_state_load(&r);
     }
@@ -603,7 +614,7 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
     } else {   /* the touch screen: its writes since the last top transfer are its frame */
         if (rec_on && rec_draws) {
             RecWrite *t = rec_ready; size_t tc = rec_ready_cap;
-            rec_ready = rec_cur; rec_ready_cap = rec_cap; rec_ready_n = rec_n; rec_ready_draws = rec_draws;
+            rec_ready = rec_cur; rec_ready_cap = rec_cap; rec_ready_n = rec_n; rec_ready_draws = rec_draws; rec_ready_gen++;
             rec_cur = t; rec_cap = tc;
             rec_ready_base_rows = top_fb_ok ? (in - pa_to_va((top_fb[3] & 0x0fffffffu) << 3)) / (240u * 4u) : 80u;
             if (rec_ready_base_rows > 400) rec_ready_base_rows = 80;
