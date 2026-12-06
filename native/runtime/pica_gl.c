@@ -1671,7 +1671,12 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 ui_draw = ui_kind == 1;
                 if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy); }
+                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy);
+                                                 pica_world_lens(g, msx, msy, &mox, &moy); }
+                    else if (au > 1.6f) {   /* the 3DS's camera where the world is zoomed instead (a world map's): as its world */
+                        float wx, wy, ux, uy; nl_world_scale(&wx, &wy); nl_ui_scale(&ux, &uy);
+                        if (wx > ux * 1.001f) { msx = wx; msy = wy; nl_world_shift(&mox, &moy); }
+                    }
                 }
             }
         }

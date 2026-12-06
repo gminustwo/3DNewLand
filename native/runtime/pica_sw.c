@@ -1218,6 +1218,20 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             return 2;
         }
     }
+    /* In perspective, the interface is drawn through the layouts' camera, whose projection their shaders keep in c0-c3
+       (turned: c0 (0, 0, cot, 0), c3 (its distance, -1, 0, 0): w about 290). The effects' particles, drawn at one depth
+       without depth test too, have the world's camera there: one taken for the interface was placed as a piece of the HUD
+       and joined its groups (2026-12-06, the user's clip: as Mario jumped into a course, the world map's sparkle and rings
+       pulled "W1-1" and the lives in to the 3DS's edges and out again, frame by frame). They are drawn as the world. */
+    static int any_camera = -1;   /* PWR_NL_UI_ANYCAM=1: as before (a test) */
+    if (any_camera < 0) any_camera = getenv("PWR_NL_UI_ANYCAM") != NULL;
+    if (w0 > 1.5f && !any_camera) {
+        const V4 *c0 = &pica_vs_cf[0], *c3 = &pica_vs_cf[3];
+        if (!(c0->x == 0.f && c0->y == 0.f && c0->z > 0.f && c0->w == 0.f && c3->y == -1.f && c3->z == 0.f && c3->w == 0.f)) {
+            if (told) fprintf(stderr, "uidbg: not the interface (no layout camera), x %.3f..%.3f y %.3f..%.3f w %.1f\n", x0, x1, y0, y1, w0);
+            return 0;
+        }
+    }
     float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
     {   /* its group's middle (last frame's groups), and its box for this frame's (not the pictures frame interpolation
            makes: the game's own frames) */

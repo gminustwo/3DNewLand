@@ -2451,7 +2451,22 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 ui_draw = ui_kind == 1;
                 if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy); }
+                    {   /* PWR_NL_PROJLOG=1 (a test): these draws by the projection found, each second */
+                        static int pl = -1; static unsigned none, native, wide; static double last;
+                        if (pl < 0) pl = getenv("PWR_NL_PROJLOG") != NULL;
+                        if (pl) {
+                            if (au == 0.f) none++; else if (au > 1.7f) wide++; else native++;
+                            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+                            if (now - last > 1.) { last = now; fprintf(stderr, "projlog: no depth: %u none, %u the 3DS's, %u widened\n", none, native, wide); none = native = wide = 0; }
+                        }
+                    }
+                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy);
+                                                 pica_world_lens(g, msx, msy, &mox, &moy); }
+                    else if (au > 1.6f) {   /* the 3DS's camera where the world is zoomed instead (a world map's): as its world,
+                                               the sparkle and rings as Mario jumps into a course with the rest */
+                        float wx, wy, ux, uy; nl_world_scale(&wx, &wy); nl_ui_scale(&ux, &uy);
+                        if (wx > ux * 1.001f) { msx = wx; msy = wy; nl_world_shift(&mox, &moy); }
+                    }
                 }
             }
         }
