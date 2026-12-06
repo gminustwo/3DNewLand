@@ -90,8 +90,8 @@ The settings menu (F1, Back + Start) has these tabs:
   120, 144), V-Sync, the FPS counter, the menu's size.
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
   menus drawn over the game and how much the game behind them is darkened.
-- **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stands
-  still).
+- **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stays at
+  its full time and never runs down).
 - **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that
   downloads Henriko Magnifico's SM3DL 4K pack (175 MB) into that folder, and the dumping of the
   game's textures.

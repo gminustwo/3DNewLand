@@ -1035,16 +1035,27 @@ static void job_shade(int id, int n) {
    turned for the top screen ((0, cot, 0, 0), (-cot / aspect, 0, 0, 0), then (0, 0, -1, 0) two rows on), found where they
    were last (c86 in the course's shaders); 0 when the draw has none. nl/camera_fov.cpp widens the world's camera to the
    view: such a draw is squeezed only by what its projection lacks. */
+/* A shake of the camera shifts its projection a little (the rows' z: (0, cot, s, 0); Super Mario 3D Land's ground pound
+   landing, 12 frames): such a projection was not found, so the world went unscaled for its shake, as wide as the widened
+   camera (the camera seemed to jump far back: 2026-12-06, the user's clip). */
+static float world_lens_x, world_lens_y;   /* the projection last found: its shift (down the screen, across) */
 float pica_world_aspect(void) {
     static int last = 86;
     for (int pass = 0; pass < 2; pass++)
         for (int k = pass ? 0 : last; k + 3 < 96; k++) {
             const V4 *a = &pica_vs_cf[k], *b = &pica_vs_cf[k + 1], *d = &pica_vs_cf[k + 3];
-            if (a->x == 0.f && a->y > 0.f && a->z == 0.f && a->w == 0.f && b->x < 0.f && b->y == 0.f && b->z == 0.f && b->w == 0.f &&
-                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; return a->y / -b->x; }
+            if (a->x == 0.f && a->y > 0.f && fabsf(a->z) < .25f && a->w == 0.f && b->x < 0.f && b->y == 0.f && fabsf(b->z) < .25f && b->w == 0.f &&
+                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; world_lens_x = a->z; world_lens_y = b->z; return a->y / -b->x; }
             if (!pass) break;
         }
     return 0.f;
+}
+/* The shake is a fraction of the game's own frame: scaled back by G with the rest (msx, msy: their last values), it was G
+   times as strong down the screen and G^2 across; the offsets (times w, w = -z) keep it at the game's own. */
+void pica_world_lens(float g, float msx, float msy, float *mox, float *moy) {
+    if (!(g > 1.f)) return;
+    *mox += msx * (1.f - 1.f / g) * world_lens_x;
+    *moy += msy * (1.f - 1.f / (g * g)) * world_lens_y;
 }
 int pica_top_ui(void) {
     extern int pica_overlay_replaying(void);
@@ -1127,8 +1138,16 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
     nl_ui_edges(&ex, &ey);
     /* PWR_NL_UIDBG=<n>[,<count>]: the boxes of <count> (400) interface draws after the first n */
     static long dbg = -2, seen, dbg_n = 400;
-    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; if (e && strchr(e, ',')) dbg_n = atol(strchr(e, ',') + 1); }
-    const int told = dbg >= 0 && seen++ >= dbg && seen <= dbg + dbg_n;
+    static double dbg_from, dbg_t0;   /* PWR_NL_UIDBG_FROM=<s>: counted from then (seconds after the first 2D draw) */
+    if (dbg == -2) { const char *e = getenv("PWR_NL_UIDBG"); dbg = e ? atol(e) : -1; if (e && strchr(e, ',')) dbg_n = atol(strchr(e, ',') + 1);
+                     e = getenv("PWR_NL_UIDBG_FROM"); dbg_from = e ? atof(e) : 0;
+                     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); dbg_t0 = (double)ts.tv_sec + ts.tv_nsec * 1e-9; }
+    int told = 0;
+    if (dbg >= 0) {
+        int on = 1;
+        if (dbg_from > 0) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); on = (double)ts.tv_sec + ts.tv_nsec * 1e-9 - dbg_t0 >= dbg_from; }
+        if (on) told = seen++ >= dbg && seen <= dbg + dbg_n;
+    }
     /* Across the whole screen, or down all of it: the screen's panels (2026-12-05: the title's curtain and the course's
        yellow card, the file select's backdrop, the world map's bottom bar, fades and wipes). Laid out for the 3DS's screen
        alone, each reaches the whole view (panel_axis), and a repeating pattern goes on beyond the 3DS's screen at its own
@@ -1199,6 +1218,20 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             return 2;
         }
     }
+    /* In perspective, the interface is drawn through the layouts' camera, whose projection their shaders keep in c0-c3
+       (turned: c0 (0, 0, cot, 0), c3 (its distance, -1, 0, 0): w about 290). The effects' particles, drawn at one depth
+       without depth test too, have the world's camera there: one taken for the interface was placed as a piece of the HUD
+       and joined its groups (2026-12-06, the user's clip: as Mario jumped into a course, the world map's sparkle and rings
+       pulled "W1-1" and the lives in to the 3DS's edges and out again, frame by frame). They are drawn as the world. */
+    static int any_camera = -1;   /* PWR_NL_UI_ANYCAM=1: as before (a test) */
+    if (any_camera < 0) any_camera = getenv("PWR_NL_UI_ANYCAM") != NULL;
+    if (w0 > 1.5f && !any_camera) {
+        const V4 *c0 = &pica_vs_cf[0], *c3 = &pica_vs_cf[3];
+        if (!(c0->x == 0.f && c0->y == 0.f && c0->z > 0.f && c0->w == 0.f && c3->y == -1.f && c3->z == 0.f && c3->w == 0.f)) {
+            if (told) fprintf(stderr, "uidbg: not the interface (no layout camera), x %.3f..%.3f y %.3f..%.3f w %.1f\n", x0, x1, y0, y1, w0);
+            return 0;
+        }
+    }
     float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
     {   /* its group's middle (last frame's groups), and its box for this frame's (not the pictures frame interpolation
            makes: the game's own frames) */
@@ -1213,7 +1246,18 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
     *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
-    if (told) fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x)\n", x0, x1, y0, y1, w0, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3);
+    if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void);
+                fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
+                        x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
+                static uint64_t uni_seen[16]; static int uni_n;   /* PWR_NL_UIDBG_UNI=1: each shader's float uniforms, once */
+                const uint64_t key = pica_vsgen_key(); int known = 0;
+                for (int i = 0; i < uni_n; i++) known |= uni_seen[i] == key;
+                if (!known && uni_n < 16 && getenv("PWR_NL_UIDBG_UNI")) {
+                    uni_seen[uni_n++] = key;
+                    fprintf(stderr, "uidbg: shader %016llx uniforms:", (unsigned long long)key);
+                    for (int i = 0; i < 96; i++) fprintf(stderr, " c%d(%g %g %g %g)", i, pica_vs_cf[i].x, pica_vs_cf[i].y, pica_vs_cf[i].z, pica_vs_cf[i].w);
+                    fprintf(stderr, " bool %04x int0 %08x\n", R(0x2B0) & 0xffff, R(0x2B1));
+                } }
     return 1;
 }
 /* pica_vk.c / pica_gl.c: a panel's vertices as they are sent, its pattern's texture coordinates extended (each moved as

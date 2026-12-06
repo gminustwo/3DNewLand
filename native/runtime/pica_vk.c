@@ -2412,15 +2412,16 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             }
             if (depth && !shadow) {
                 nl_world_scale(&msx, &msy);
+                float lens_g = 0.f;   /* (its shake kept at the game's own: pica_world_lens, after the scale) */
                 {   /* the game's camera made G times wider (nl/camera_fov.cpp, G its aspect over the 3DS's): back to its framing */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { msx *= g; msy *= g * g; }
+                    if (au > 1.7f && au < 8.f) { msx *= g; msy *= g * g; lens_g = g; }
                     {   /* PWR_NL_PROJLOG=1 (a test): world draws by the projection found, each half second */
                         static int pl = -1; static unsigned none, native, wide; static double last; static int told;
                         if (pl < 0) pl = getenv("PWR_NL_PROJLOG") != NULL;
                         if (pl) {
                             if (au == 0.f) { none++;
-                                if (told < 12) { told++; fprintf(stderr, "projlog: none, shader %x, c84-c91:", R(0x2BA) & 0xffff);
+                                if (told < 40 && none <= 2) { told++; fprintf(stderr, "projlog: none, shader %x, c84-c91:", R(0x2BA) & 0xffff);
                                     for (int k = 84; k < 92; k++) fprintf(stderr, " (%g %g %g %g)", pica_vs_cf[k].x, pica_vs_cf[k].y, pica_vs_cf[k].z, pica_vs_cf[k].w); fputc('\n', stderr); } }
                             else if (au > 1.7f) wide++; else native++;
                             struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
@@ -2442,6 +2443,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 }
                 nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
+                pica_world_lens(lens_g, msx, msy, &mox, &moy);
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
@@ -2449,7 +2451,22 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 ui_draw = ui_kind == 1;
                 if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy); }
+                    {   /* PWR_NL_PROJLOG=1 (a test): these draws by the projection found, each second */
+                        static int pl = -1; static unsigned none, native, wide; static double last;
+                        if (pl < 0) pl = getenv("PWR_NL_PROJLOG") != NULL;
+                        if (pl) {
+                            if (au == 0.f) none++; else if (au > 1.7f) wide++; else native++;
+                            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); const double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+                            if (now - last > 1.) { last = now; fprintf(stderr, "projlog: no depth: %u none, %u the 3DS's, %u widened\n", none, native, wide); none = native = wide = 0; }
+                        }
+                    }
+                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy);
+                                                 pica_world_lens(g, msx, msy, &mox, &moy); }
+                    else if (au > 1.6f) {   /* the 3DS's camera where the world is zoomed instead (a world map's): as its world,
+                                               the sparkle and rings as Mario jumps into a course with the rest */
+                        float wx, wy, ux, uy; nl_world_scale(&wx, &wy); nl_ui_scale(&ux, &uy);
+                        if (wx > ux * 1.001f) { msx = wx; msy = wy; nl_world_shift(&mox, &moy); }
+                    }
                 }
             }
         }
