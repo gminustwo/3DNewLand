@@ -503,8 +503,8 @@ extern "C" void nl_discord_tick(void) {
         if (!started || wanted.launcher || AreaOf(wanted.scenario) < 0) return;
     }
     // the Metroids left, as the touch screen's bar counts them (compositor.cpp): the total less those defeated
-    const float killed = nl_item(0x7086BC, "ITEM_METROID_COUNT");
-    const float total = nl_item(0x7086C0, "ITEM_METROID_TOTAL_COUNT");
+    const float killed = nl_game_item(0x7086BC, "ITEM_METROID_COUNT");
+    const float total = nl_game_item(0x7086C0, "ITEM_METROID_TOTAL_COUNT");
     const int left = killed >= 0.f && total > 0.f ? std::max(0, static_cast<int>(total - killed)) : -1;
     std::scoped_lock hold{lock};
     if (left != wanted.metroids_left) {
