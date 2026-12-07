@@ -587,7 +587,7 @@ extern "C" void nl_cheats_frame(double now) {
 // key is this game's): its value (1 for a beam she has, a count for missiles), 0 when she has none, -1 when that cannot
 // be told (out of play, another version of the game). Main thread, as the cheats. The key as the North American game
 // has it (the running release's: release.h).
-extern "C" float nl_item(uint32_t usa_key, const char* name) {
+extern "C" float nl_game_item(uint32_t usa_key, const char* name) {
     const u32 key = Rel(usa_key);
     const u32 key_name = Valid(key) ? rd32(key) : 0;
     const u32 text = Valid(key_name + 0x14) ? rd32(key_name) : 0;
@@ -612,7 +612,7 @@ extern "C" float nl_item(uint32_t usa_key, const char* name) {
 // at +0x9C to the gun in use (Ice 0x6CBCD0, Grapple 0x6CE498, the usual beam one of several: below); it keeps it in
 // Morph Ball. Returns 0, 1 or 2 (the HUD's beam slots); -2 while another gun is in use (R held: the
 // missiles), which the caller takes as no change; -1 when it cannot be told (out of play, another version of the game).
-// *morph: 1 in Morph Ball, 0 out of it, -1 when it cannot be told. Main thread, as nl_item.
+// *morph: 1 in Morph Ball, 0 out of it, -1 when it cannot be told. Main thread, as nl_game_item.
 extern "C" int nl_samus_beam(int* morph) {
     return -1;   // Samus Returns only (its addresses): off in 3DNewLand until replaced
 
@@ -669,7 +669,7 @@ extern "C" int nl_samus_beam(int* morph) {
 // +0x134 MetroidRadarWhite (Icon_Metroid_Highlight), +0x140 MetroidFlare (Flare_01), each a display object with its
 // color, RGBA floats, at +0x70 (0x1CA2E8 sets it). Found on the heap on a worker once (a scan takes some 30 ms), kept
 // while its vtable stays. rgba: those four colors, in that order. Returns 1 when they are read, 0 when not (yet).
-// Main thread, as nl_item.
+// Main thread, as nl_game_item.
 namespace {
 struct RadarScan {
     std::atomic<int> state{0};   // 0 idle, 1 scanning, 2 done (found holds the result)

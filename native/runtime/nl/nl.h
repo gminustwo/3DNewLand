@@ -206,7 +206,7 @@ int  nl_station_map(void);              /* a Teleport Station's area map shows, 
 
 /* ---- cheats (cheats.cpp; the emulator-based build's ApplyNlRefills) ---- */
 void nl_cheats_frame(double now);   /* each VBlank: the extras' patches follow the settings, refills, setter calls queued */
-float nl_item(uint32_t key, const char *name);   /* cheats.cpp: Samus's item by key global (the North American game's
+float nl_game_item(uint32_t key, const char *name);   /* cheats.cpp: Samus's item by key global (the North American game's
                                                       address) and name; -1: cannot tell */
 int nl_metroid_radar(float rgba[4][4]);   /* cheats.cpp: the Metroid radar sprites' colors (base, color, highlight, flare); 0: not found yet */
 int nl_samus_beam(int *morph);   /* cheats.cpp: her beam (0 usual, 1 Ice, 2 Grapple; -2 another gun in use, -1 cannot tell) and Morph Ball (1/0/-1) */
