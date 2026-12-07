@@ -401,7 +401,7 @@ enum { HUD_NONE = -1, HUD_RING, HUD_NAME, HUD_MEDALS, HUD_LIVES, HUD_GROUPS };
 #define HUD_MAX_DRAWS 256
 static int hud_classify, hud_placing, hud_draw;   /* the passes; the draw being replayed (its index) */
 static float hud_box[HUD_MAX_DRAWS][4]; static signed char hud_group[HUD_MAX_DRAWS]; static int hud_boxed[HUD_MAX_DRAWS];
-static uint32_t hud_tex[HUD_MAX_DRAWS], hud_cb[HUD_MAX_DRAWS];   /* (PWR_NL_HUDLOG=2: each draw's texture, 0x085, and color buffer as
+static uint32_t hud_tex[HUD_MAX_DRAWS], hud_cb[HUD_MAX_DRAWS], hud_dim[HUD_MAX_DRAWS], hud_fmt[HUD_MAX_DRAWS];   /* (PWR_NL_HUDLOG=2: each draw's texture, 0x085, and color buffer as
                                                                     its lists set it, 0x11D) */
 static float hud_place[HUD_GROUPS][4];   /* each group's scale (across, along) and offset (x0, y0), as ov_sx, ov_sy, ov_x0, ov_y0 */
 static int hud_shown;   /* the game's last frame had it (frame interpolation's pictures do as it did: pica_overlay_hud_shown) */
@@ -526,7 +526,7 @@ static void hud_run(int classify) {
         if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
         if (id == 0x22E || id == 0x22F) {
             hud_draw++;
-            if (classify && hud_draw < HUD_MAX_DRAWS) { hud_tex[hud_draw] = regs[0x085]; hud_cb[hud_draw] = L11D; }
+            if (classify && hud_draw < HUD_MAX_DRAWS) { hud_tex[hud_draw] = regs[0x085]; hud_cb[hud_draw] = L11D; hud_dim[hud_draw] = regs[0x082]; hud_fmt[hud_draw] = regs[0x08E] & 15; }
             /* (a draw in no group is not started: nothing of it shaded) */
             if (!classify && (hud_draw >= HUD_MAX_DRAWS || hud_group[hud_draw] == HUD_NONE)) continue;
             if (!classify) {   /* its group's place */
@@ -596,8 +596,8 @@ static int hud_replay(void) {
         static int hl3 = -1; if (hl3 < 0) { const char *e = getenv("PWR_NL_HUDLOG"); hl3 = e && atoi(e) == 3; }
         if (hl3 && look) {   /* PWR_NL_HUDLOG=3: the draws with a VRAM texture (the stocked item's quad), every touch frame */
             for (int i = 0; i < n; i++) if ((hud_tex[i] << 3) >= 0x18000000u && (hud_tex[i] << 3) < 0x18600000u)
-                fprintf(stderr, "hud item: touch frame %u draw %d %s x %.3f..%.3f y %.3f..%.3f tex %08x\n", rec_ready_gen, i, hud_boxed[i] ? "box" : "no box",
-                        hud_box[i][0], hud_box[i][1], hud_box[i][2], hud_box[i][3], hud_tex[i] << 3);
+                fprintf(stderr, "hud item: touch frame %u draw %d %s x %.3f..%.3f y %.3f..%.3f tex %08x dim %08x fmt %u\n", rec_ready_gen, i, hud_boxed[i] ? "box" : "no box",
+                        hud_box[i][0], hud_box[i][1], hud_box[i][2], hud_box[i][3], hud_tex[i] << 3, hud_dim[i], hud_fmt[i]);
         }
         if (hl && look && nlogs < 200) {
             char cur[HUD_MAX_DRAWS + 1]; int k = 0;
@@ -632,7 +632,8 @@ static int hud_replay(void) {
         }
         for (int i = 0; i < n; i++) if (hud_group[i] != HUD_NONE && !(hud_place[(int)hud_group[i]][0] > 0.f)) hud_group[i] = HUD_NONE;
         static int told = -1; if (told < 0) told = getenv("PWR_NL_HUDLOG") != NULL ? 0 : 99;   /* PWR_NL_HUDLOG=1 (a test) */
-        if (told < 8) {
+        static int every = -1; if (every < 0) { const char *e = getenv("PWR_NL_HUDLOG"); every = e && atoi(e) == 4; }   /* =4: each touch frame */
+        if (told < 8 || (every && look)) {
             told++;
             fprintf(stderr, "hud: timer x %.3f..%.3f y %.3f..%.3f; %d draws;", tb[0], tb[1], tb[2], tb[3], n);
             static const char *const name[HUD_GROUPS] = { "ring", "name", "medals", "lives" };

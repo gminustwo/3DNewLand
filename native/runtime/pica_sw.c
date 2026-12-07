@@ -1394,12 +1394,13 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
     }
     if (dd_hit && shaded && getenv("PWR_DRAWDBG_BOX")) {   /* one line per draw: screen box (x/w, y/w) of the shaded vertices */
         left--;
-        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, w0 = 1e30f, w1 = -1e30f; int fin = 0;
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, w0 = 1e30f, w1 = -1e30f, z0 = 1e30f, z1 = -1e30f; int fin = 0;
         for (uint32_t i = 0; i < n; i++) { Vtx *v = &vcache[idx[i]]; if (!(fabsf(v->pos.w) > 1e-6f)) continue;
-            float sx = v->pos.x / v->pos.w, sy = v->pos.y / v->pos.w; fin++;
+            float sx = v->pos.x / v->pos.w, sy = v->pos.y / v->pos.w, sz = v->pos.z / v->pos.w; fin++;
+            if (sz < z0) z0 = sz; if (sz > z1) z1 = sz;
             if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy < y0) y0 = sy; if (sy > y1) y1 = sy; if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w; }
-        fprintf(stderr, "box: tgt=%08x entry=%x n=%u tex0=%08x box=[%.2f %.2f]-[%.2f %.2f] w=[%.1f %.1f] blend=%x depth=%x\n", cbuf, R(0x2BA) & 0xffff, n,
-                pa_to_va(R(0x085) << 3), x0, y0, x1, y1, w0, w1, R(0x100), R(0x107));
+        fprintf(stderr, "box: tgt=%08x entry=%x n=%u tex0=%08x box=[%.2f %.2f]-[%.2f %.2f] w=[%.1f %.1f] blend=%x depth=%x z/w=[%.6f %.6f] map %x scale %g offset %g dfmt %x\n", cbuf, R(0x2BA) & 0xffff, n,
+                pa_to_va(R(0x085) << 3), x0, y0, x1, y1, w0, w1, R(0x100), R(0x107), z0, z1, R(0x06D), f24(R(0x04D)), f24(R(0x04E)), R(0x116));
         (void)fin;
         if (getenv("PWR_DRAWDBG_UNI")) {   /* PWR_DRAWDBG_UNI=<first>,<last>: float uniforms c<first>..c<last> of this draw */
             int u0 = 0, u1 = 0; sscanf(getenv("PWR_DRAWDBG_UNI"), "%d,%d", &u0, &u1);
