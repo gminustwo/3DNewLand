@@ -1589,7 +1589,11 @@ void pica_sw_draw(int indexed) {
         idx[i] = slot;
         if (vstamp[slot] != draw_stamp) { vstamp[slot] = draw_stamp; vlist_index[nvlist] = v; vlist_slot[nvlist++] = slot; }
     }
-    if (pica_vk_enabled() && pica_vk_gpu_vs() && pica_vk_vs_ready() && !pica_top_ui() && !pica_overlay_replaying() && !ui_world_probe()) { draw_debug(n, topo, idx, 0); pica_vk_draw(NULL, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
+    /* (the touch screen's replays are shaded here for their boxes, pica.c pica_overlay_skip; the course HUD's placing pass
+       needs none, its groups placed by the viewport: on the GPU, as the rest. Shaded here for each picture it was ~1.5 ms
+       of a Steam Deck's GX thread a picture, 2026-12-07) */
+    extern int pica_hud_placing(void);
+    if (pica_vk_enabled() && pica_vk_gpu_vs() && pica_vk_vs_ready() && !pica_top_ui() && (!pica_overlay_replaying() || pica_hud_placing()) && !ui_world_probe()) { draw_debug(n, topo, idx, 0); pica_vk_draw(NULL, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
     if (nvlist < 128) job_shade(0, 1); else pool_run(job_shade);   /* waking the pool costs more than a small draw */
     draw_debug(n, topo, idx, 1);
     if (pica_vk_enabled()) { pica_vk_draw(vcache, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }

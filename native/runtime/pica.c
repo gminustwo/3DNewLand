@@ -406,6 +406,9 @@ static int overlay_card_drawing;   /* the cards are the port's own, never left o
 enum { HUD_NONE = -1, HUD_RING, HUD_NAME, HUD_MEDALS, HUD_LIVES, HUD_GROUPS };
 #define HUD_MAX_DRAWS 256
 static int hud_classify, hud_placing, hud_draw;   /* the passes; the draw being replayed (its index) */
+/* pica_sw.c: the placing pass's draws (each in a group, every vertex in front: hud_classify's boxes) need no shading on
+   the CPU */
+int pica_hud_placing(void) { return hud_placing && !overlay_card_drawing; }
 static float hud_box[HUD_MAX_DRAWS][4]; static signed char hud_group[HUD_MAX_DRAWS]; static int hud_boxed[HUD_MAX_DRAWS];
 static uint32_t hud_tex[HUD_MAX_DRAWS], hud_cb[HUD_MAX_DRAWS], hud_dim[HUD_MAX_DRAWS], hud_fmt[HUD_MAX_DRAWS];   /* (PWR_NL_HUDLOG=2: each draw's texture, 0x085, and color buffer as
                                                                     its lists set it, 0x11D) */
