@@ -258,6 +258,8 @@ static RecWrite *rec_cur, *rec_ready;
 static size_t rec_n, rec_cap, rec_ready_n, rec_ready_cap;
 static unsigned rec_ready_gen;   /* the touch screen's frames kept so far (hud_replay looks at each once) */
 static int rec_on, rec_draws, rec_ready_draws;
+static int touch_area; static uint32_t touch_used;   /* the touch screen's buffer copies (rec_draw): the area the frame being
+                                                       recorded copies into, bytes taken */
 static uint32_t rec_base_rows, rec_ready_base_rows;   /* the touch screen's first line in the buffer (80) */
 static uint32_t top_fb[5], top_fb_ok;                  /* the top screen's 0x116, 0x117, 0x11C, 0x11D, 0x11E at its last draw */
 static int last_was_bottom = 1;                        /* the last transfer was the touch screen's: the next top one is a left eye */
@@ -369,6 +371,8 @@ enum { HUD_NONE = -1, HUD_RING, HUD_NAME, HUD_MEDALS, HUD_LIVES, HUD_GROUPS };
 #define HUD_MAX_DRAWS 256
 static int hud_classify, hud_placing, hud_draw;   /* the passes; the draw being replayed (its index) */
 static float hud_box[HUD_MAX_DRAWS][4]; static signed char hud_group[HUD_MAX_DRAWS]; static int hud_boxed[HUD_MAX_DRAWS];
+static uint32_t hud_tex[HUD_MAX_DRAWS], hud_cb[HUD_MAX_DRAWS];   /* (PWR_NL_HUDLOG=2: each draw's texture, 0x085, and color buffer as
+                                                                    its lists set it, 0x11D) */
 static float hud_place[HUD_GROUPS][4];   /* each group's scale (across, along) and offset (x0, y0), as ov_sx, ov_sy, ov_x0, ov_y0 */
 static int hud_shown;   /* the game's last frame had it (frame interpolation's pictures do as it did: pica_overlay_hud_shown) */
 int pica_overlay_hud_shown(void) { return hud_shown; }
@@ -465,12 +469,14 @@ static void overlay_replay(void) {
    top, the name and the lives as far in from the sides as the timer. */
 static void hud_run(int classify) {
     static const uint16_t fbr[5] = { 0x116, 0x117, 0x11C, 0x11D, 0x11E };
+    uint32_t L11D = regs[0x11D];   /* (its lists' color buffer, for PWR_NL_HUDLOG=2) */
     for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
     uint32_t L041 = 0x45e000, L043 = 0x464000, L068 = 0, L065 = regs[0x065], L066 = regs[0x066], L067 = regs[0x067];
     hud_draw = -1;
     for (size_t i = 0; i < rec_ready_n; i++) {
         const RecWrite *w = &rec_ready[i];
         const uint32_t id = w->id, m = w->mask;
+        if (id == 0x11D) L11D = w->value;
         if (id >= 0x110 && id <= 0x11F) continue;
         const uint32_t M = (m & 1 ? 0xffu : 0) | (m & 2 ? 0xff00u : 0) | (m & 4 ? 0xff0000u : 0) | (m & 8 ? 0xff000000u : 0);
         if (id == 0x041) { L041 = (L041 & ~M) | (w->value & M); continue; }
@@ -481,6 +487,7 @@ static void hud_run(int classify) {
         if (id == 0x067) { L067 = (L067 & ~M) | (w->value & M); continue; }
         if (id == 0x22E || id == 0x22F) {
             hud_draw++;
+            if (classify && hud_draw < HUD_MAX_DRAWS) { hud_tex[hud_draw] = regs[0x085]; hud_cb[hud_draw] = L11D; }
             /* (a draw in no group is not started: nothing of it shaded) */
             if (!classify && (hud_draw >= HUD_MAX_DRAWS || hud_group[hud_draw] == HUD_NONE)) continue;
             if (!classify) {   /* its group's place */
@@ -493,6 +500,12 @@ static void hud_run(int classify) {
             write_reg(0x065, L065, 0xf);
             write_reg(0x066, overlay_reg(0x066, L066), 0xf);
             write_reg(0x067, overlay_reg(0x067, L067), 0xf);
+            /* drawn without the depth test and depth writes: the top screen's depth buffer holds the course behind them,
+               the touch screen's its own, cleared; the stocked item's quad, depth-tested as it bounced after a coin was
+               taken, failed against the course and left the ring empty for half a second each time (2026-12-06, the
+               user's clip at 9 s). (PWR_NL_HUD_DEPTH=1: as the lists set it) */
+            static int keep_depth = -1; if (keep_depth < 0) keep_depth = getenv("PWR_NL_HUD_DEPTH") != NULL;
+            if (!classify && !keep_depth) write_reg(0x107, regs[0x107] & ~0x1001u, 0xf);
         }
         write_reg(id, w->value, m);
     }
@@ -540,6 +553,32 @@ static int hud_replay(void) {
         }
     }
     for (int i = n; i < HUD_MAX_DRAWS; i++) hud_group[i] = HUD_NONE;
+    {   /* PWR_NL_HUDLOG=2: each touch-screen frame whose ring group differs from the one before, with every draw's box,
+           texture and color buffer; =3: the draws with a VRAM texture every frame (tests) */
+        static int hl = -1; if (hl < 0) { const char *e = getenv("PWR_NL_HUDLOG"); hl = e && atoi(e) == 2; }
+        static char last[HUD_MAX_DRAWS + 1]; static int nlogs;
+        static int hl3 = -1; if (hl3 < 0) { const char *e = getenv("PWR_NL_HUDLOG"); hl3 = e && atoi(e) == 3; }
+        if (hl3 && look) {   /* PWR_NL_HUDLOG=3: the draws with a VRAM texture (the stocked item's quad), every touch frame */
+            for (int i = 0; i < n; i++) if ((hud_tex[i] << 3) >= 0x18000000u && (hud_tex[i] << 3) < 0x18600000u)
+                fprintf(stderr, "hud item: touch frame %u draw %d %s x %.3f..%.3f y %.3f..%.3f tex %08x\n", rec_ready_gen, i, hud_boxed[i] ? "box" : "no box",
+                        hud_box[i][0], hud_box[i][1], hud_box[i][2], hud_box[i][3], hud_tex[i] << 3);
+        }
+        if (hl && look && nlogs < 200) {
+            char cur[HUD_MAX_DRAWS + 1]; int k = 0;
+            for (int i = 0; i < n; i++) cur[k++] = hud_group[i] == HUD_RING ? 'R' : hud_boxed[i] ? '.' : 'u';
+            cur[k] = 0;
+            if (strcmp(cur, last)) {
+                nlogs++;
+                fprintf(stderr, "hud frame %u: %s\n", rec_ready_gen, cur);
+                for (int i = 0; i < n; i++) {
+                    const float *b = hud_box[i];
+                    if (!hud_boxed[i]) { fprintf(stderr, "  draw %d: no box (a vertex at w <= 0, or none), tex %08x cb %08x\n", i, hud_tex[i] << 3, hud_cb[i] << 3); continue; }
+                    fprintf(stderr, "  draw %d: x %.3f..%.3f y %.3f..%.3f tex %08x cb %08x -> %s\n", i, b[0], b[1], b[2], b[3], hud_tex[i] << 3, hud_cb[i] << 3, hud_group[i] == HUD_RING ? "ring" : hud_group[i] == HUD_NONE ? "none" : "other");
+                }
+                strcpy(last, cur);
+            }
+        }
+    }
     {   /* each group's place: its scale (across the 240, along the 400) and offset (top-screen buffer pixels) */
         float ux = 1.f, uy = 1.f; nl_ui_scale(&ux, &uy);
         const float h = tb[1] - tb[0];
@@ -610,11 +649,13 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
         if (left_eye) { nl_overlay_menu_set(shown); hud_shown = hud; }
         last_was_bottom = 0;
         rec_on = 1; rec_n = 0; rec_draws = 0;   /* the touch screen's writes come next (after the right eye's, if any) */
+        touch_used = 0;
         sig_cur_n = 0;
     } else {   /* the touch screen: its writes since the last top transfer are its frame */
         if (rec_on && rec_draws) {
             RecWrite *t = rec_ready; size_t tc = rec_ready_cap;
             rec_ready = rec_cur; rec_ready_cap = rec_cap; rec_ready_n = rec_n; rec_ready_draws = rec_draws; rec_ready_gen++;
+            touch_area ^= 1; touch_used = 0;   /* (its copies stay with it: the next frame copies into the other area) */
             rec_cur = t; rec_cap = tc;
             rec_ready_base_rows = top_fb_ok ? (in - pa_to_va((top_fb[3] & 0x0fffffffu) << 3)) / (240u * 4u) : 80u;
             if (rec_ready_base_rows > 400) rec_ready_base_rows = 80;
@@ -637,6 +678,33 @@ void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim) {
     pthread_mutex_unlock(&P);
 }
 
+/* The touch screen's draws replayed a frame later (overlay_replay, hud_replay) read their vertices from copies taken as
+   its lists were recorded: the game writes its next frame's into the same buffers meanwhile (the stocked item's quad,
+   which bounces after a coin is taken, came out collapsed to a sliver in some frames, 2026-12-06). Each draw's recorded
+   writes point the buffer registers at the copy around it and put them back after. Two areas after frame
+   interpolation's copies (FI_VTX_PA): the frame being recorded and the one kept (rec_ready). */
+#define TOUCH_VTX_PA   (FI_VTX_PA + 3u * FI_VTX_AREA)
+#define TOUCH_VTX_AREA 0x20000u
+static void rec_draw(uint32_t id, uint32_t value, uint32_t mask) {
+    extern int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff);
+    uint32_t loff[12], ioff, used;
+    const uint32_t at = TOUCH_VTX_PA + (uint32_t)touch_area * TOUCH_VTX_AREA + touch_used;
+    static int off_ = -1; if (off_ < 0) off_ = getenv("PWR_NL_NO_TOUCH_COPY") != NULL;
+    if (off_ || touch_used >= TOUCH_VTX_AREA || !pica_buffers_copy(id == 0x22F, at, TOUCH_VTX_AREA - touch_used, &used, loff, &ioff)) {
+        rec_push(id, value, mask);
+        return;
+    }
+    touch_used += used;
+    const uint32_t b200 = regs[0x200], b227 = regs[0x227];
+    rec_push(0x200, (b200 & ~0x1fffffffu) | (at >> 3), 0xf);
+    if (id == 0x22F) rec_push(0x227, (b227 & 0xf0000000u) | ioff, 0xf);
+    for (int l = 0; l < 12; l++) if (loff[l] != (regs[0x203 + 3 * l] & 0x0fffffffu)) rec_push(0x203 + 3 * l, (regs[0x203 + 3 * l] & 0xf0000000u) | loff[l], 0xf);
+    rec_push(id, value, mask);
+    rec_push(0x200, b200, 0xf);
+    if (id == 0x22F) rec_push(0x227, b227, 0xf);
+    for (int l = 0; l < 12; l++) rec_push(0x203 + 3 * l, regs[0x203 + 3 * l], 0xf);
+}
 void pica_overlay_rec(uint32_t id, uint32_t value, uint32_t mask) {
+    if (rec_on && !overlay_replaying && !g_fi_replaying && (id == 0x22E || id == 0x22F)) { rec_draw(id, value, mask); return; }
     if (rec_on && !overlay_replaying && !g_fi_replaying && (id < 0x238 || id > 0x23D)) rec_push(id, value, mask);   /* (jumps are followed: their targets' writes come in order) */
 }
