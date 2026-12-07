@@ -1065,9 +1065,10 @@ int main(int argc, char **argv) {
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
             stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
             const double t = fi_moment();
-            /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up) */
-            const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1;
-            if (t >= 0) { fi_asked++; if (!gsp_fi_request(t, wait_ms)) fi_missed++; }
+            /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up; one the
+               GX worker has begun by then, up to 85% of the tick: a Steam Deck's take 6-7 ms, gsp.c) */
+            const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1, more_ms = (int)(850.0 / (fps > 0 ? fps : 60)) - wait_ms;
+            if (t >= 0) { fi_asked++; if (!gsp_fi_request(t, wait_ms, more_ms)) fi_missed++; }
         }
         stage_set(STAGE_MAIN, "presenting (video_frame)");
         if (!video_frame()) break;

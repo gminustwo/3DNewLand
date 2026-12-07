@@ -825,8 +825,11 @@ static void gsp_fi_replay(double t) {
     fi_replay_end();
 }
 /* main.c, at each tick: the picture at moment t, made by the worker when it has none of the game's commands to run;
-   waits up to wait_ms for it. 1 when made. */
-int gsp_fi_request(double t, int wait_ms) {
+   waits up to wait_ms for it, and up to more_ms more once the worker has begun it. 1 when made.
+   (more_ms, 2026-12-07: on a Steam Deck a picture takes 6-7 ms of the worker, and one asked while a command list of the
+   game's ran began a few ms later and came after the half tick: shown a tick late, 92 of 241 pictures in a busy 1-1) */
+static unsigned fi_begun_seq;   /* the picture the worker is making (or made last) */
+int gsp_fi_request(double t, int wait_ms, int more_ms) {
     g_lock();
     fi_req_t = t;
     const unsigned want = ++fi_req_seq;
@@ -834,7 +837,11 @@ int gsp_fi_request(double t, int wait_ms) {
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_nsec += (long)wait_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
     while ((int)(fi_done_seq - want) < 0) {
-        if (pthread_cond_timedwait(&fi_done_cv, &G, &ts)) break;
+        if (pthread_cond_timedwait(&fi_done_cv, &G, &ts)) {
+            if (more_ms <= 0 || fi_begun_seq != want) break;   /* not begun: it would come too late anyway */
+            ts.tv_nsec += (long)more_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            more_ms = 0;
+        }
         g_holder = k_who();
     }
     const int done = (int)(fi_done_seq - want) >= 0;
@@ -876,7 +883,7 @@ static void *gx_worker(void *arg) {
             if (game_first && !gx_busy && pop_gx(w, qs)) break;
             if (!gx_busy && fi_req_seq != fi_done_seq) {
                 const unsigned seq = fi_req_seq; const double t = fi_req_t;
-                gx_busy = 1;
+                gx_busy = 1; fi_begun_seq = seq;
                 pthread_mutex_unlock(&G);
                 stage_set(STAGE_GX, "making a picture between two game frames (frame interpolation)");
                 gsp_fi_replay(t);
