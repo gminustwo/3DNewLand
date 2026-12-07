@@ -1078,6 +1078,13 @@ static float hud_tr[4]; static unsigned hud_tr_frame = ~0u;   /* the HUD's upper
 int pica_top_hud_timer(float box[4]) {
     static float held_h;
     if (hud_tr_frame != g_pica_ui_frame || !(hud_tr[1] > hud_tr[0])) return 0;
+    {   /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
+           it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
+           middle of their view (2026-12-06, the user's clip at 2:28) */
+        extern void nl_ui_edges(float *ex, float *ey);
+        float ex = 1.f, ey = 1.f; nl_ui_edges(&ex, &ey);
+        if (hud_tr[1] < .9f * ex || hud_tr[2] > -.9f * ey) return 0;
+    }
     const float h = hud_tr[1] - hud_tr[0];
     if (!(held_h > 0.f) || fabsf(h - held_h) <= held_h * .1f) held_h = h;
     box[1] = hud_tr[1]; box[0] = hud_tr[1] - held_h; box[2] = hud_tr[2]; box[3] = hud_tr[3];
