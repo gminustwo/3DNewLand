@@ -375,6 +375,11 @@ void fi_draw_pre(int indexed) {
     overridden = 0;
     if (vb_lo == -2) { const char *e = getenv("PWR_FI_VBCHECK"); vb_lo = -1; if (e) { vb_lo = atoi(e); const char *d = strchr(e, '-'); vb_hi = d ? atoi(d + 1) : vb_lo; } }
     if (!on) return;
+    /* The touch screen's draws drawn again into the top screen (pica.c: its menus, a world map's touch screen, the
+       course's HUD) are a frame of the game's already: never recorded, counted or blended. Matched by their place in the
+       frame, the pictures between blended them with the frame before's: the world map's little Mario, whose pose is its
+       texture's offset, came out in pieces of two poses at 120 FPS (2026-12-06, the user's clip: "he is going CRAZY"). */
+    if (pica_overlay_replaying()) return;
     if (!g_fi_replaying) {
         if (phase != 1) return;
         FiFrame *f = &frames[rec_i];
