@@ -298,6 +298,13 @@ static int effective_layout(void) {
     if (bottom_live || bottom_leased) return L_TOP;
     return opt_layout == L_AUTO ? (auto_state ? opt_auto_gameplay : L_STACKED) : opt_layout;
 }
+/* whether anything shows the bottom screen's pixels: a two-screen layout (3DS mode, PWR_DEBUG_LAYOUT), a second display,
+   PWR_SEQ's dumps. The single screen does not: gsp.c then leaves out the CPU's copy into its framebuffer, and video_frame
+   its decode and upload (2026-12-07: with the top screen's decode, ~1.5 ms of a Steam Deck's main thread a frame) */
+int video_bottom_shown(void) {
+    static int seq = -1; if (seq < 0) seq = getenv("PWR_SEQ") != NULL;
+    return effective_layout() != L_SINGLE || bottom_live || bottom_leased || opt_bottom_display || seq;
+}
 
 /* the layout's canvas in 3DS pixels, scaled into the window by the aspect mode */
 static void layout_rects(int ww, int wh, Rect *top, Rect *bot) {
@@ -1873,6 +1880,10 @@ static void fsr_upscale(int i, const Img *src, Rect *r) {
    Land's top screen) */
 static int scan_format(uint32_t format) { return (format & 7) == 1 || (format & 7) == 2; }
 /* a screen at the 3D internal resolution: un-rotate pica_vk's scan-out image (framebuffer orientation) into hi_scr[i] */
+static int hi_available(const ScreenSource *s, int screen_w) {   /* hi_screen will have one (nothing drawn) */
+    VkImageView v; uint32_t lw, lh;
+    return s->valid && scan_format(s->format) && pica_vk_scanout(s->addr, &v, &lw, &lh) && lw * (uint32_t)screen_w == lh * SCR_H;
+}
 static const Img *hi_screen(int i, const ScreenSource *s, int screen_w) {
     VkImageView v; uint32_t lw, lh;
     if (!s->valid || !scan_format(s->format) || !pica_vk_scanout(s->addr, &v, &lw, &lh) || lw * (uint32_t)screen_w != lh * SCR_H) return NULL;
@@ -2500,10 +2511,15 @@ int video_frame(void) {
     }
 
     ScreenSource top, bottom;
-    gsp_screens(&top, &bottom); decode_screen(&top, TOP_W, top_px);
+    gsp_screens(&top, &bottom);
+    /* the top screen from guest memory only when the GPU presenter has no copy of it at the internal resolution to show
+       (hi_screen; checked again where it uploads it), the bottom screen only when something shows it */
+    const int need_bottom = video_bottom_shown();
+    const int top_hi = !use_gl && gpu_ok && vk_hw && hi_available(&top, TOP_W);
+    if (!top_hi) decode_screen(&top, TOP_W, top_px);
     /* the bottom screen: from its scan-out copy's read-back when there is one (pica_vk.c, pica_gl.c: its guest copy is not
        made then) */
-    {
+    if (need_bottom) {
         int read_back = 0;
         if (bottom.valid && (bottom.format & 7) == 1) {
 #ifdef NL_OPENGL
@@ -2674,20 +2690,26 @@ int video_frame(void) {
     if (gpu_ok && vk_hw) pica_vk_scan_lock(1);   /* until submitted: a 3D resolution change must not free a scan-out image in use */
     if (gpu_ok) {
         float W = (float)eye_w(), H = (float)eye_h();   /* (stereo: one eye's window) */
-        memcpy(up_ptr, top_px, sizeof top_px); memcpy(up_ptr + sizeof top_px, bot_px, sizeof bot_px);
-        upload(&tex_top, 0); upload(&tex_bot, sizeof top_px);
+        /* (each from guest memory only where hi_screen has none to show; the scan-out lock is held, so it still will) */
+        const int top_hi_now = vk_hw && hi_available(&top, TOP_W), bot_hi_now = !need_bottom || (vk_hw && hi_available(&bottom, BOT_W));
+        if (!top_hi_now) {
+            if (top_hi) decode_screen(&top, TOP_W, top_px);   /* (its copy went since the decode was left out) */
+            memcpy(up_ptr, top_px, sizeof top_px); upload(&tex_top, 0);
+        }
+        static int bot_once;   /* (once in any case: its image's layout is then one it can be sampled in) */
+        if (!bot_hi_now || !bot_once) { memcpy(up_ptr + sizeof top_px, bot_px, sizeof bot_px); upload(&tex_bot, sizeof top_px); bot_once = 1; }
         /* the layout label's scale: by window height */
         int ks = (int)(H / 480.0f); ks = ks < 1 ? 1 : ks > UI_KMAX ? UI_KMAX : ks;
         /* screens at the 3D internal resolution when pica_vk kept them (its scan-out images); the scan-out copies were submitted earlier */
         VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT };
         vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-        const Img *st = hi_screen(0, &top, TOP_W), *sb = hi_screen(1, &bottom, BOT_W);
+        const Img *st = hi_screen(0, &top, TOP_W), *sb = need_bottom ? hi_screen(1, &bottom, BOT_W) : NULL;   /* (no bottom screen shown: no pass for it) */
         /* stereo: the right eye's top screen (pica_vk's scan-out of the game's right framebuffer); without one, the left's */
         const Img *sr = NULL;
         if (stereo_mode && top.right) { ScreenSource r = top; r.addr = top.right; sr = hi_screen(2, &r, TOP_W); }
         if (!st) st = &tex_top; if (!sb) sb = &tex_bot;
         if (!sr) sr = st;
-        const Img *sbeams = single ? beam_slots(sb) : sb;   /* R held: the beam slots before it (outside the passes) */
+        const Img *sbeams = single && need_bottom ? beam_slots(sb) : sb;   /* R held: the beam slots before it (outside the passes) */
         const Img *smenu = single ? menu_panel(sb) : sb;    /* the menu as last seen */
         const Img *satlas[NL_ATLAS_COUNT];   /* the game's atlases (its sprites and fonts) */
         for (int a = 0; a < NL_ATLAS_COUNT; a++) satlas[a] = single ? hud_atlas_img(a) : NULL;

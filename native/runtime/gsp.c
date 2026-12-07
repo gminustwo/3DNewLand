@@ -493,6 +493,16 @@ static void display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
         }
         return;
     }
+    if (!scale) {   /* one input pixel per output pixel: no averaging (its divisions were most of the loop's time) */
+        for (uint32_t y = 0; y < oh && y < ih; y++) for (uint32_t x = 0; x < ow && x < iw; x++) {
+            const uint32_t iy = flip ? ih - 1 - y : y;
+            const uint32_t src = in_tiled ? morton_offset(x, iy, iw, (uint32_t)ib) : (iy * iw + x) * (uint32_t)ib;
+            uint8_t c[4]; decode_px(g_mem + in + src, ifmt, c);
+            const uint32_t dst = out_tiled ? morton_offset(x, y, ow, (uint32_t)ob) : (y * ow + x) * (uint32_t)ob;
+            encode_px(g_mem + out + dst, ofmt, c);
+        }
+        return;
+    }
     for (uint32_t y = 0; y < oh; y++) for (uint32_t x = 0; x < ow; x++) {
         uint32_t acc[4] = { 0 }, n = 0;
         for (int dy = 0; dy < sy; dy++) for (int dx = 0; dx < sx; dx++) {
@@ -713,6 +723,12 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
            shows that image), and the GPU need not have finished the target */
         int gpu_scan = pica_vk_display_transfer(w[1], w[2], w[3], w[4], w[5]);
         /* (the bottom screen's pixels for Samus Returns' compositor are read back from its scan-out copy: video.c) */
+        /* The touch screen's copy into its framebuffer (the first 320 lines of its 240x400 target, RGB565) is made by the
+           CPU once the target's draws have come back from the GPU: a wait for the GPU each game frame, then ~77k pixels
+           (~3 ms of a Steam Deck's GX thread, 2026-12-07). Nothing shows it in the single screen (the touch screen's menus
+           come from its draws, pica.c): left out unless something does (video_bottom_shown: 3DS mode, a second display) */
+        extern int video_bottom_shown(void);
+        if (!gpu_scan && (w[4] & 0xffff) == 240 && (w[4] >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
         if (!gpu_scan) {
             pica_vk_sync_range(w[1], in_end); pica_vk_sync_range(w[2], out_end);
             display_transfer(w[1], w[2], w[3], w[4], w[5]);
