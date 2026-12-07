@@ -340,13 +340,28 @@ static int generate_flat(void) {
    rest of the frame takes there (PWR_VK_CPU_VS=1 showed it). vs_run (pica_sw.c) is structured: each range it runs (a
    call, an IF's halves, a loop's body) is a frame that ends with 0 (the range ran out), 1 (END) or 2 (BREAK). Here each
    such range is a GLSL function with that result, IF/LOOP/CALL are if/for/calls and the registers are globals, which
-   the driver inlines into straight code. Programs with jumps (JMPC/JMPU) or deeper nesting than vs_run allows keep
-   the dispatcher. PWR_VSGEN_FLAT=1: the dispatcher for every program (A/B). */
+   the driver inlines into straight code. Programs with deeper nesting than vs_run allows keep the dispatcher.
+   PWR_VSGEN_FLAT=1: the dispatcher for every program (A/B).
+   Forward jumps (2026-12-07): nearly every Super Mario 3D Land program has JMPC/JMPU, and in the dispatcher its vertex
+   shaders took ~45 ms of a Steam Deck's GPU per frame (16-18 FPS at 3x and 60 FPS; 11 ms with PWR_VK_CPU_VS=1). vs_run
+   runs a jump inside its frame: pc = dst, and a dst at or past the range's end ends the frame (0). A range with jumps
+   keeps a local jt_ (where a taken jump goes: nothing before it runs) and its statements in segments, one starting at
+   each jump's target and after each jump, each run when jt_ <= its first address (no target falls inside a segment, so
+   jt_ is either at most its start or past its end). Code after an END or BREAK that a jump goes to is kept. A backward
+   jump, or one into an IF's or LOOP's span, keeps the dispatcher. */
 #define MAX_REGIONS 512
-static struct { uint16_t start, end; int8_t depth; } regions[MAX_REGIONS];
+#define MAX_JUMPS 64
+static struct { uint16_t start, end; int8_t depth; uint8_t jumps; } regions[MAX_REGIONS];
 static int nregions;
 static const char *sfail;   /* why a program keeps the dispatcher (PWR_VSGEN_TRACE) */
 static int is_plain(uint32_t op) { return !is_flow(op) || op == 0x21 || op == 0x2a || op == 0x2b; }   /* arithmetic, NOP, EMIT/SETEMIT */
+/* the first jump target past pc, or UINT32_MAX */
+static uint32_t target_after(const uint16_t *tg, int ntg, uint32_t pc) {
+    uint32_t t = UINT32_MAX;
+    for (int k = 0; k < ntg; k++) if (tg[k] > pc && tg[k] < t) t = tg[k];
+    return t;
+}
+static int is_target(const uint16_t *tg, int ntg, uint32_t pc) { for (int k = 0; k < ntg; k++) if (tg[k] == pc) return 1; return 0; }
 /* the ranges vs_run runs from [start, end) at this depth, into regions[]; -1 when the structured form does not apply */
 static int region_scan(uint32_t start, uint32_t end, int depth) {
     if (start >= end || start >= 4096) return 0;   /* runs nothing: no function */
@@ -356,24 +371,35 @@ static int region_scan(uint32_t start, uint32_t end, int depth) {
     if (i < nregions) { if (regions[i].depth >= depth) return 0; regions[i].depth = (int8_t)depth; }   /* deeper: its calls too */
     else {
         if (nregions == MAX_REGIONS) { sfail = "too many ranges"; return -1; }
-        nregions++; regions[i].start = (uint16_t)start; regions[i].end = (uint16_t)end; regions[i].depth = (int8_t)depth;
+        nregions++; regions[i].start = (uint16_t)start; regions[i].end = (uint16_t)end; regions[i].depth = (int8_t)depth; regions[i].jumps = 0;
     }
+    uint16_t tg[MAX_JUMPS]; int ntg = 0;   /* this range's jump targets inside it (a jump in a range it runs is that range's) */
     for (uint32_t pc = start; pc < end && pc < 4096; ) {
         uint32_t ins = prog[pc], op = ins >> 26, dst = (ins >> 10) & 0xfff, num = ins & 0xff;
         if (is_plain(op) || op == 0x23) { pc++; continue; }   /* BREAKC: a return */
-        if (op == 0x22 || op == 0x20) break;                  /* END, BREAK: nothing after them runs */
+        if (op == 0x22 || op == 0x20) {                       /* END, BREAK: what follows runs only where a jump goes */
+            const uint32_t next = target_after(tg, ntg, pc);
+            if (next >= end) break;
+            pc = next; continue;
+        }
         if (op >= 0x24 && op <= 0x26) { if (region_scan(dst, dst + num, depth + 1)) return -1; pc++; continue; }
+        if (op == 0x2c || op == 0x2d) {                       /* JMPC / JMPU */
+            if (dst <= pc) { sfail = "a backward jump"; return -1; }
+            if (dst < end) { if (ntg == MAX_JUMPS) { sfail = "too many jumps"; return -1; } tg[ntg++] = (uint16_t)dst; }
+            regions[i].jumps = 1; pc++; continue;
+        }
+        uint32_t over;   /* past the IF or LOOP: no jump may go inside it */
         if (op == 0x27 || op == 0x28) {
             if (dst + num <= pc) { sfail = "an IF ending before itself"; return -1; }
             if (region_scan(pc + 1, dst, depth + 1) || region_scan(dst, dst + num, depth + 1)) return -1;
-            pc = dst + num; continue;
-        }
-        if (op == 0x29) {
+            over = dst + num;
+        } else if (op == 0x29) {
             if (dst + 1 <= pc) { sfail = "a LOOP ending before itself"; return -1; }
             if (region_scan(pc + 1, dst + 1, depth + 1)) return -1;
-            pc = dst + 1; continue;
-        }
-        sfail = "jumps (JMPC/JMPU)"; return -1;
+            over = dst + 1;
+        } else { sfail = "an unknown flow instruction"; return -1; }
+        if (target_after(tg, ntg, pc) < over) { sfail = "a jump into an IF or LOOP"; return -1; }
+        pc = over;
     }
     return 0;
 }
@@ -384,12 +410,32 @@ static void region_call(char *buf, size_t n, uint32_t start, uint32_t end) {
 /* one range's function body, as vs_run runs it */
 static void region_body(uint32_t start, uint32_t end) {
     char cnd[96], a[32], b[32];
+    int jumps = 0;
+    for (int i = 0; i < nregions; i++) if (regions[i].start == start && regions[i].end == end) { jumps = regions[i].jumps; break; }
+    uint16_t tg[MAX_JUMPS]; int ntg = 0, open = 0;   /* (as region_scan found them) open: a segment's if is open */
+    if (jumps) emit("    uint jt_ = 0u;\n");
     for (uint32_t pc = start; pc < end && pc < 4096; ) {
         uint32_t ins = prog[pc], op = ins >> 26, dst = (ins >> 10) & 0xfff, num = ins & 0xff;
+        if (jumps) {   /* a segment from a jump's target, or after a jump */
+            if (open && is_target(tg, ntg, pc)) { emit("    }\n"); open = 0; }
+            if (!open) { emit("    if (jt_ <= %uu) {\n", pc); open = 1; }
+        }
         if (is_plain(op)) { if (!is_flow(op)) emit_arith(ins); pc++; continue; }
         switch (op) {
-        case 0x22: emit("    return 1;\n"); return;                                            /* END */
-        case 0x20: emit("    return 2;\n"); return;                                            /* BREAK */
+        case 0x22: case 0x20: {                                                                 /* END / BREAK */
+            emit("    return %d;\n", op == 0x22 ? 1 : 2);
+            if (!jumps) return;
+            emit("    }\n"); open = 0;
+            const uint32_t next = target_after(tg, ntg, pc);   /* what a jump goes to after it */
+            if (next >= end) { emit("    return 0;\n"); return; }
+            pc = next; continue;
+        }
+        case 0x2c: case 0x2d:                                                                   /* JMPC / JMPU */
+            if (op == 0x2c) cond_expr(cnd, sizeof cnd, ins);
+            else snprintf(cnd, sizeof cnd, "(bu(%uu) != %s)", (ins >> 22) & 15, (num & 1) ? "true" : "false");
+            emit("    if (%s) jt_ = %uu;\n    }\n", cnd, dst); open = 0;
+            if (dst < end && ntg < MAX_JUMPS) tg[ntg++] = (uint16_t)dst;
+            pc++; continue;
         case 0x23: cond_expr(cnd, sizeof cnd, ins); emit("    if (%s) return 2;\n", cnd); pc++; continue;   /* BREAKC */
         case 0x24: case 0x25: case 0x26:                         /* CALL / CALLC / CALLU: an END in it ends the program, a BREAK only it */
             if (op == 0x24) snprintf(cnd, sizeof cnd, "true");
@@ -409,9 +455,10 @@ static void region_body(uint32_t start, uint32_t end) {
                  "      for (int k_ = 0; k_ <= n_; k_++) { int r_ = %s; if (r_ == 1) return 1; if (r_ == 2) break; aL += s_; } }\n",
                  (ins >> 22) & 3, a);
             pc = dst + 1; continue;
-        default: return;   /* jumps: region_scan sent the program to the dispatcher */
+        default: return;   /* (region_scan sent such a program to the dispatcher) */
         }
     }
+    if (open) emit("    }\n");
     emit("    return 0;\n");
 }
 /* builds GLSL for the current registers in the structured form; returns 0 on success, -1 for the dispatcher */

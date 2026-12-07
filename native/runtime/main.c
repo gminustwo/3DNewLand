@@ -219,7 +219,7 @@ static int exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
    and from 60 up the pictures between are made by frame interpolation (frame_interp.c), at the rate of the loop's ticks.
    Returns the rate. */
 static int power_saving;
-static unsigned fi_asked, fi_missed;   /* frame interpolation's pictures asked for and not made in time (the stats) */
+static unsigned fi_asked, fi_missed, fi_missed_begun, fi_missed_behind;   /* frame interpolation's pictures asked for and not made in time (the stats) */
 static int set_frame_rate(int fps) {
     fps = fps >= 60 ? fps : 30;
     static int interp = -1; if (interp < 0) interp = getenv("PWR_NO_INTERP") == NULL;   /* PWR_NO_INTERP=1: no pictures between */
@@ -1065,9 +1065,10 @@ int main(int argc, char **argv) {
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
             stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
             const double t = fi_moment();
-            /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up) */
-            const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1;
-            if (t >= 0) { fi_asked++; if (!gsp_fi_request(t, wait_ms)) fi_missed++; }
+            /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up; one the
+               GX worker has begun by then, up to 85% of the tick: a Steam Deck's take 6-7 ms, gsp.c) */
+            const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1, more_ms = (int)(850.0 / (fps > 0 ? fps : 60)) - wait_ms;
+            if (t >= 0) { fi_asked++; const int r = gsp_fi_request(t, wait_ms, more_ms); if (r <= 0) fi_missed++; if (r == -1) fi_missed_begun++; if (r == -2) fi_missed_behind++; }
         }
         stage_set(STAGE_MAIN, "presenting (video_frame)");
         if (!video_frame()) break;
@@ -1147,7 +1148,7 @@ int main(int argc, char **argv) {
                     frames, lists, draws, g_vid_presented, g_vid_acquire_fail, g_vid_present_fail, g_vid_last_err, (g_gsp_top_swaps - block_swaps) / span,
                     block_max_ms, block_over[0], block_over[1], block_over[2], span, dip ? ", a dip in its last 2 s" : "");
             load_line(span, g_gsp_top_swaps - block_swaps, block_max_ms, fps);
-            fi_stats(fi_asked, fi_missed); fi_asked = fi_missed = 0;
+            fi_stats(fi_asked, fi_missed, fi_missed_begun, fi_missed_behind); fi_asked = fi_missed = fi_missed_begun = fi_missed_behind = 0;
             missed_line();
             if (!video_gl()) gx_line(g_gsp_top_swaps - block_swaps);
             {   /* the main thread's waits in presenting, per presented frame (video.c) */

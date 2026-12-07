@@ -493,6 +493,16 @@ static void display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
         }
         return;
     }
+    if (!scale) {   /* one input pixel per output pixel: no averaging (its divisions were most of the loop's time) */
+        for (uint32_t y = 0; y < oh && y < ih; y++) for (uint32_t x = 0; x < ow && x < iw; x++) {
+            const uint32_t iy = flip ? ih - 1 - y : y;
+            const uint32_t src = in_tiled ? morton_offset(x, iy, iw, (uint32_t)ib) : (iy * iw + x) * (uint32_t)ib;
+            uint8_t c[4]; decode_px(g_mem + in + src, ifmt, c);
+            const uint32_t dst = out_tiled ? morton_offset(x, y, ow, (uint32_t)ob) : (y * ow + x) * (uint32_t)ob;
+            encode_px(g_mem + out + dst, ofmt, c);
+        }
+        return;
+    }
     for (uint32_t y = 0; y < oh; y++) for (uint32_t x = 0; x < ow; x++) {
         uint32_t acc[4] = { 0 }, n = 0;
         for (int dy = 0; dy < sy; dy++) for (int dx = 0; dx < sx; dx++) {
@@ -713,6 +723,12 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
            shows that image), and the GPU need not have finished the target */
         int gpu_scan = pica_vk_display_transfer(w[1], w[2], w[3], w[4], w[5]);
         /* (the bottom screen's pixels for Samus Returns' compositor are read back from its scan-out copy: video.c) */
+        /* The touch screen's copy into its framebuffer (the first 320 lines of its 240x400 target, RGB565) is made by the
+           CPU once the target's draws have come back from the GPU: a wait for the GPU each game frame, then ~77k pixels
+           (~3 ms of a Steam Deck's GX thread, 2026-12-07). Nothing shows it in the single screen (the touch screen's menus
+           come from its draws, pica.c): left out unless something does (video_bottom_shown: 3DS mode, a second display) */
+        extern int video_bottom_shown(void);
+        if (!gpu_scan && (w[4] & 0xffff) == 240 && (w[4] >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
         if (!gpu_scan) {
             pica_vk_sync_range(w[1], in_end); pica_vk_sync_range(w[2], out_end);
             display_transfer(w[1], w[2], w[3], w[4], w[5]);
@@ -809,21 +825,31 @@ static void gsp_fi_replay(double t) {
     fi_replay_end();
 }
 /* main.c, at each tick: the picture at moment t, made by the worker when it has none of the game's commands to run;
-   waits up to wait_ms for it. 1 when made. */
-int gsp_fi_request(double t, int wait_ms) {
+   waits up to wait_ms for it, and up to more_ms more once the worker has begun it. 1 when made, -1 begun but not made
+   in time, -2 not begun (the worker still making the one before), 0 not begun (the game's commands).
+   (more_ms, 2026-12-07: on a Steam Deck a picture takes 6-7 ms of the worker, and one asked while a command list of the
+   game's ran began a few ms later and came after the half tick: shown a tick late, 92 of 241 pictures in a busy 1-1) */
+static unsigned fi_begun_seq;   /* the picture the worker is making (or made last) */
+int gsp_fi_request(double t, int wait_ms, int more_ms) {
     g_lock();
     fi_req_t = t;
     const unsigned want = ++fi_req_seq;
+    GXT("fi ask %u (worker %s)\n", want, gx_busy ? "busy" : "idle");
     pthread_cond_signal(&gx_wake);
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_nsec += (long)wait_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
     while ((int)(fi_done_seq - want) < 0) {
-        if (pthread_cond_timedwait(&fi_done_cv, &G, &ts)) break;
+        if (pthread_cond_timedwait(&fi_done_cv, &G, &ts)) {
+            if (more_ms <= 0 || fi_begun_seq != want) break;   /* not begun: it would come too late anyway */
+            ts.tv_nsec += (long)more_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            more_ms = 0;
+        }
         g_holder = k_who();
     }
-    const int done = (int)(fi_done_seq - want) >= 0;
+    const int done = (int)(fi_done_seq - want) >= 0, begun = fi_begun_seq == want, behind = !begun && fi_begun_seq != fi_done_seq;
+    if (!done) GXT("fi late %u (%s)\n", want, begun ? "begun" : behind ? "behind the one before" : "not begun");
     pthread_mutex_unlock(&G);
-    return done;
+    return done ? 1 : begun ? -1 : behind ? -2 : 0;
 }
 
 /* under G, after a command: its time, its interrupts (held back while TriggerCmdReqQueue waits), a VBlank held back */
@@ -860,7 +886,8 @@ static void *gx_worker(void *arg) {
             if (game_first && !gx_busy && pop_gx(w, qs)) break;
             if (!gx_busy && fi_req_seq != fi_done_seq) {
                 const unsigned seq = fi_req_seq; const double t = fi_req_t;
-                gx_busy = 1;
+                gx_busy = 1; fi_begun_seq = seq;
+                GXT("fi begin %u\n", seq);
                 pthread_mutex_unlock(&G);
                 stage_set(STAGE_GX, "making a picture between two game frames (frame interpolation)");
                 gsp_fi_replay(t);
@@ -868,6 +895,7 @@ static void *gx_worker(void *arg) {
                 g_lock();
                 gx_busy = 0; pthread_cond_broadcast(&gx_idle);
                 fi_done_seq = seq; pthread_cond_broadcast(&fi_done_cv);
+                GXT("fi end %u\n", seq);
                 continue;
             }
             if (!game_first && !gx_busy && pop_gx(w, qs)) break;
@@ -907,6 +935,7 @@ static void gx_inline(void) {
     int qs[2];
     const uint64_t own0 = frame_thread_here() ? gxs_now() : 0;
     const int was = own0 ? k_frame_at_set(K_AT_GX) : 0;
+    GXT("inline begin\n");
     while (pop_gx(w, qs)) {
         uint64_t t0 = gxs_now();
         uint8_t *snap = (w[0] & 0xff) == 0x01 ? take_snapshot(qs[0], qs[1], w[1], w[2]) : NULL;
@@ -916,6 +945,11 @@ static void gx_inline(void) {
         gx_done(w, t0, irqs);
     }
     gx_busy = 0; pthread_cond_broadcast(&gx_idle);
+    /* a picture asked for meanwhile: the worker, woken by the ask, found the GX busy and slept again; nothing else wakes
+       it before the game's next command, and the picture came after its half tick with the worker idle (2026-12-07, a
+       Steam Deck: 20-45 of 241 pictures a few seconds late in 1-1) */
+    if (fi_req_seq != fi_done_seq) pthread_cond_signal(&gx_wake);
+    GXT("inline end\n");
     gxl_end = gxs_now();
     if (own0) { g_gsp_frame_gx_ns += gxl_end - own0; g_k_frame_at = was; }
 }
