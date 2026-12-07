@@ -1143,6 +1143,18 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
         if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w;
     }
     if (!count || w1 > w0 * 1.15f) return 0;
+    {   /* The stereoscopic 3D's mode badge (two "3D" plates in the screen's lower left: a dark box, the plate, its mark,
+           each one quad) the game shows for two seconds at each course's start, for the 3DS's 3D slider: never shown
+           (2026-12-06, the user: "remove the 3D effect thing on the bottom left. We never need that"). Told by their
+           textures' sizes and formats first, then their content (pica.c tex_key), and the corner they are in. */
+        const uint32_t dim = R(0x082), fmt = R(0x08E) & 15;
+        const int plate = dim == 0x00400020u && fmt == 11, mark = dim == 0x00200020u && fmt == 5, box = dim == 0x00080008u && fmt == 10;
+        if (count <= 6 && (R(0x080) & 1) && (plate || mark || box) && x1 < 0.f && y0 > .3f) {
+            extern uint32_t pica_tex_key(void);
+            const uint32_t k = pica_tex_key();
+            if ((plate && k == 0x64a44b66u) || (mark && k == 0x257f31fau) || (box && k == 0xdc38d7a7u)) return 3;
+        }
+    }
     float sx, sy;
     nl_ui_scale(&sx, &sy);
     /* the edges the HUD keeps to (clip units from the middle): the view's, or with "HUD within 16:9" its middle 16:9's */
@@ -1267,9 +1279,9 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             if (py0 < hud_tr[2]) hud_tr[2] = py0; if (py1 > hud_tr[3]) hud_tr[3] = py1;
         }
     }
-    if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void);
-                fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
-                        x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
+    if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void); extern uint32_t pica_tex_key(void);
+                fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x key %08x dim %08x fmt %u, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
+                        x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, pica_tex_key(), R(0x082), R(0x08E) & 15, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
                 static uint64_t uni_seen[16]; static int uni_n;   /* PWR_NL_UIDBG_UNI=1: each shader's float uniforms, once */
                 const uint64_t key = pica_vsgen_key(); int known = 0;
                 for (int i = 0; i < uni_n; i++) known |= uni_seen[i] == key;

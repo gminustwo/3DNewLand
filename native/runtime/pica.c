@@ -291,6 +291,7 @@ static uint32_t tex_key(void) {
     for (uint32_t i = 0; i < size; i += 4) { uint32_t v; memcpy(&v, p + i, 4); hsh = (hsh ^ v) * 16777619u; }
     return hsh ? hsh : 1;
 }
+uint32_t pica_tex_key(void) { return tex_key(); }   /* (pica_sw.c: the top screen's draws left out by their texture) */
 static void pica_overlay_draw_note(void) {
     if (overlay_replaying || g_fi_replaying) return;
     if (rec_on && sig_cur_n < 64) {

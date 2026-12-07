@@ -2448,6 +2448,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
                 const int ui_kind = pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy, &ui_ext);   /* the game's interface (pica_sw.c) */
+                if (ui_kind == 3) return;   /* left out (pica_sw.c: the 3D's mode badge) */
                 ui_draw = ui_kind == 1;
                 if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
                     const float au = pica_world_aspect(), g = au * (240.f / 400.f);
