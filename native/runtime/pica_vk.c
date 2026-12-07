@@ -2444,6 +2444,11 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
                 pica_world_lens(lens_g, msx, msy, &mox, &moy);
+                {   /* the world map's stocked item, where its bubble went (pica_sw.c pica_ui_world_place) */
+                    extern int pica_ui_world_place(const Vtx *shaded, const uint32_t *slots, uint32_t count, float g, float *dx, float *dy);
+                    float dx, dy;
+                    if (vcache && pica_ui_world_place(vcache, vlist_slot, nvlist, lens_g > 1.f ? lens_g : 1.f, &dx, &dy)) { mox += dx; moy += dy; }
+                }
             } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
                 msx = msy = nl_fov_gain(px);
             } else if (!depth && vcache && pica_top_ui()) {
