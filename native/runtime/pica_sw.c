@@ -1195,6 +1195,12 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             const uint32_t k = pica_tex_key();
             if ((plate && k == 0x64a44b66u) || (mark && k == 0x257f31fau) || (box && k == 0xdc38d7a7u)) return 3;
         }
+        /* The binoculars' black mask (two circles' quads past the screen's edges, a 64x64 A4 circle): never drawn, the
+           view through them whole (2026-12-06, the user: "just remove the black silhouette altogether") */
+        if (count == 12 && (R(0x080) & 1) && dim == 0x00400040u && fmt == 11 && x0 < -1.1f && x1 > 1.1f && y0 < -1.1f && y1 > 1.1f) {
+            extern uint32_t pica_tex_key(void);
+            if (pica_tex_key() == 0x93b139ceu) return 3;
+        }
     }
     float sx, sy;
     nl_ui_scale(&sx, &sy);
@@ -1278,8 +1284,9 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
                     }
                 }
             }
-            if (told) fprintf(stderr, "uidbg: panel x %.3f..%.3f y %.3f..%.3f -> scale %.3f %.3f off %.3f %.3f, pattern %d (%u vertices, tex %08x %ux%u, param %08x)\n",
-                              x0, x1, y0, y1, *msx, *msy, *mox, *moy, ext && ext->on, count, R(0x085) << 3, tw, th, R(0x083));
+            if (told) { extern uint32_t pica_tex_key(void);
+                        fprintf(stderr, "uidbg: panel x %.3f..%.3f y %.3f..%.3f -> scale %.3f %.3f off %.3f %.3f, pattern %d (%u vertices, tex %08x %ux%u key %08x fmt %u, param %08x)\n",
+                                x0, x1, y0, y1, *msx, *msy, *mox, *moy, ext && ext->on, count, R(0x085) << 3, tw, th, pica_tex_key(), R(0x08E) & 15, R(0x083)); }
             return 2;
         }
     }
