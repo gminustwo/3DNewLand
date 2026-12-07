@@ -240,21 +240,38 @@ void MapObjViewHook(CPU* c) {
     float far; std::memcpy(&far, &c->s[3], 4);
     if (far < MapObjFar) std::memcpy(&c->s[3], &MapObjFar, 4);
 }
+// A view taller than the 3DS's 5:3 (4:3 mode; 16:10 with Fill 16:10, which keeps 16:9's width) shows more above and
+// below: its field of view up the screen V times the game's, V the narrowest view at its full height (ViewFloor: 16:9
+// or 5:3) over the view's aspect, and the aspect the view's, so the width is the game's (or 16:9's). The renderer draws
+// such a camera's picture as it is (pica_world_aspect below 5:3). Without "Draw only the 3DS's view" off as well.
+// With "Draw only the 3DS's view" (wide_culling off), a wider view's aspect alone: the game culls with its own field of
+// view, and what lies beside the 3DS's comes into sight as it comes within it (the renderer: the aspect's gain across
+// only, pica_vk.c); a taller view keeps the 3DS's framing.
 void PerspectiveHook(CPU* c) {
-    if (c->r[14] != CameraUpdateReturn || !P::wide_culling.load(std::memory_order_relaxed)) return;
+    if (c->r[14] != CameraUpdateReturn || P::original.load(std::memory_order_relaxed)) return;   // (3DS mode: the game's own)
     float a; std::memcpy(&a, &c->s[3], 4);
     if (!(std::fabs(a - P::NativeAspect) < 1e-3f)) return;
+    const bool widen = P::wide_culling.load(std::memory_order_relaxed);
     const float zoom = P::world_zoom.load(std::memory_order_relaxed);
     const float want = P::view_aspect.load(std::memory_order_relaxed) / (zoom > 1.f ? zoom : 1.f);
-    if (!(want > a + 1e-3f && want < 8.f)) return;
     float fov; std::memcpy(&fov, &c->s[2], 4);
     if (!(fov > .01f && fov < 2.5f)) return;   // (radians)
-    const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g);
-    if (!(wide < 3.f)) return;
-    NoteWidened(fov, wide);
-    std::memcpy(&c->s[3], &want, 4);
-    std::memcpy(&c->s[2], &wide, 4);
-    wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
+    if (want > a + 1e-3f && want < 8.f) {   // wider
+        if (!widen) { std::memcpy(&c->s[3], &want, 4); return; }
+        const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g);
+        if (!(wide < 3.f)) return;
+        NoteWidened(fov, wide);
+        std::memcpy(&c->s[3], &want, 4);
+        std::memcpy(&c->s[2], &wide, 4);
+        wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
+    } else if (want < a - 1e-3f && want > 1.f && widen) {   // taller
+        const float v = P::ViewFloor() / want, tall = 2.f * std::atan(std::tan(fov * .5f) * v);
+        if (!(v > 1.f && tall < 3.f)) return;
+        NoteWidened(fov, tall);
+        std::memcpy(&c->s[3], &want, 4);
+        std::memcpy(&c->s[2], &tall, 4);
+        wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 }
 extern "C" void nl_camera_frame(double now) {

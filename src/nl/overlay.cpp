@@ -1858,6 +1858,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                      "(16:9), which it turns on.");
             }
             ImGui::EndDisabled();
+            if (e.ultrawide_option) {
+                row("4:3 mode");
+                player_changed |= OnOff("##aspect43", &p.aspect_4_3);
+                Note("A 4:3 view: the 3DS's width with a quarter more of the level above and below. It fills a 4:3 "
+                     "screen, with bars at the sides of a wider one. Widescreen, ultrawide and Fill 16:10 wait while "
+                     "it's on.");
+            }
             ImGui::EndDisabled();
             if (e.hdr_option) {
                 row("HDR");
@@ -2007,6 +2014,16 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 Note("While the game waits (for the next frame, for the graphics), it sleeps instead of checking in a "
                      "loop: more of a slow processor for the game, and on a handheld or laptop more power for the "
                      "graphics. On by default with 4 processor threads or fewer.");
+                // checked lightens the load, as the row above: the setting kept is wide_culling, its opposite
+                row("Draw only the 3DS's view");
+                bool only_3ds = !p.wide_culling;
+                if (OnOff("##only3ds", &only_3ds)) {
+                    p.wide_culling = !only_3ds;
+                    player_changed = true;
+                }
+                Note("With widescreen or ultrawide, the game draws only what the 3DS's own screen would show, so "
+                     "enemies, coins and blocks at the sides appear as they come within it: fewer draws. A taller view "
+                     "(4:3 mode, Fill 16:10) then keeps the 3DS's framing.");
                 row("Texture pack size");
                 static constexpr std::array<const char*, 3> sizes{"Full", "Half (a quarter of the memory)",
                                                                   "Quarter (a sixteenth)"};

@@ -1052,6 +1052,26 @@ float pica_world_aspect(void) {
 }
 /* The shake is a fraction of the game's own frame: scaled back by G with the rest (msx, msy: their last values), it was G
    times as strong down the screen and G^2 across; the offsets (times w, w = -z) keep it at the game's own. */
+/* A world draw's scale (times nl_world_scale's squeeze) back to the game's framing, by the aspect its projection was made
+   for (au, pica_world_aspect: the view's, as nl/camera_fov.cpp set the camera up for it): wider than the 3DS's with the
+   field of view G times wider (G = au over 5:3), G up the screen and G^2 across, its shake kept (*lens = G); with the
+   aspect alone ("Draw only the 3DS's view"), G across; taller (4:3 mode, Fill 16:10), the field of view V up the screen
+   (the narrowest full-height view over au) and the width the narrowest view's: drawn as it is, the squeeze undone. */
+void pica_world_gain(float au, float *gx, float *gy, float *lens) {
+    extern int nl_wide_culling(void);
+    *gx = *gy = 1.f; *lens = 0.f;
+    const float native = 400.f / 240.f;
+    if (au > native + .01f && au < 8.f) {
+        const float g = au / native;
+        if (nl_wide_culling()) { *gx = g; *gy = g * g; *lens = g; }
+        else *gy = g;
+    } else if (au > 1.f && au < native - .01f) {
+        extern float nl_view_floor(void);
+        const float floor_aspect = nl_view_floor();
+        *gx = floor_aspect / au;
+        *gy = floor_aspect / native;
+    }
+}
 void pica_world_lens(float g, float msx, float msy, float *mox, float *moy) {
     if (!(g > 1.f)) return;
     *mox += msx * (1.f - 1.f / g) * world_lens_x;

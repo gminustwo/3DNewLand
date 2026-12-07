@@ -46,10 +46,12 @@ double last_now = 0.0;
 
 // The view's aspect for a window: with widescreen, the window's own between 16:10 and 32:9 (ultrawide and 16:10 as the
 // settings allow, else 16:9), the world drawn for it (the squeeze, nl_world_scale, and the camera's wider field of
-// view); without, the 3DS's 5:3. (msr2ds's 4:3 mode is not offered here: a setting left from it is not followed.)
+// view); in 4:3 mode 4:3 (the 3DS's width, the camera's field of view taller: a quarter more above and below); without
+// either, the 3DS's 5:3.
 bool MapFrame();   // (below: the touch screen shows a world map)
 
 float ViewAspectWanted(float ww, float wh) {
+    if (P::aspect_4_3.load(std::memory_order_relaxed)) return P::FourThreeAspect;
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
     const float lo = P::fill_16_10.load(std::memory_order_relaxed) ? P::TallAspect : P::WideAspect;
@@ -150,6 +152,10 @@ extern "C" void nl_world_shift(float* ox, float* oy) {
     *ox = .8f * (zoom - 1.f);   // x' = (x - f) zoom + f, f = -0.8
     *oy = 0.f;
 }
+
+extern "C" int nl_original(void) { return P::original.load(std::memory_order_relaxed) ? 1 : 0; }   // (3DS mode: video.c's layouts)
+extern "C" int nl_wide_culling(void) { return P::wide_culling.load(std::memory_order_relaxed) ? 1 : 0; }   // (the renderer, per draw)
+extern "C" float nl_view_floor(void) { return P::ViewFloor(); }   // (the narrowest view at its full height: pica_world_gain)
 
 extern "C" void nl_ui_scale(float* sx, float* sy) {
     *sx = P::ViewScaleV();

@@ -89,11 +89,15 @@ picks.
 
 The settings menu (F1, Back + Start) has these tabs:
 
-- **GAME**: volume, quick save and load, restart, quit. In the launcher: the game file, the
-  native code, the language (English, French, Spanish), saves import, updates.
-- **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, HDR, stereoscopic
-  3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90,
-  120, 144), V-Sync, the FPS counter, the menu's size.
+- **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the
+  launcher: the game file, the native code, the language (English, French, Spanish), saves
+  import, updates.
+- **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, 4:3 mode (a quarter
+  more of the level above and below), HDR, stereoscopic 3D, FXAA, smooth texture packs,
+  brightness, contrast and saturation, internal resolution, anisotropic filtering, upscaling,
+  frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for slower
+  computers, power-saving waits, drawing only the 3DS's view, the texture packs' size and the
+  graphics API (Vulkan or OpenGL).
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
   menus drawn over the game and how much the game behind them is darkened. In a course, the
   touch screen's HUD is drawn on the top screen too, by the game itself: the stocked item's
