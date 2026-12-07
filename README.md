@@ -18,7 +18,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 
 - **One screen** in every view: the game's menus, notices and file select appear in the
   middle of the picture (a pause menu as its buttons alone); the stocked item and the camera's
-  turns are buttons.
+  turns are buttons. **3DS mode** shows the game as the 3DS does instead: both screens, the top
+  one above the touch screen, at 5:3, the mouse (or a touch screen) as the stylus.
 - **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
   of the level, with the HUD kept at its shape in the corners (or within the middle 16:9). The
   game's camera is widened to the whole view, so enemies, blocks and coins at the sides are there

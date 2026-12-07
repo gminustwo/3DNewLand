@@ -236,7 +236,8 @@ void NoteWidened(float own_rad, float wide_rad) {
 constexpr u32 MapObjViewSet = 0x24DDF8, MapObjViewCall = 0x1C5994;   // (the map objects' view: its set-up, the call)
 constexpr float MapObjFar = 3000.f;
 void MapObjViewHook(CPU* c) {
-    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed)) return;
+    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed) ||
+        P::original.load(std::memory_order_relaxed)) return;
     float far; std::memcpy(&far, &c->s[3], 4);
     if (far < MapObjFar) std::memcpy(&c->s[3], &MapObjFar, 4);
 }

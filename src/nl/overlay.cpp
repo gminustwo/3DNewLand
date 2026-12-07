@@ -1612,10 +1612,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 SetVisible(false);
             }
         } else {
-            Note("Both screens, the top one above the touch screen, in the 3DS's 5:3 view, with the game's own HUD, "
-                 "map and menus on the touch screen: the mouse (or a touch screen) is the stylus. Your video and "
-                 "texture settings still apply; widescreen, the camera zoom and the HUD tab wait while it's on. Off "
-                 "by default.");
+            Note("The game as the 3DS shows it: both screens, the top one above the touch screen, in the 3DS's 5:3 "
+                 "view, with the game's own HUD and menus on the touch screen: the mouse (or a touch screen) is the "
+                 "stylus. Your video and texture settings still apply; widescreen, 4:3 mode and the HUD tab wait "
+                 "while it's on. Off by default.");
         }
 #endif
     };
@@ -1650,6 +1650,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         if (tab_item("Game", 0)) {
             if (l.active) {
                 DrawLauncher(l, label_width, default_focus, [&] {
+                    original_row();
                     skip_row();
                 });
                 // The game reads the language when it starts: in the launcher only, as in the emulator-based 1.x
@@ -1678,6 +1679,9 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             row("Volume");
             emulator_changed |= ImGui::SliderInt("##volume", &e.volume, 0, 100, "%d%%");
+            if (!l.active) {   // (the launcher's is under Play)
+                original_row();
+            }
 
             ImGui::Spacing();
             const ImVec2 button{-FLT_MIN, 0.f};
@@ -1762,8 +1766,8 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("Display", 1)) {
-            original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10, 4:3 mode and the camera zoom "
-                          "wait until it's off.");
+            original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10 and 4:3 mode wait until it's "
+                          "off.");
             if (e.deck_preset) {
                 // msr2ds measured on a Steam Deck OLED (2026-11-03, Samus Returns): 3x, the Deck's own 720p, left 40% of
                 // the GPU spare at 60 FPS; Super Mario 3D Land on a Deck is not measured yet.
@@ -2068,10 +2072,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("HUD", 2)) {
+            original_note("The HUD and the menus are the game's own, on the touch screen: these rows are for the single "
+                          "screen, and wait until it's off.");
+            ImGui::BeginDisabled(original);
             if (e.ultrawide_option) {
                 row("HUD within 16:9");
                 player_changed |= OnOff("##hud169", &p.hud_within_16_9);
-                default_focus();
+                if (!original) default_focus();
                 Note("In a view wider than 16:9 (21:9, 32:9), the coins, the time and the rest of the game's HUD keep to "
                      "the edges of its middle 16:9 instead of the window's. Off by default.");
             }
@@ -2082,6 +2089,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Behind the menus");
             player_changed |= ImGui::SliderFloat("##backdrop", &p.menu_backdrop, 0.f, 1.f, "%.2f");
             Note("How much the game behind those menus is darkened.");
+            ImGui::EndDisabled();
             end_tab_item();
         }
         if (tab_item("Controls", 3)) {
