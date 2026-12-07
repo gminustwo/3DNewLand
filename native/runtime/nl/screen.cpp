@@ -309,9 +309,11 @@ extern "C" int nl_overlay_wanted(void) {
 // over the menu) but a dialog's window. A world map's "HOME: Return to HOME Menu" line along the touch screen's bottom
 // (x below -0.8) is never shown. PWR_NL_OVSKIP=<hex key>,... leaves those out instead, in any frame (tests).
 namespace {
-// the course's HUD on the touch screen, told by its textures' keys: drawn there only (not on the file select or menus)
-constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x10172107,
-                                   0x43275a89, 0x5916e48d, 0x0142d26e, 0xee662e1e};
+// the course's HUD on the touch screen, told by its textures' keys: drawn there only (its white corner panel, the camera's
+// arrows, its top bar's backdrop, the stocked item's ring). Not its fonts or the star medal and lives icons: a file's
+// details (the file select's Copy / Erase screen) draw those too, and it was taken for a course's pause, its details
+// left out (2026-12-06, the user's Azahar clip).
+constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x43275a89};
 bool CourseFrame() {   // the touch screen's frame holds the course's HUD (menus over it or not)
     std::lock_guard<std::mutex> g(keys_lock);
     int found = 0;
