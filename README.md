@@ -43,9 +43,12 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 
 1. Download the newest release for your system from
    [Releases](https://github.com/gminustwo/3DNewLand/releases/latest): the Windows zip, the
-   Linux AppImage (Steam Deck too) or the Android APK.
+   Linux AppImage (Steam Deck too), the macOS zip (Apple Silicon) or the Android APK.
 2. Unpack it anywhere you can write to. Your saves, settings and logs go in a `user` folder
-   beside the program (beside the AppImage on Linux).
+   beside the program (beside the AppImage on Linux; on a Mac in
+   `~/Library/Application Support/3dnewland`, or in a `user` folder you make beside
+   `3dnewland.app`). The Mac app is not notarized: the first time, choose **Open Anyway** in
+   System Settings, Privacy & Security (or run `xattr -dr com.apple.quarantine 3dnewland.app`).
 3. Start `3dnewland.exe` (or the AppImage). In the launcher's GAME tab, choose your
    decrypted dump of **Super Mario 3D Land (USA, revision 1)**: a `.3ds`, `.cci`, `.cxi` or
    `.zcci` file. The launcher checks it and builds the native code (a few minutes, once).

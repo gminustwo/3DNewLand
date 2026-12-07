@@ -102,8 +102,8 @@ cat > "$c/Info.plist" <<EOF
   <key>CFBundleIconFile</key><string>3dnewland</string>
   <key>CFBundleIdentifier</key><string>io.github.gminustwo.newland</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>3dnewland</string>
-  <key>CFBundleDisplayName</key><string>3dnewland</string>
+  <key>CFBundleName</key><string>3DNewLand</string>
+  <key>CFBundleDisplayName</key><string>3DNewLand</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -111,7 +111,7 @@ cat > "$c/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>$min</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>3dnewland $version: GPL 3.0 or later. Not affiliated with Nintendo.</string>
+  <key>NSHumanReadableCopyright</key><string>3DNewLand $version: GPL 3.0 or later. Not affiliated with Nintendo.</string>
 </dict>
 </plist>
 EOF
