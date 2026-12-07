@@ -376,6 +376,7 @@ static uint32_t hud_tex[HUD_MAX_DRAWS], hud_cb[HUD_MAX_DRAWS];   /* (PWR_NL_HUDL
 static float hud_place[HUD_GROUPS][4];   /* each group's scale (across, along) and offset (x0, y0), as ov_sx, ov_sy, ov_x0, ov_y0 */
 static int hud_shown;   /* the game's last frame had it (frame interpolation's pictures do as it did: pica_overlay_hud_shown) */
 int pica_overlay_hud_shown(void) { return hud_shown; }
+static int ov_menu_seen;   /* overlay_replay: a draw of the menu's own (screen.cpp nl_overlay_menu_texture) has come */
 int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) {
     if (!overlay_replaying || overlay_card_drawing || !shaded) return 0;
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
@@ -402,15 +403,23 @@ int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) 
     int dbg_now = dbg;
     if (dbg && dbg_from > 1) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); dbg_now = (double)ts.tv_sec + ts.tv_nsec * 1e-9 - dbg_t0 >= dbg_from; }
     if (dbg_now && told < 400) { told++; fprintf(stderr, "ovkeys: %08x box x %.2f..%.2f y %.2f..%.2f (%u vertices)\n", key, x0, x1, y0, y1, count); }
-    extern int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1);
-    return key && nl_overlay_hidden_texture(key, x0, x1, y0, y1);
+    extern int nl_overlay_menu_texture(uint32_t key);
+    extern int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1, int after_menu);
+    if (key && nl_overlay_menu_texture(key)) ov_menu_seen = 1;   /* (the menu's first draw: what came before is under it) */
+    return nl_overlay_hidden_texture(key, x0, x1, y0, y1, ov_menu_seen);
 }
+/* the replays leave out the touch screen's writes to its color and depth buffers' places, sizes and formats and their
+   flushes (0x110, 0x111, 0x116 to 0x11F): the top screen's stay. Its depth and stencil access (0x112 to 0x115) are
+   its own: left out, a draw kept the top screen's last one, and around a coin taken, the sparkle's turned the stocked
+   item's depth test on against the course: the ring empty for half a second (2026-12-06, the user's clip at 9 s). */
+static int target_reg(uint32_t id) { return id >= 0x110 && id <= 0x11F && (id < 0x112 || id > 0x115); }
 static void overlay_replay(void) {
     float place[4], dim, sx, sy;   /* where the touch screen goes in the top screen's buffer (x0, y0 across, along), scale */
     if (!nl_overlay_place(place, &dim)) return;
     SBuf saved = { 0 };
     pica_state_save(&saved);
     overlay_replaying = 1;
+    ov_menu_seen = 0;
     static const uint16_t fbr[5] = { 0x116, 0x117, 0x11C, 0x11D, 0x11E };
     for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
     {   /* the game behind dimmed */

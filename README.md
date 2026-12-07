@@ -17,7 +17,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 ## Features
 
 - **One screen** in every view: the game's menus, notices and file select appear in the
-  middle of the picture; the stocked item and the camera's turns are buttons.
+  middle of the picture (a pause menu as its buttons alone); the stocked item and the camera's
+  turns are buttons.
 - **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
   of the level, with the HUD kept at its shape in the corners (or within the middle 16:9). The
   game's camera is widened to the whole view, so enemies, blocks and coins at the sides are there
@@ -64,6 +65,7 @@ the launcher says so when it sees one.
 | Turn the camera (it eases back) | Right stick left / right | 2 / 3, or drag with the right mouse button |
 | The game's 3D camera icons | Right stick up / down | 1 / 4 |
 | Use the stocked item | Back (View, Share, -) | Backspace |
+| The world map's touch screen (its worlds and courses): show, put away | Back; Back or B | Backspace; Backspace or Space |
 | Pause | Start | Tab |
 | Settings | Back + Start | F1 |
 | Save state / load state | Back + RB / Back + LB (Select + R / Select + L) | F5 / F8 |
@@ -78,7 +80,8 @@ Nintendo layout for menus, rebinding every control, the right stick's role, the 
 point and the stick's dead zone (5% by default) are on the settings' CONTROLS tab.
 
 On the 3DS the stocked item and the camera arrows are on the touch screen: here they are
-touches 3DNewLand makes for you while a course is on.
+touches 3DNewLand makes for you while a course is on. On a world map, Back shows its touch screen
+(the worlds' tabs and their courses) over the game, and Back or B puts it away.
 
 ## Settings
 
