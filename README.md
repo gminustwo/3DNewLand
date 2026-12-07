@@ -82,7 +82,9 @@ point and the stick's dead zone (5% by default) are on the settings' CONTROLS ta
 
 On the 3DS the stocked item and the camera arrows are on the touch screen: here they are
 touches 3DNewLand makes for you while a course is on. On a world map, Back shows its touch screen
-(the worlds' tabs and their courses) over the game, and Back or B puts it away. On the file select,
+(the worlds' tabs and their courses) over the game, and Back or B puts it away; there LB and RB
+choose the world, the stick or the D-pad moves a ring along the courses, and A takes Mario to
+the one it rings. On the file select,
 Left moves to a file's notebook and A opens it (Copy and Erase); there Left and Right choose and A
 picks.
 

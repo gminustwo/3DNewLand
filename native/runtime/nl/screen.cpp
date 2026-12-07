@@ -219,7 +219,6 @@ extern "C" void nl_bottom_frame(void) {}
 extern "C" int nl_skip_bottom_draw(int) { return 0; }
 extern "C" void nl_trigger(int) {}
 extern "C" void nl_trigger_hold(int, int) {}
-extern "C" int nl_footer_input(uint32_t*, uint32_t, int*, int*, int*, int*, int*) { return 0; }
 extern "C" int nl_touch_active(void) { return 0; }
 extern "C" void nl_touch_toggle(void) {}
 extern "C" void nl_touch_step(int, int) {}
@@ -598,6 +597,105 @@ extern "C" void nl_overlay_frame_end(void) {
         std::fprintf(stderr, "seen: %zu draws\n", seen_last.size());
         for (const SeenDraw& d : seen_last) std::fprintf(stderr, "  %08x x %.1f..%.1f y %.1f..%.1f\n", d.key, d.x0, d.x1, d.y0, d.y1);
     }
+}
+// ---- a world map's touch screen (Select) on the controller ----
+// On the 3DS its worlds' tabs and its courses are touched (2026-12-07, the user: "Lb and rb should tab between the worlds
+// at the top. then the stick or dpad should move a circle selector ... and pressing A takes him there"). While it is
+// pulled up: LB and RB touch the next world's tab to the left or right; the stick or the D-pad moves a ring (drawn by
+// pica.c, as the game has none) along the courses' track, from the one Mario is at; A touches the track's circle
+// there, which walks Mario to it (the course's icon above it does nothing). The game gets none of these while it shows
+// (Mario does not walk behind it). Their places come from the touch screen's draws as last drawn: the courses' icons
+// (the one line of icons below the tabs, 25 to 50 pixels tall), the track (92fff6da), the marker over Mario's course
+// (b912b655), the selected world's tab (d29bd3ff), 40 pixels apart from its first's middle at 20.
+namespace {
+constexpr uint32_t kTrack = 0x92fff6da, kMarioMark = 0xb912b655, kTabOn = 0xd29bd3ff;
+struct MapPanelGeo { std::vector<float> columns; float track_y = 0.f, tab_y = 0.f, mario_x = -1.f; int tab = -1; };
+MapPanelGeo ReadMapPanel() {
+    MapPanelGeo g;
+    std::lock_guard<std::mutex> lock(seen_lock);
+    std::vector<std::pair<int, int>> rows;   // (rounded top, bottom) of each candidate icon
+    for (const SeenDraw& d : seen_last) {
+        const float w = d.x1 - d.x0, h = d.y1 - d.y0;
+        if (d.key == kTrack) g.track_y = (d.y0 + d.y1) * .5f;
+        if (d.key == kMarioMark) g.mario_x = (d.x0 + d.x1) * .5f;
+        if (d.key == kTabOn) { g.tab = static_cast<int>(std::lround(((d.x0 + d.x1) * .5f - 20.f) / 40.f)); g.tab_y = (d.y0 + d.y1) * .5f; }
+        if (d.y0 > 46.f && h > 25.f && h < 50.f && w > 10.f && w < 45.f) rows.push_back({static_cast<int>(std::lround(d.y0)), static_cast<int>(std::lround(d.y1))});
+    }
+    std::pair<int, int> best{0, 0};
+    int best_n = 0;
+    for (const auto& r : rows) {
+        const int n = static_cast<int>(std::count(rows.begin(), rows.end(), r));
+        if (n > best_n) { best_n = n; best = r; }
+    }
+    if (best_n < 3) return g;
+    for (const SeenDraw& d : seen_last) {
+        if (static_cast<int>(std::lround(d.y0)) != best.first || static_cast<int>(std::lround(d.y1)) != best.second) continue;
+        const float cx = (d.x0 + d.x1) * .5f;
+        bool near = false;
+        for (float c : g.columns) near |= std::fabs(c - cx) < 8.f;
+        if (!near) g.columns.push_back(cx);
+    }
+    std::sort(g.columns.begin(), g.columns.end());
+    return g;
+}
+std::atomic<int> map_pick{-1};   // the ring's course (an index into the columns), -1 none
+std::atomic<float> map_ring_x{0.f}, map_ring_y{0.f};
+int MapPanelNav(uint32_t* buttons, int* take, int* x, int* y) {
+    constexpr uint32_t kA = 1u << 0, kRight = 1u << 4 | 1u << 28, kLeft = 1u << 5 | 1u << 29, kR = 1u << 8, kL = 1u << 9,
+                       kDirs = 0xF0u | 0xF0000000u;
+    static uint32_t was = ~0u, used;
+    static double touch_until;
+    static float touch_x, touch_y;
+    static int pick = -1;
+    const double now = Seconds();
+    const uint32_t b = *buttons, pressed = b & ~was;
+    was = b;
+    used &= b;
+    if (!MapPanelShown() || nl_overlay_visible()) { pick = -1; map_pick = -1; return 0; }
+    *take = 1 | 2;   // (the D-pad and the stick: the ring's)
+    const MapPanelGeo g = ReadMapPanel();
+    const int n = static_cast<int>(g.columns.size());
+    if (n && (pick < 0 || pick >= n)) {   // (as it opens, or another world: the course Mario is at)
+        pick = 0;
+        if (g.mario_x >= 0.f)
+            for (int i = 1; i < n; i++) if (std::fabs(g.columns[i] - g.mario_x) < std::fabs(g.columns[pick] - g.mario_x)) pick = i;
+    }
+    uint32_t take_now = pressed & (kA | kL | kR | kDirs);
+    if (n) {
+        if (pressed & kLeft) pick = std::max(0, pick - 1);
+        if (pressed & kRight) pick = std::min(n - 1, pick + 1);
+        if ((pressed & kA) && g.track_y > 0.f) {
+            touch_x = g.columns[pick]; touch_y = g.track_y; touch_until = now + 0.12;
+            std::fprintf(stderr, "[input] the world map's course %d of %d touched at %.0f, %.0f (A)\n", pick + 1, n, touch_x, touch_y);
+        }
+    }
+    if ((pressed & (kL | kR)) && g.tab >= 0) {
+        const int to = g.tab + ((pressed & kR) ? 1 : -1);
+        if (to >= 0 && to < 8) {
+            touch_x = 20.f + 40.f * static_cast<float>(to); touch_y = g.tab_y; touch_until = now + 0.12;
+            pick = -1;   // (the new world's courses: from Mario's, or its first)
+            std::fprintf(stderr, "[input] the world map's tab W%d touched (%s)\n", to + 1, (pressed & kR) ? "RB" : "LB");
+        }
+    }
+    used |= take_now;
+    *buttons &= ~(used | (b & (kA | kL | kR)));
+    map_pick = n ? pick : -1;
+    if (n) { map_ring_x = g.columns[pick]; map_ring_y = g.track_y; }
+    if (now < touch_until) { *x = static_cast<int>(touch_x); *y = static_cast<int>(touch_y); return 1; }
+    return 0;
+}
+}  // namespace
+// input.c: the touch screen's buttons on the controller before the rest (the world map's touch screen, MapPanelNav)
+extern "C" int nl_footer_input(uint32_t* buttons, uint32_t, int* take, int*, int*, int* x, int* y) {
+    return MapPanelNav(buttons, take, x, y);
+}
+// pica.c: the world map's ring (touch-screen pixels: its middle and radius), if any
+extern "C" int nl_overlay_focus_ring(float ring[3]) {
+    if (map_pick.load(std::memory_order_relaxed) < 0 || !MapPanelShown()) return 0;
+    ring[0] = map_ring_x.load(std::memory_order_relaxed);
+    ring[1] = map_ring_y.load(std::memory_order_relaxed);
+    ring[2] = 17.f;
+    return ring[1] > 0.f;
 }
 // pica.c: the box to draw the selection round (touch-screen pixels: x0, x1, y0, y1), if any
 extern "C" int nl_overlay_focus_box(float box[4]) {

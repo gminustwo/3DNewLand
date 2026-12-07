@@ -331,8 +331,16 @@ static void put_f24x4(float x, float y, float z, float w) {
 /* A rectangle of one color blended over the top screen (r: x0, y0, x1, y1 in its color buffer, 240 x 400): a shader of two
    moves at the end of the program memory, immediate-mode vertices, the primary color through the combiner, alpha
    blending, no textures, depth or culling (recomp-force's overlay card) */
+static void overlay_tris(const float *xy, int n, const float c[4]);
 static void overlay_card(const float r[4], const float c[4]) {
     if (!(c[3] > 0.f) || r[2] <= r[0] || r[3] <= r[1]) return;
+    const float x0 = r[0] / 120.f - 1.f, y0 = r[1] / 200.f - 1.f, x1 = r[2] / 120.f - 1.f, y1 = r[3] / 200.f - 1.f;
+    const float xy[12] = { x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1 };
+    overlay_tris(xy, 6, c);
+}
+/* triangles (n vertices, a list; xy: clip x across the 240, y along the 400) of one color, as overlay_card's */
+static void overlay_tris(const float *xy, int n, const float c[4]) {
+    if (!(c[3] > 0.f) || n < 3) return;
     static const uint32_t prog[3] = { 0x4C00007Fu,    /* mov o0, v0 */
                                       0x4C20107Fu,    /* mov o1, v1 */
                                       0x88000000u };  /* end */
@@ -356,10 +364,8 @@ static void overlay_card(const float r[4], const float c[4]) {
     write_reg(0x104, 0, 0xf); write_reg(0x105, 0, 0xf); write_reg(0x107, 0x00000F00u, 0xf);
     write_reg(0x112, 0xF, 0xf); write_reg(0x113, 0xF, 0xf); write_reg(0x114, 0, 0xf); write_reg(0x115, 0, 0xf);
     write_reg(0x25E, regs[0x25E] & ~0x300u, 0xf);   /* a triangle list */
-    const float x0 = r[0] / 120.f - 1.f, y0 = r[1] / 200.f - 1.f, x1 = r[2] / 120.f - 1.f, y1 = r[3] / 200.f - 1.f;
-    const float vx[6] = { x0, x1, x1, x0, x1, x0 }, vy[6] = { y0, y0, y1, y0, y1, y1 };
     write_reg(0x232, 0xF, 0xf);
-    for (int i = 0; i < 6; i++) { put_f24x4(vx[i], vy[i], 0.f, 1.f); put_f24x4(c[0], c[1], c[2], c[3]); }
+    for (int i = 0; i < n; i++) { put_f24x4(xy[2 * i], xy[2 * i + 1], 0.f, 1.f); put_f24x4(c[0], c[1], c[2], c[3]); }
     write_reg(0x245, 1, 0xf);   /* back to configuration: the vertices are drawn */
     write_reg(0x245, 0, 0xf);
 }
@@ -475,6 +481,31 @@ static void overlay_focus_marks(const float b[4]) {
         }
     }
 }
+/* The world map's course ring (screen.cpp nl_overlay_focus_ring: touch-screen pixels, its middle and radius): a ring in
+   the colors of the game's selection marks (dark red, an orange rim), breathing, about the track's circle chosen on
+   the controller. The touch screen's pixels placed as its draws are (ov_x0, ov_sx...), so it stays round. */
+static void overlay_focus_ring(const float ring[3]) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    const float t = (float)((double)ts.tv_sec + ts.tv_nsec * 1e-9), pulse = 1.2f + 1.2f * sinf(t * 6.2832f * .9f);
+    enum { SEG = 40 };
+    static float xy[SEG * 12];
+    for (int pass = 0; pass < 2; pass++) {   /* the rim (orange, a pixel wider each side), then the ring (dark red) */
+        const float g = pass ? 0.f : 1.f, r0 = ring[2] + pulse - g, r1 = ring[2] + pulse + 3.f + g;
+        const float c[4] = { pass ? .40f : .70f, pass ? .02f : .32f, 0.f, 1.f };
+        int k = 0;
+        for (int i = 0; i < SEG; i++) {
+            const float a0 = 6.2831853f * (float)i / SEG, a1 = 6.2831853f * (float)(i + 1) / SEG;
+            const float p[4][2] = { { ring[0] + r0 * cosf(a0), ring[1] + r0 * sinf(a0) }, { ring[0] + r1 * cosf(a0), ring[1] + r1 * sinf(a0) },
+                                    { ring[0] + r1 * cosf(a1), ring[1] + r1 * sinf(a1) }, { ring[0] + r0 * cosf(a1), ring[1] + r0 * sinf(a1) } };
+            static const int tri[6] = { 0, 1, 2, 0, 2, 3 };
+            for (int v = 0; v < 6; v++) {   /* touch pixels -> the touch screen's buffer -> placed -> clip */
+                const float bx = ov_x0 + (240.f - p[tri[v]][1]) * ov_sx, by = ov_y0 + (320.f - p[tri[v]][0]) * ov_sy;
+                xy[k++] = bx / 120.f - 1.f; xy[k++] = by / 200.f - 1.f;
+            }
+        }
+        overlay_tris(xy, SEG * 6, c);
+    }
+}
 static int target_reg(uint32_t id) { return id >= 0x110 && id <= 0x11F && (id < 0x112 || id > 0x115); }
 static void overlay_replay(void) {
     float place[4], dim, sx, sy;   /* where the touch screen goes in the top screen's buffer (x0, y0 across, along), scale */
@@ -532,8 +563,9 @@ static void overlay_replay(void) {
     pica_sw_imm_flush();
     if (ov_report) nl_overlay_frame_end();
     ov_report = 0;
-    {   float box[4]; extern int nl_overlay_focus_box(float box[4]);
+    {   float box[4], ring[3]; extern int nl_overlay_focus_box(float box[4]); extern int nl_overlay_focus_ring(float ring[3]);
         if (nl_overlay_focus_box(box)) { overlay_card_drawing = 1; overlay_focus_marks(box); overlay_card_drawing = 0; pica_sw_imm_flush(); }
+        if (nl_overlay_focus_ring(ring)) { overlay_card_drawing = 1; overlay_focus_ring(ring); overlay_card_drawing = 0; pica_sw_imm_flush(); }
     }
     overlay_replaying = 0;
     SRd r = { saved.p, saved.n, 0, 0 };
