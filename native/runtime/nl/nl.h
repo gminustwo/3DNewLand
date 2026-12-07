@@ -221,6 +221,10 @@ int  nl_pack_download_option(void);
 int  nl_pack_download_installed(void);
 int  nl_pack_download_state(char *note, int size, float *progress);
 void nl_pack_download(int start);
+int  nl_fps60_option(void);                    /* AlonBorodAHub's 60 FPS patch made a game mod (launcher.cpp): offered */
+int  nl_fps60_installed(void);                 /* its mod folder is there */
+int  nl_fps60_state(char *note, int size);     /* 0 none, 1 under way, 2 installed, 3 failed */
+void nl_fps60_install(void);
 int  nl_textures_add_pack(const char *dir);   /* the enabled packs, highest priority first, before the game starts */
 void nl_textures_start(void);
 int  nl_textures_active(void);

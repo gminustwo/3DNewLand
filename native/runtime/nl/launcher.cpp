@@ -2601,6 +2601,130 @@ void StopPackDownload() {
     if (PJ().worker.joinable()) PJ().worker.join();
 }
 
+// ---- AlonBorodAHub's 60 FPS patch (github.com/AlonBorodAHub/mario-3d-land-60fps), made a game mod from the Mods tab ----
+// 2026-12-06, the user (asked whether to use it, as Okxmir's port does: "sure"). For the USA game, revision 1, the one
+// 3dnewland plays: its code.ips from the commit that added it, checked by SHA-256, and the executable header from the
+// player's own game file with the larger .bss the patch's added state needs (0x3C: 0x7e684), checked before and after
+// against the hashes its own installer uses (patch/manifest.json). Written as mods/game/60 FPS (AlonBorodAHub)/: the
+// mod list switches it on and off, and the game runs the patch's code on its interpreter. Nothing of it is in the
+// port's package: it is only ever downloaded from its author. A folder of that name the player made is never replaced
+// (only one this made: its marker file).
+constexpr const char* Fps60Url =
+    "https://raw.githubusercontent.com/AlonBorodAHub/mario-3d-land-60fps/eab11f6cc03c9df6ba06cd56af1ac28e7cf64a09/patch/code.ips";
+constexpr const char* Fps60Sha256 = "6cdc315748eb2eb1461ed5447bb9fdb65b195d49f4237bd760bbf5166bd2004f";
+constexpr const char* Fps60HeaderSha256 = "01f86be6de4921dfda7aa74c390ab3243ba981482140bc8efb0c62fc51697b70";
+constexpr const char* Fps60PatchedHeaderSha256 = "eb5b98f4e27c7370d2d20513580cf77220ef173f7fcda59ab76d27cf6be10b2d";
+constexpr const char* Fps60Name = "60 FPS (AlonBorodAHub)";
+constexpr const char* Fps60Marker = ".3dnewland-download";
+
+struct Fps60Job {
+    std::mutex lock;
+    std::thread worker;
+    int state = 0;   // 0 none, 1 under way, 2 installed, 3 failed
+    std::string note;
+};
+Fps60Job& FJ() {
+    static Fps60Job* job = new Fps60Job;   // (never freed: no static destructor meets a running worker at exit)
+    return *job;
+}
+fs::path Fps60Folder() { return FromUtf8(NativeMods::GameModFolder()) / FromUtf8(Fps60Name); }
+void Fps60Status(int state, const std::string& note) {
+    std::scoped_lock lock{FJ().lock};
+    FJ().state = state;
+    FJ().note = note;
+}
+std::string HexOf(const std::uint8_t* d, std::size_t n) {
+    static const char* const digits = "0123456789abcdef";
+    std::string s;
+    for (std::size_t i = 0; i < n; ++i) { s += digits[d[i] >> 4]; s += digits[d[i] & 15]; }
+    return s;
+}
+
+// The game's executable header with the patch's .bss: "" when made, else what went wrong
+std::string Fps60Header(const std::string& game, std::vector<std::uint8_t>& ex) {
+    DumpFile* d = dump_open(game.c_str());
+    if (!d) return "The game file could not be opened.";
+    std::uint8_t h[0x200];
+    std::uint64_t ncch = 0;
+    int plain = 0;
+    ex.assign(0x800, 0);
+    const bool read = dump_ncch(d, h, &ncch, &plain) == 0 && plain && dump_read(d, ncch + 0x200, ex.data(), ex.size()) == 0;
+    dump_close(d);
+    if (!read) return "The game file's executable header could not be read.";
+    std::uint8_t sum[32];
+    dump_sha256(ex.data(), ex.size(), sum);
+    if (HexOf(sum, 32) != Fps60HeaderSha256) return "The patch is for the USA game, revision 1: this game file is another.";
+    ex[0x3C] = 0x84; ex[0x3D] = 0xe6; ex[0x3E] = 0x07; ex[0x3F] = 0x00;   // .bss 0x7e684
+    dump_sha256(ex.data(), ex.size(), sum);
+    if (HexOf(sum, 32) != Fps60PatchedHeaderSha256) return "The patched executable header came out wrong.";
+    return {};
+}
+
+void StartFps60Install() {
+    {
+        std::scoped_lock lock{FJ().lock};
+        if (FJ().state == 1) return;
+        FJ().state = 1;
+        FJ().note = "Downloading the patch";
+    }
+    if (FJ().worker.joinable()) FJ().worker.join();
+    std::string game;
+    {
+        std::scoped_lock lock{S.lock};
+        game = S.game;
+    }
+    FJ().worker = std::thread([game] {
+        const fs::path dir = PackDownloads(), ips = dir / "60fps-code.ips";
+        std::error_code e;
+        const std::string error = [&]() -> std::string {
+            if (game.empty()) return "Set up the game first: the patch needs your game file.";
+            if (fs::exists(Fps60Folder(), e) && !fs::exists(Fps60Folder() / Fps60Marker, e)) {
+                return "A folder named \"" + std::string(Fps60Name) + "\" is already in the game mods folder.";
+            }
+            std::vector<std::uint8_t> ex;
+            if (const std::string why = Fps60Header(game, ex); !why.empty()) return why;
+            const std::string curl = SystemTool("curl");
+            if (curl.empty()) return "Downloading needs curl, which this system does not have.";
+            fs::create_directories(dir, e);
+            fs::remove(ips, e);
+            Child c;
+            if (!Spawn({curl, "-sSfL", "--retry", "2", "--connect-timeout", "30", "--max-time", "120", "-o", Utf8(ips), Fps60Url},
+                       {}, false, {}, true, c)) {
+                return "The download could not start.";
+            }
+            int code;
+            while ((code = Poll(c, false)) == -1) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            Close(c);
+            if (code != 0) return "The download failed. Check the internet connection.";
+            if (Sha256(ips) != Fps60Sha256) return "The downloaded patch is not the one tested (its SHA-256 differs).";
+            const fs::path folder = Fps60Folder();
+            fs::remove_all(folder, e);   // this button's earlier copy (its marker: checked above)
+            fs::create_directories(folder / "exefs", e);
+            fs::copy_file(ips, folder / "exefs" / "code.ips", fs::copy_options::overwrite_existing, e);
+            if (e) return "The patch could not be put in the game mods folder.";
+            {
+                std::ofstream o(folder / "exheader.bin", std::ios::binary | std::ios::trunc);
+                o.write(reinterpret_cast<const char*>(ex.data()), static_cast<std::streamsize>(ex.size()));
+                if (!o) return "The executable header could not be written.";
+            }
+            std::ofstream(folder / Fps60Marker, std::ios::binary) << Fps60Url << "\n";
+            return {};
+        }();
+        fs::remove(ips, e);
+        if (!error.empty()) {
+            std::fprintf(stderr, "[mods] 60 FPS patch: not installed: %s\n", error.c_str());
+            Fps60Status(3, error);
+        } else {
+            std::fprintf(stderr, "[mods] 60 FPS patch: installed in mods/game/%s/ (from github.com/AlonBorodAHub, %s)\n", Fps60Name,
+                         std::string(Fps60Sha256).substr(0, 16).c_str());
+            Fps60Status(2, "Installed: it's in the list above, on. Turn it off there for the game's own 30 frames.");
+        }
+    });
+}
+void StopFps60Install() {
+    if (FJ().worker.joinable()) FJ().worker.join();
+}
+
 // ---- bug reports: the REPORT tab, sent to the repository's GitHub Issues with a play session's log ----
 // The player chooses the log of the session where the problem happened (user/logs: one for each start of the game, the
 // newest 10 kept, runtime/log.c), writes what happened and where, and ticks the two checks the repository's bug report
@@ -3414,6 +3538,7 @@ extern "C" void nl_report_tick(void) {
 // worker left running would end the program there (a joinable std::thread); the others leave with _exit.
 extern "C" void nl_report_stop(void) {
     StopPackDownload();   // (the 4K texture pack's download, if the game's menu started one)
+    StopFps60Install();
     {
         std::scoped_lock lock{S.lock};
         if (!S.in_game) return;
@@ -3456,6 +3581,24 @@ extern "C" void nl_pack_download(int start) {
     }
     StartPackDownload();
 }
+/// AlonBorodAHub's 60 FPS patch as a game mod (StartFps60Install): offered where curl is, as the pack's download
+extern "C" int nl_fps60_option(void) {
+#ifdef __ANDROID__
+    return 0;
+#else
+    return SystemTool("curl").empty() ? 0 : 1;
+#endif
+}
+extern "C" int nl_fps60_installed(void) {
+    std::error_code e;
+    return fs::exists(Fps60Folder() / Fps60Marker, e) ? 1 : 0;
+}
+extern "C" int nl_fps60_state(char* note, int size) {
+    std::scoped_lock lock{FJ().lock};
+    if (note && size > 0) std::snprintf(note, static_cast<std::size_t>(size), "%s", FJ().note.c_str());
+    return FJ().state;
+}
+extern "C" void nl_fps60_install(void) { StartFps60Install(); }
 
 // The overlay's launcher actions (overlay_host.cpp)
 extern "C" void nl_launcher_action(int kind, const char* text) {
@@ -3692,6 +3835,7 @@ int Launcher() {
                       static_cast<int>(file.Number("native", "aniso", 1)), file.String("native", "filter", "fsr") != "linear",
                       file.Bool("native", "power_saving", NL::PowerSavingDefault()));
     ReadGame();
+    if (std::getenv("PWR_NL_FPS60_INSTALL")) StartFps60Install();   // (a test: the Mods tab's 60 FPS patch button)
     CheckCode();
     S.report_logs = ScanLogs();   // (the REPORT tab's, there when it first shows; looked at again each time it does)
 #ifdef __ANDROID__

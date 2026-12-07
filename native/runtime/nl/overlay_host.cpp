@@ -189,6 +189,10 @@ NL::ModsSnapshot ScanMods() {
     char note[256];
     s.download_state = nl_pack_download_state(note, sizeof note, &s.download_progress);
     s.download_note = note;
+    s.fps60_option = nl_fps60_option();   // AlonBorodAHub's 60 FPS patch (launcher.cpp)
+    s.fps60_installed = nl_fps60_installed() != 0;
+    s.fps60_state = nl_fps60_state(note, sizeof note);
+    s.fps60_note = note;
     return s;
 }
 
@@ -210,6 +214,20 @@ void PollPackDownload() {
     note = now_note;
     if (installed) RefreshMods();   // the new pack in the list (and the restart line, in a game)
     else O().SetDownload(state, progress, note, nl_pack_download_installed() != 0);
+}
+
+/// Each frame: the 60 FPS patch's install as it goes, and the mod list again once it is there
+void PollFps60() {
+    static int state = -1;
+    static std::string note;
+    char now_note[256];
+    const int now = nl_fps60_state(now_note, sizeof now_note);
+    if (now == state && note == now_note) return;
+    const bool installed = now == 2 && state != 2 && state != -1;
+    state = now;
+    note = now_note;
+    if (installed) RefreshMods();
+    else O().SetFps60(state, note, nl_fps60_installed() != 0);
 }
 
 std::atomic<unsigned> mods_generation{0};   // raised by each RefreshMods: a background scan begun before it is stale
@@ -929,8 +947,12 @@ extern "C" void nl_overlay_frame(void) {
         case Kind::TexturePackDownload:
             nl_pack_download(action.value);
             break;
+        case Kind::Fps60Install:
+            nl_fps60_install();
+            break;
         }
     }
     PollPackDownload();
+    PollFps60();
     PollModsScan();
 }

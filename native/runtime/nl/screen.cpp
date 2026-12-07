@@ -504,3 +504,64 @@ extern "C" void nl_sm3dl_cheats_install(void) {
         std::fprintf(stderr, "[cheats] a life kept (%d lives, record %08x)\n", lives, record);
     });
 }
+
+// A job request queued while it is still in its queue. The game's job threads queue requests with 0x1FB0D0 (0x1FB0C8
+// takes the owner from a table first): the request's next pointer set to 0 and its state to 1, the owner's lock taken,
+// then the list walked to its end and the request hung there. A request already in the list had the rest of the list
+// cut off behind it and then pointed at itself: the next walk of the list never ended, a job thread of priority 36
+// spun at 0x1FB114 above the game's main thread and the game froze (2 of ~30 state loads in tests, and one of four
+// runs with the 60 FPS patch, 2026-12-06). With the lock held, a request found in the list is taken out of its place
+// first (the cut mended with the next pointer it had on entry), so the function hangs it at the end once, as a request
+// queued again would be on the 3DS, and every request behind it stays queued. Logged each time (the first 20).
+namespace {
+constexpr uint32_t QueueWithTable = 0x1fb0c8, Queue = 0x1fb0d0, QueueLocked = 0x1fb0f8;
+struct QueueEntry {
+    uint32_t owner, node, next;
+};
+QueueEntry queue_entry[64];   // each guest thread's request being queued (k_current_index)
+extern "C" int k_current_index(void);
+QueueEntry* ThreadEntry() {
+    const int i = k_current_index();
+    return i >= 0 && i < 64 ? &queue_entry[i] : nullptr;
+}
+void QueueNoted(uint32_t owner, uint32_t node) {
+    QueueEntry* e = ThreadEntry();
+    if (!e) return;
+    const bool ok = owner >= 0x00100000u && owner < 0x20000000u && node >= 0x00100000u && node < 0x20000000u;
+    *e = ok ? QueueEntry{owner, node, rd32(node + 0x14)} : QueueEntry{};
+}
+}  // namespace
+extern "C" void nl_sm3dl_fixes_install(void) {
+    // ldr r0, [r0, #0x68]; push {r3-r7, lr}; str r0, [r1, #0x14] (r0 = 0); after the lock's bl: ldr r0, [r4, #0x2c]
+    if (rd32(QueueWithTable) != 0xE5900068u || rd32(Queue) != 0xE92D40F8u || rd32(Queue + 0xC) != 0xE5810014u ||
+        rd32(QueueLocked) != 0xE594002Cu || rd32(0x1fb114) != 0xE1A00001u) {
+        std::fprintf(stderr, "nl: the job queue's code is not where it was expected: a request queued twice is not mended\n");
+        return;
+    }
+    rt_add_call_hook(QueueWithTable, [](CPU* c) {
+        if (c->r[0] >= 0x00100000u && c->r[0] < 0x20000000u) QueueNoted(rd32(c->r[0] + 0x68), c->r[1]);
+    });
+    rt_add_call_hook(Queue, [](CPU* c) { QueueNoted(c->r[0], c->r[1]); });
+    rt_add_call_hook(QueueLocked, [](CPU* c) {
+        QueueEntry* e = ThreadEntry();
+        if (!e || !e->node || e->owner != c->r[4] || e->node != c->r[5]) return;
+        const QueueEntry q = *e;
+        *e = QueueEntry{};
+        uint32_t prev = 0, at = rd32(q.owner + 0x2c);
+        for (int steps = 0; at && steps < 4096; steps++) {
+            if (at == q.node) {   // in the list already: out of its place, the rest of the list behind it kept
+                if (prev) wr32(prev + 0x14, q.next);
+                else wr32(q.owner + 0x2c, q.next);
+                static std::atomic<int> told{0};
+                if (told.fetch_add(1, std::memory_order_relaxed) < 20)
+                    std::fprintf(stderr, "nl: a job request queued while still queued (%08x in %08x's list, %d ahead of it): hung at the "
+                                         "end once (the freeze at 0x1FB114)\n", q.node, q.owner, steps);
+                return;
+            }
+            if (at < 0x00100000u || at >= 0x20000000u) return;
+            prev = at;
+            at = rd32(at + 0x14);
+        }
+    });
+    std::fprintf(stderr, "nl: a job request queued twice is mended (the freeze at 0x1FB114)\n");
+}
