@@ -273,11 +273,23 @@ constexpr uint32_t kMenuTextures[] = {
 // draws the file select's buttons, unseen, under it for three frames, and they were taken for the file select (the
 // guide dimmed over the title for a tenth of a second, 2026-12-05). A frame with two of them is not a menu.
 constexpr uint32_t kTitleGuide[] = {0xffb245fa, 0xaf0b94e4, 0xebe9c903, 0xdeba7f8d};
+bool MenuTexture(uint32_t key) {
+    for (uint32_t k : kMenuTextures) if (k == key) return true;
+    return false;
+}
+bool MenuFrame() {   // the touch screen's frame draws a menu (its buttons or a dialog window)
+    std::lock_guard<std::mutex> g(keys_lock);
+    for (int i = 0; i < frame_key_count; i++) if (MenuTexture(frame_keys[i])) return true;
+    return false;
+}
+std::atomic<bool> map_panel{false};   // a world map's touch screen pulled up (Select; nl_injected_touch)
+bool MapPanelShown();                 // (below: with the world map's frame and no menu over it)
 }
 extern "C" int nl_overlay_wanted(void) {
     static int force = -2;
     if (force == -2) { const char* e = std::getenv("PWR_NL_OVERLAY"); force = e ? std::atoi(e) : -1; }
     if (force >= 0) return force;
+    if (MapPanelShown()) return 1;
     std::lock_guard<std::mutex> g(keys_lock);
     int guide = 0;
     for (int i = 0; i < frame_key_count; i++)
@@ -287,20 +299,19 @@ extern "C" int nl_overlay_wanted(void) {
         for (uint32_t k : kMenuTextures) if (frame_keys[i] == k) return 1;
     return 0;
 }
-// Draws of the touch screen left out of its menu on the top screen (pica.c pica_overlay_skip), by their textures' keys
-// and boxes (clip units: x from the bottom, -1, to the top, 1; y from the right, -1, to the left, 1): under the pause
-// menu, the course's HUD but its top bar (x above 0.6: the course's name, the star medals, the lives), so the menu's
-// buttons stand on the game alone: the stocked item's ring (43275a89 and its "NO ITEM" 10172107, b5e36914, 43ddd0e5,
-// whose digits also write the course's number in the top bar), the camera arrows (b9677785, and the yellow circles 0c300b4f in the lower half: the
-// same texture is on the file select) and the white corner panel (42bb2088). Only in a frame with the course's HUD.
-// PWR_NL_OVSKIP=<hex key>,... leaves those out instead, in any frame (tests).
+// Draws of the touch screen left out of its menu on the top screen (pica.c pica_overlay_skip), by their textures' keys,
+// boxes (clip units: x from the bottom, -1, to the top, 1; y from the right, -1, to the left, 1) and order. A pause menu
+// over a course or a world map shows its buttons and dialogs alone, on the game (2026-12-06, the user: "we don't need
+// the top banner with W1-1 the coins and lives", and a world map's pause "pulls up the bottom screen"): everything the
+// touch screen draws before the menu's first draw (pica.c: a draw with one of kMenuTextures) is left out (the course's
+// HUD: the stocked item's ring and what is in it, the camera's arrows, the corner panel, the top bar's backdrop; a world
+// map's tabs and course list), and after it, the course's top bar (x above 0.6: its name, star medals and lives, drawn
+// over the menu) but a dialog's window. A world map's "HOME: Return to HOME Menu" line along the touch screen's bottom
+// (x below -0.8) is never shown. PWR_NL_OVSKIP=<hex key>,... leaves those out instead, in any frame (tests).
 namespace {
 // the course's HUD on the touch screen, told by its textures' keys: drawn there only (not on the file select or menus)
 constexpr uint32_t kCourseHud[] = {0x42bb2088, 0xb9677785, 0x7a9afa54, 0x10172107,
                                    0x43275a89, 0x5916e48d, 0x0142d26e, 0xee662e1e};
-constexpr uint32_t kHiddenUnderMenus[] = {0x43275a89, 0x10172107, 0xb5e36914, 0x43ddd0e5,
-                                          0xb9677785, 0x42bb2088};
-constexpr uint32_t kYellowCircle = 0x0c300b4f;
 bool CourseFrame() {   // the touch screen's frame holds the course's HUD (menus over it or not)
     std::lock_guard<std::mutex> g(keys_lock);
     int found = 0;
@@ -321,10 +332,15 @@ bool MapFrame() {
     return found >= 2;
 }
 }  // namespace
+namespace {
+bool MapPanelShown() { return map_panel.load(std::memory_order_relaxed) && MapFrame() && !MenuFrame(); }
+}
 // In a course: its HUD on the touch screen (a pause menu over it or not). Told by the frame, not the stage files read
 // (nl_scene): a save state loads none.
 extern "C" int nl_course_shown(void) { return CourseFrame() ? 1 : 0; }
-extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1) {
+extern "C" int nl_map_shown(void) { return MapFrame() ? 1 : 0; }   // (a world map: its touch screen's frame)
+extern "C" int nl_overlay_menu_texture(uint32_t key) { return MenuTexture(key) ? 1 : 0; }
+extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1, int after_menu) {
     (void)y0; (void)y1;
     static std::vector<uint32_t> test;
     static int read = 0, testing = 0;
@@ -342,9 +358,13 @@ extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float
         }
     }
     if (testing) return std::find(test.begin(), test.end(), key) != test.end();
-    if (x0 >= .6f || !CourseFrame()) return 0;   // (the top bar stays whole: its fonts are the ring's too)
-    for (uint32_t k : kHiddenUnderMenus) if (k == key) return 1;
-    return key == kYellowCircle && x1 < .3f;
+    const bool map = MapFrame();
+    if (!map && !CourseFrame()) return 0;   // (the file select, the title's menus, dialogs elsewhere: whole)
+    const bool menu = MenuTexture(key);
+    if (map && x1 < -.8f && !menu) return 1;   // the HOME Menu line
+    if (MapPanelShown()) return 0;             // the map's touch screen pulled up: the rest of it
+    if (!after_menu) return 1;                 // what the menu is drawn over
+    return x0 >= .6f && !menu;                 // the course's top bar over it
 }
 
 // Placed in the middle of the top screen's buffer (240 across, 400 along), 90% of its height at the HUD tab's size 1
@@ -393,11 +413,48 @@ extern "C" int nl_course_hud_on_top(void) {
     static const int off = [] { const char* e = std::getenv("PWR_NL_HUD_ON_TOP"); return e && *e == '0'; }();   // (=0: off, a test)
     return !off && CourseHud() ? 1 : 0;
 }
+// A world map's touch screen (its worlds' tabs and their courses) pulled up on the top screen by Select and put away by
+// Select or B (2026-12-06, the user: "on the level select screen I would like the bottom screen to be pulled up when
+// you hit select ... put away by hitting select or B"). On a world map the game never gets Select (it paused there, as
+// on Start), nor B while the map's touch screen shows and until the B that put it away is let go. A pause menu puts it
+// away; so does leaving the map.
+namespace {
+void MapPanelInput(uint32_t* buttons) {
+    constexpr uint32_t kB = 1u << 1;
+    static bool select_was = true, b_was = true, b_held;   // (a button held onto the map does nothing)
+    const uint32_t b = *buttons;
+    const bool select = (b & kSelect) != 0, back = (b & kB) != 0;
+    const bool map_frame = MapFrame(), menu = MenuFrame(), map = !nl_overlay_visible() && map_frame && !menu;
+    static double off_since;   // (put away by a menu, or a quarter of a second off the map: not by a frame or two between worlds)
+    const double now = Seconds();
+    if (map_frame || nl_overlay_visible()) off_since = now;
+    if (!map) {
+        if (map_panel.load(std::memory_order_relaxed) && (menu || now - off_since > .25)) {
+            map_panel = false;
+            std::fprintf(stderr, "[input] the world map's touch screen put away (%s)\n", menu ? "a menu" : "the map left");
+        }
+        select_was = select; b_was = back;
+        return;
+    }
+    bool shown = map_panel.load(std::memory_order_relaxed);
+    if (select && !select_was) shown = !shown;
+    else if (shown && back && !b_was) { shown = false; b_held = true; }
+    if (shown != map_panel.load(std::memory_order_relaxed)) {
+        map_panel = shown;
+        std::fprintf(stderr, "[input] the world map's touch screen %s (%s)\n", shown ? "pulled up" : "put away", select && !select_was ? "Select" : "B");
+    }
+    if (!back) b_held = false;
+    *buttons &= ~kSelect;
+    if (shown || b_held) *buttons &= ~kB;
+    select_was = select; b_was = back;
+}
+}  // namespace
 extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
     static int turn_dir;                 // the arrow held: -1 left, 1 right, 0 none
     static double ring_until, lift_until;  // the ring's touch (at least 0.12 s); a lifted finger between two touches
     static int item_was;
     const double now = Seconds();
+    MapPanelInput(buttons);
     const bool course = !nl_overlay_visible() && !nl_overlay_menu_shown() && CourseHud();
     const uint32_t b = *buttons;
     if (!course) {

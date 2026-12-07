@@ -96,7 +96,7 @@ int pica_num_attrs(void);                          /* attribute count of the cur
 int  pica_top_ui(void);
 int  pica_overlay_replaying(void);   /* pica.c: the touch screen's menu being drawn again into the top screen */
 /* the game's interface in a wider view (pica_sw.c): 0 not the interface, 1 placed (kept within the HUD's edges), 2 a panel
-   across the screen (the view's) */
+   across the screen (the view's), 3 left out (not drawn) */
 typedef struct { int on; float ax, ay, kx, ky, gx[3][2], gy[3][2]; } UiExtend;
 float pica_world_aspect(void);   /* the aspect a world draw's projection was made for (0: none found) */
 void pica_world_lens(float g, float msx, float msy, float *mox, float *moy);   /* its shake kept at the game's own (pica_sw.c) */

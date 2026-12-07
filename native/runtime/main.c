@@ -1236,6 +1236,10 @@ int main(int argc, char **argv) {
                     extern void nl_state_quick_load(void); quick_loaded = 1; nl_state_quick_load();
                     extern void nl_test_mark_loaded(void); nl_test_mark_loaded();
                 }
+                static int quick_saved;   /* PWR_QUICK_SAVE_AT=<s>: the quick state saved at that run time (tests: a state made where a script stands) */
+                if (getenv("PWR_QUICK_SAVE_AT") && !quick_saved && t - t0 >= atof(getenv("PWR_QUICK_SAVE_AT"))) {
+                    extern void nl_state_quick_save(void); quick_saved = 1; nl_state_quick_save();
+                }
                 if (getenv("PWR_TEST_CRASH") && t - t0 >= atof(getenv("PWR_TEST_CRASH"))) {   /* a crash on purpose at that run time: the crash report's test */
                     fprintf(stderr, "native: PWR_TEST_CRASH: crashing on purpose\n");
 #ifdef _WIN32

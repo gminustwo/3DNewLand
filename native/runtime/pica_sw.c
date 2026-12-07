@@ -1078,6 +1078,13 @@ static float hud_tr[4]; static unsigned hud_tr_frame = ~0u;   /* the HUD's upper
 int pica_top_hud_timer(float box[4]) {
     static float held_h;
     if (hud_tr_frame != g_pica_ui_frame || !(hud_tr[1] > hud_tr[0])) return 0;
+    {   /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
+           it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
+           middle of their view (2026-12-06, the user's clip at 2:28) */
+        extern void nl_ui_edges(float *ex, float *ey);
+        float ex = 1.f, ey = 1.f; nl_ui_edges(&ex, &ey);
+        if (hud_tr[1] < .9f * ex || hud_tr[2] > -.9f * ey) return 0;
+    }
     const float h = hud_tr[1] - hud_tr[0];
     if (!(held_h > 0.f) || fabsf(h - held_h) <= held_h * .1f) held_h = h;
     box[1] = hud_tr[1]; box[0] = hud_tr[1] - held_h; box[2] = hud_tr[2]; box[3] = hud_tr[3];
@@ -1087,6 +1094,40 @@ typedef struct { float x0, x1, y0, y1; } UiBox;
 #define UI_BOXES 256
 static UiBox ui_now[UI_BOXES], ui_groups[UI_BOXES];
 static int ui_nnow, ui_ngroups;
+/* The world map's stocked item, in its bubble at the upper right: a model the game puts in its world just before the
+   camera, where the bubble is on the 3DS's screen, drawn by the world's camera (widened for the view: nl/camera_fov.cpp)
+   and so where the bubble was in the 3DS's part of the view, while the bubble, the HUD's, went to the view's edge: the
+   flower or leaf beside its bubble (2026-12-06, the user's clip at 4:26 and 7:28). A world draw on a world map lying
+   wholly in the HUD's group at the upper right (last frame's groups: the bubble's), in the 3DS's framing (its clip space
+   times g down the screen and g^2 across, g the widening; 1 with the 3DS's own camera), goes where that group goes: its
+   offsets (dx, dy, clip units) as the interface's. (pica_vk.c / pica_gl.c; such draws shaded on the CPU: ui_world_probe) */
+static int ui_world_group(float x0, float x1, float y0, float y1, float *dx, float *dy) {
+    for (int i = 0; i < ui_ngroups; i++) {
+        const UiBox *g = &ui_groups[i];
+        const float cx = (g->x0 + g->x1) * .5f, cy = (g->y0 + g->y1) * .5f, m = .02f;
+        if (cx <= 1.f / 3 || cy >= -1.f / 3) continue;   /* (the upper right's: the bubble's corner) */
+        if (x0 < g->x0 - m || x1 > g->x1 + m || y0 < g->y0 - m || y1 > g->y1 + m) continue;
+        float sx, sy, ex = 1.f, ey = 1.f;
+        nl_ui_scale(&sx, &sy); nl_ui_edges(&ex, &ey);
+        *dy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
+        *dx = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
+        return 1;
+    }
+    return 0;
+}
+int pica_ui_world_place(const Vtx *shaded, const uint32_t *slots, uint32_t count, float g, float *dx, float *dy) {
+    extern int nl_map_shown(void);
+    if (!shaded || !count || !(g >= 1.f) || !ui_ngroups || !nl_map_shown()) return 0;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; i < count; i++) {
+        const Vtx *v = &shaded[slots[i]];
+        if (!(v->pos.w > 1e-6f)) return 0;
+        const float x = v->pos.x / v->pos.w * g, y = v->pos.y / v->pos.w * g * g;
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return ui_world_group(x0, x1, y0, y1, dx, dy);
+}
 static unsigned ui_frame_seen;
 static void ui_frame_end(void) {   /* this frame's boxes -> groups (connected when within the gap), for the next frame */
     const float gap = .05f;
@@ -1143,6 +1184,18 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
         if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w;
     }
     if (!count || w1 > w0 * 1.15f) return 0;
+    {   /* The stereoscopic 3D's mode badge (two "3D" plates in the screen's lower left: a dark box, the plate, its mark,
+           each one quad) the game shows for two seconds at each course's start, for the 3DS's 3D slider: never shown
+           (2026-12-06, the user: "remove the 3D effect thing on the bottom left. We never need that"). Told by their
+           textures' sizes and formats first, then their content (pica.c tex_key), and the corner they are in. */
+        const uint32_t dim = R(0x082), fmt = R(0x08E) & 15;
+        const int plate = dim == 0x00400020u && fmt == 11, mark = dim == 0x00200020u && fmt == 5, box = dim == 0x00080008u && fmt == 10;
+        if (count <= 6 && (R(0x080) & 1) && (plate || mark || box) && x1 < 0.f && y0 > .3f) {
+            extern uint32_t pica_tex_key(void);
+            const uint32_t k = pica_tex_key();
+            if ((plate && k == 0x64a44b66u) || (mark && k == 0x257f31fau) || (box && k == 0xdc38d7a7u)) return 3;
+        }
+    }
     float sx, sy;
     nl_ui_scale(&sx, &sy);
     /* the edges the HUD keeps to (clip units from the middle): the view's, or with "HUD within 16:9" its middle 16:9's */
@@ -1267,9 +1320,9 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             if (py0 < hud_tr[2]) hud_tr[2] = py0; if (py1 > hud_tr[3]) hud_tr[3] = py1;
         }
     }
-    if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void);
-                fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
-                        x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
+    if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void); extern uint32_t pica_tex_key(void);
+                fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x key %08x dim %08x fmt %u, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
+                        x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, pica_tex_key(), R(0x082), R(0x08E) & 15, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());
                 static uint64_t uni_seen[16]; static int uni_n;   /* PWR_NL_UIDBG_UNI=1: each shader's float uniforms, once */
                 const uint64_t key = pica_vsgen_key(); int known = 0;
                 for (int i = 0; i < uni_n; i++) known |= uni_seen[i] == key;
@@ -1341,12 +1394,13 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
     }
     if (dd_hit && shaded && getenv("PWR_DRAWDBG_BOX")) {   /* one line per draw: screen box (x/w, y/w) of the shaded vertices */
         left--;
-        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, w0 = 1e30f, w1 = -1e30f; int fin = 0;
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, w0 = 1e30f, w1 = -1e30f, z0 = 1e30f, z1 = -1e30f; int fin = 0;
         for (uint32_t i = 0; i < n; i++) { Vtx *v = &vcache[idx[i]]; if (!(fabsf(v->pos.w) > 1e-6f)) continue;
-            float sx = v->pos.x / v->pos.w, sy = v->pos.y / v->pos.w; fin++;
+            float sx = v->pos.x / v->pos.w, sy = v->pos.y / v->pos.w, sz = v->pos.z / v->pos.w; fin++;
+            if (sz < z0) z0 = sz; if (sz > z1) z1 = sz;
             if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy < y0) y0 = sy; if (sy > y1) y1 = sy; if (v->pos.w < w0) w0 = v->pos.w; if (v->pos.w > w1) w1 = v->pos.w; }
-        fprintf(stderr, "box: tgt=%08x entry=%x n=%u tex0=%08x box=[%.2f %.2f]-[%.2f %.2f] w=[%.1f %.1f] blend=%x depth=%x\n", cbuf, R(0x2BA) & 0xffff, n,
-                pa_to_va(R(0x085) << 3), x0, y0, x1, y1, w0, w1, R(0x100), R(0x107));
+        fprintf(stderr, "box: tgt=%08x entry=%x n=%u tex0=%08x box=[%.2f %.2f]-[%.2f %.2f] w=[%.1f %.1f] blend=%x depth=%x z/w=[%.6f %.6f] map %x scale %g offset %g dfmt %x\n", cbuf, R(0x2BA) & 0xffff, n,
+                pa_to_va(R(0x085) << 3), x0, y0, x1, y1, w0, w1, R(0x100), R(0x107), z0, z1, R(0x06D), f24(R(0x04D)), f24(R(0x04E)), R(0x116));
         (void)fin;
         if (getenv("PWR_DRAWDBG_UNI")) {   /* PWR_DRAWDBG_UNI=<first>,<last>: float uniforms c<first>..c<last> of this draw */
             int u0 = 0, u1 = 0; sscanf(getenv("PWR_DRAWDBG_UNI"), "%d,%d", &u0, &u1);
@@ -1402,6 +1456,21 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
 }
 
 unsigned long long g_gs_draws;   /* draws with the geometry shader stage enabled (not implemented) */
+/* A world draw on a world map with its first vertex in a HUD group at a side (pica_ui_world_place): shaded on the CPU, so
+   the renderer has all its corners. One vertex of each world draw there is shaded for it. */
+static int ui_world_probe(void) {
+    extern int nl_map_shown(void); extern int pica_overlay_replaying(void);
+    if (!nl_single() || !ui_ngroups || !(R(0x107) & 1) || (R(0x100) & 3) == 3 || f24(R(0x041)) != 120.f || f24(R(0x043)) != 200.f ||
+        pica_overlay_replaying() || !nvlist || !nl_map_shown()) return 0;
+    const float au = pica_world_aspect(), g = au > 1.7f ? au * (240.f / 400.f) : 1.f;   /* (the camera widened, or the 3DS's) */
+    if (!(au > 1.6f && au < 8.f)) return 0;
+    const uint32_t all = nvlist; nvlist = 1; job_shade(0, 1); nvlist = all;
+    const Vtx *v = &vcache[vlist_slot[0]];
+    if (!(v->pos.w > 1e-6f)) return 0;
+    const float x = v->pos.x / v->pos.w * g, y = v->pos.y / v->pos.w * g * g;
+    float dx, dy;
+    return ui_world_group(x, x, y, y, &dx, &dy);
+}
 void pica_sw_draw(int indexed) {
     {   /* PWR_SKIP_TEX=<hex>: drop the draws with that texture (its address register, 0x085), to see what they are */
         static int st = -1; static uint32_t tex;
@@ -1447,7 +1516,7 @@ void pica_sw_draw(int indexed) {
         idx[i] = slot;
         if (vstamp[slot] != draw_stamp) { vstamp[slot] = draw_stamp; vlist_index[nvlist] = v; vlist_slot[nvlist++] = slot; }
     }
-    if (pica_vk_enabled() && pica_vk_gpu_vs() && pica_vk_vs_ready() && !pica_top_ui() && !pica_overlay_replaying()) { draw_debug(n, topo, idx, 0); pica_vk_draw(NULL, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
+    if (pica_vk_enabled() && pica_vk_gpu_vs() && pica_vk_vs_ready() && !pica_top_ui() && !pica_overlay_replaying() && !ui_world_probe()) { draw_debug(n, topo, idx, 0); pica_vk_draw(NULL, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
     if (nvlist < 128) job_shade(0, 1); else pool_run(job_shade);   /* waking the pool costs more than a small draw */
     draw_debug(n, topo, idx, 1);
     if (pica_vk_enabled()) { pica_vk_draw(vcache, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
