@@ -287,10 +287,11 @@ int video_bottom_display(void) { return opt_bottom_display; }
 /* 3DNewLand shows the top screen alone, always (the single screen; the touch screen's menus drawn on it: pica.c): the
    other layouts, F9 and the bottom screen on a second display are only for diagnosing the port, with
    PWR_DEBUG_LAYOUT=1 (then --layout=..., F9 and bottom_display work as in msr2ds) */
-static int debug_layout(void) {
+static int debug_layout(void) {   /* the two-screen layouts: in 3DS mode (nl/settings.cpp), and with PWR_DEBUG_LAYOUT (tests) */
     static int on = -1;
     if (on < 0) on = getenv("PWR_DEBUG_LAYOUT") != NULL;
-    return on;
+    extern int nl_original(void);
+    return on || nl_original();
 }
 static int effective_layout(void) {
     if (!debug_layout()) return L_SINGLE;

@@ -18,7 +18,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 
 - **One screen** in every view: the game's menus, notices and file select appear in the
   middle of the picture (a pause menu as its buttons alone); the stocked item and the camera's
-  turns are buttons.
+  turns are buttons. **3DS mode** shows the game as the 3DS does instead: both screens, the top
+  one above the touch screen, at 5:3, the mouse (or a touch screen) as the stylus.
 - **Widescreen and ultrawide**: 16:9, 16:10 (Steam Deck, laptops), 21:9 and 32:9 show more
   of the level, with the HUD kept at its shape in the corners (or within the middle 16:9). The
   game's camera is widened to the whole view, so enemies, blocks and coins at the sides are there
@@ -89,11 +90,15 @@ picks.
 
 The settings menu (F1, Back + Start) has these tabs:
 
-- **GAME**: volume, quick save and load, restart, quit. In the launcher: the game file, the
-  native code, the language (English, French, Spanish), saves import, updates.
-- **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, HDR, stereoscopic
-  3D, FXAA, internal resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90,
-  120, 144), V-Sync, the FPS counter, the menu's size.
+- **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the
+  launcher: the game file, the native code, the language (English, French, Spanish), saves
+  import, updates.
+- **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, 4:3 mode (a quarter
+  more of the level above and below), HDR, stereoscopic 3D, FXAA, smooth texture packs,
+  brightness, contrast and saturation, internal resolution, anisotropic filtering, upscaling,
+  frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for slower
+  computers, power-saving waits, drawing only the 3DS's view, the texture packs' size and the
+  graphics API (Vulkan or OpenGL).
 - **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
   menus drawn over the game and how much the game behind them is darkened. In a course, the
   touch screen's HUD is drawn on the top screen too, by the game itself: the stocked item's

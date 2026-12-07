@@ -1658,8 +1658,8 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 nl_world_scale(&msx, &msy);
                 float lens_g = 0.f;   /* (its shake kept at the game's own: pica_world_lens, after the scale) */
                 {   /* the game's camera made G times wider (nl/camera_fov.cpp, G its aspect over the 3DS's): back to its framing */
-                    const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { msx *= g; msy *= g * g; lens_g = g; }
+                    const float au = pica_world_aspect();
+                    { float gx, gy; pica_world_gain(au, &gx, &gy, &lens_g); msx *= gx; msy *= gy; }
                 }
                 nl_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
                 if (camera) { const float g = nl_fov_gain(px); msx *= g; msy *= g; world_px = px; }
@@ -1676,9 +1676,11 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 if (ui_kind == 3) return;   /* left out (pica_sw.c: the 3D's mode badge) */
                 ui_draw = ui_kind == 1;
                 if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
-                    const float au = pica_world_aspect(), g = au * (240.f / 400.f);
-                    if (au > 1.7f && au < 8.f) { nl_world_scale(&msx, &msy); msx *= g; msy *= g * g; nl_world_shift(&mox, &moy);
-                                                 pica_world_lens(g, msx, msy, &mox, &moy); }
+                    const float au = pica_world_aspect();
+                    float gx, gy, lens;
+                    pica_world_gain(au, &gx, &gy, &lens);
+                    if (gx != 1.f || gy != 1.f) { nl_world_scale(&msx, &msy); msx *= gx; msy *= gy; nl_world_shift(&mox, &moy);
+                                                  pica_world_lens(lens, msx, msy, &mox, &moy); }
                     else if (au > 1.6f) {   /* the 3DS's camera where the world is zoomed instead (a world map's): as its world */
                         float wx, wy, ux, uy; nl_world_scale(&wx, &wy); nl_ui_scale(&ux, &uy);
                         if (wx > ux * 1.001f) { msx = wx; msy = wy; nl_world_shift(&mox, &moy); }

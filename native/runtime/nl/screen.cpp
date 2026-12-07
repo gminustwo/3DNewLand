@@ -46,10 +46,12 @@ double last_now = 0.0;
 
 // The view's aspect for a window: with widescreen, the window's own between 16:10 and 32:9 (ultrawide and 16:10 as the
 // settings allow, else 16:9), the world drawn for it (the squeeze, nl_world_scale, and the camera's wider field of
-// view); without, the 3DS's 5:3. (msr2ds's 4:3 mode is not offered here: a setting left from it is not followed.)
+// view); in 4:3 mode 4:3 (the 3DS's width, the camera's field of view taller: a quarter more above and below); without
+// either, the 3DS's 5:3.
 bool MapFrame();   // (below: the touch screen shows a world map)
 
 float ViewAspectWanted(float ww, float wh) {
+    if (P::aspect_4_3.load(std::memory_order_relaxed)) return P::FourThreeAspect;
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
     const float lo = P::fill_16_10.load(std::memory_order_relaxed) ? P::TallAspect : P::WideAspect;
@@ -68,7 +70,7 @@ float ViewAspectWanted(float ww, float wh) {
 // (0x0000FFFF, RGBA8), which its sky always covers on the 3DS; past the map's sky, in a view wider than the 3DS's, it
 // is the pale blue of the sky's edge (209, 251, 255) instead.
 extern "C" uint32_t nl_top_clear(uint32_t value) {
-    return value == 0x0000FFFFu && MapFrame() ? 0xD1FBFFFFu : value;
+    return value == 0x0000FFFFu && !P::original.load(std::memory_order_relaxed) && MapFrame() ? 0xD1FBFFFFu : value;
 }
 namespace {
 float MapZoom(float aspect) {
@@ -150,6 +152,10 @@ extern "C" void nl_world_shift(float* ox, float* oy) {
     *ox = .8f * (zoom - 1.f);   // x' = (x - f) zoom + f, f = -0.8
     *oy = 0.f;
 }
+
+extern "C" int nl_original(void) { return P::original.load(std::memory_order_relaxed) ? 1 : 0; }   // (3DS mode: video.c's layouts)
+extern "C" int nl_wide_culling(void) { return P::wide_culling.load(std::memory_order_relaxed) ? 1 : 0; }   // (the renderer, per draw)
+extern "C" float nl_view_floor(void) { return P::ViewFloor(); }   // (the narrowest view at its full height: pica_world_gain)
 
 extern "C" void nl_ui_scale(float* sx, float* sy) {
     *sx = P::ViewScaleV();
@@ -289,6 +295,7 @@ extern "C" int nl_overlay_wanted(void) {
     static int force = -2;
     if (force == -2) { const char* e = std::getenv("PWR_NL_OVERLAY"); force = e ? std::atoi(e) : -1; }
     if (force >= 0) return force;
+    if (P::original.load(std::memory_order_relaxed)) return 0;   // (3DS mode: the touch screen is shown)
     if (MapPanelShown()) return 1;
     std::lock_guard<std::mutex> g(keys_lock);
     int guide = 0;
@@ -418,7 +425,7 @@ double Seconds() {
 // too (pica.c hud_replay): in a course, no menu over it (and there with the top's own HUD shown: its timer places them).
 extern "C" int nl_course_hud_on_top(void) {
     static const int off = [] { const char* e = std::getenv("PWR_NL_HUD_ON_TOP"); return e && *e == '0'; }();   // (=0: off, a test)
-    return !off && CourseHud() ? 1 : 0;
+    return !off && !P::original.load(std::memory_order_relaxed) && CourseHud() ? 1 : 0;   // (3DS mode: on the touch screen)
 }
 // A world map's touch screen (its worlds' tabs and their courses) pulled up on the top screen by Select and put away by
 // Select or B (2026-12-06, the user: "on the level select screen I would like the bottom screen to be pulled up when
@@ -431,7 +438,8 @@ void MapPanelInput(uint32_t* buttons) {
     static bool select_was = true, b_was = true, b_held;   // (a button held onto the map does nothing)
     const uint32_t b = *buttons;
     const bool select = (b & kSelect) != 0, back = (b & kB) != 0;
-    const bool map_frame = MapFrame(), menu = MenuFrame(), map = !nl_overlay_visible() && map_frame && !menu;
+    const bool map_frame = MapFrame(), menu = MenuFrame(),
+               map = !nl_overlay_visible() && map_frame && !menu && !P::original.load(std::memory_order_relaxed);   // (3DS mode: shown)
     static double off_since;   // (put away by a menu, or a quarter of a second off the map: not by a frame or two between worlds)
     const double now = Seconds();
     if (map_frame || nl_overlay_visible()) off_since = now;
@@ -534,7 +542,8 @@ int FileMenuInput(uint32_t* buttons, int* x, int* y) {
     used &= b;
     *buttons &= ~used;
     if (now < touch_until) { *x = static_cast<int>(touch_x); *y = static_cast<int>(touch_y); return 1; }
-    const FileScreen s = nl_overlay_visible() || !nl_overlay_menu_shown() ? FileScreen{} : ReadFileScreen();
+    const FileScreen s = nl_overlay_visible() || !nl_overlay_menu_shown() || P::original.load(std::memory_order_relaxed)
+                             ? FileScreen{} : ReadFileScreen();   // (3DS mode: the touch screen is shown, touched)
     int focus = file_focus.load(std::memory_order_relaxed);
     if (s.kind != last_kind) {   // a screen came: Copy / Erase with Copy, anything else with none
         focus = s.kind == 2 ? FocusCopy : FocusNone;
