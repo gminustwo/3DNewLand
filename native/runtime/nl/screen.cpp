@@ -342,6 +342,10 @@ bool MapPanelShown() { return map_panel.load(std::memory_order_relaxed) && MapFr
 extern "C" int nl_course_shown(void) { return CourseFrame() ? 1 : 0; }
 extern "C" int nl_map_shown(void) { return MapFrame() ? 1 : 0; }   // (a world map: its touch screen's frame)
 extern "C" int nl_overlay_menu_texture(uint32_t key) { return MenuTexture(key) ? 1 : 0; }
+namespace {
+bool NotebookFocused();                        // (below: the file select's selection on a notebook)
+constexpr uint32_t kCornerMarksKey = 0x0a82e8f0;   // the game's selection marks (corners) on the file select
+}
 extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1, int after_menu) {
     (void)y0; (void)y1;
     static std::vector<uint32_t> test;
@@ -360,6 +364,7 @@ extern "C" int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float
         }
     }
     if (testing) return std::find(test.begin(), test.end(), key) != test.end();
+    if (key == kCornerMarksKey && NotebookFocused()) return 1;   // (the file's marks: round its notebook instead, pica.c)
     const bool map = MapFrame();
     if (!map && !CourseFrame()) return 0;   // (the file select, the title's menus, dialogs elsewhere: whole)
     const bool menu = MenuTexture(key);
@@ -451,12 +456,156 @@ void MapPanelInput(uint32_t* buttons) {
     select_was = select; b_was = back;
 }
 }  // namespace
+// ---- the file select's touch-only buttons on the controller ----
+// A file's notebook icon (left of it on the file select) opens its Copy / Erase screen, whose two buttons are touched as
+// well; the game moves no cursor to any of them (2026-12-06, the user: "allow me to arrow to the left and then put
+// something around that box"). On the file select, Left moves the selection to the selected file's notebook (the game's
+// corner marks left out from the file meanwhile, marks of the same color drawn round the notebook: pica.c), A touches
+// it, Right or B goes back to the file, Up and Down go on to the game (the selection follows to a file with a notebook).
+// On Copy / Erase, Copy is selected as it opens, Left and Right choose, A touches; B is the game's own (back). Their
+// places come from the touch screen's draws as last drawn (pica.c reports each with its box in touch-screen pixels),
+// told by their textures: the game's corner marks, the notebook, the Copy and Erase icons and the buttons under them.
+namespace {
+struct SeenDraw { uint32_t key; float x0, x1, y0, y1; };   // (touch-screen pixels: x across, y down)
+std::mutex seen_lock;
+std::vector<SeenDraw> seen_cur, seen_last;
+constexpr uint32_t kCornerMarks = kCornerMarksKey, kNotebook = 0x760e3712, kCopyIcon = 0x30d31362, kEraseIcon = 0x7e51bbde,
+                   kMenuButton = 0x4f79fdd0;
+enum FileFocus { FocusNone, FocusNotebook, FocusCopy, FocusErase };
+std::atomic<int> file_focus{FocusNone};
+struct FileScreen { int kind = 0; float sel[4], notebook[4], copy[4], erase[4]; bool has_notebook = false; };   // kind 1 files, 2 Copy / Erase
+FileScreen ReadFileScreen() {
+    FileScreen s;
+    std::lock_guard<std::mutex> g(seen_lock);
+    const SeenDraw *copy_icon = nullptr, *erase_icon = nullptr;
+    float sel[4] = {1e9f, -1e9f, 1e9f, -1e9f};
+    bool marks = false;
+    for (const SeenDraw& d : seen_last) {
+        if (d.key == kCopyIcon) copy_icon = &d;
+        if (d.key == kEraseIcon) erase_icon = &d;
+        if (d.key == kCornerMarks) {
+            marks = true;
+            sel[0] = std::min(sel[0], d.x0); sel[1] = std::max(sel[1], d.x1); sel[2] = std::min(sel[2], d.y0); sel[3] = std::max(sel[3], d.y1);
+        }
+    }
+    auto box = [](const SeenDraw& d, float* o) { o[0] = d.x0; o[1] = d.x1; o[2] = d.y0; o[3] = d.y1; };
+    if (copy_icon && erase_icon) {   // Copy / Erase: the buttons the icons lie on
+        bool c = false, e = false;
+        for (const SeenDraw& d : seen_last) {
+            if (d.key != kMenuButton) continue;
+            auto in = [&](const SeenDraw* i) { const float cx = (i->x0 + i->x1) * .5f, cy = (i->y0 + i->y1) * .5f; return cx >= d.x0 && cx <= d.x1 && cy >= d.y0 && cy <= d.y1; };
+            float* o = !c && in(copy_icon) ? s.copy : !e && in(erase_icon) ? s.erase : nullptr;
+            if (!o) continue;
+            (o == s.copy ? c : e) = true;
+            // the button as it shows: its quad less its texture's clear margins and the shadow below (measured on Copy)
+            const float w = d.x1 - d.x0, h = d.y1 - d.y0;
+            o[0] = d.x0 + .068f * w; o[1] = d.x1 - .068f * w; o[2] = d.y0 + .015f * h; o[3] = d.y1 - .26f * h;
+        }
+        if (c && e) s.kind = 2;
+        return s;
+    }
+    if (!marks) return s;
+    s.kind = 1;
+    std::memcpy(s.sel, sel, sizeof sel);
+    for (const SeenDraw& d : seen_last) {   // the selected file's notebook: on its line
+        const float cy = (d.y0 + d.y1) * .5f;
+        if (d.key == kNotebook && cy >= sel[2] && cy <= sel[3]) { box(d, s.notebook); s.has_notebook = true; break; }
+    }
+    return s;
+}
+// the box the selection is drawn round (touch-screen pixels), with the screen as it is
+bool FocusBox(const FileScreen& s, int focus, float* o) {
+    if (focus == FocusNotebook && s.kind == 1 && s.has_notebook) { std::memcpy(o, s.notebook, 4 * sizeof(float)); return true; }
+    if (focus == FocusCopy && s.kind == 2) { std::memcpy(o, s.copy, 4 * sizeof(float)); return true; }
+    if (focus == FocusErase && s.kind == 2) { std::memcpy(o, s.erase, 4 * sizeof(float)); return true; }
+    return false;
+}
+// returns -1 off these screens, else whether the touch (x, y) is down
+int FileMenuInput(uint32_t* buttons, int* x, int* y) {
+    constexpr uint32_t kA = 1u << 0, kB = 1u << 1, kRight = 1u << 4 | 1u << 28, kLeft = 1u << 5 | 1u << 29;
+    static uint32_t was = ~0u;   // (a button held onto these screens does nothing)
+    static uint32_t used;        // buttons that did something here: the game gets none of them until they are let go
+    static double touch_until;
+    static float touch_x, touch_y;
+    static int last_kind;
+    const double now = Seconds();
+    const uint32_t b = *buttons, pressed = b & ~was;
+    was = b;
+    used &= b;
+    *buttons &= ~used;
+    if (now < touch_until) { *x = static_cast<int>(touch_x); *y = static_cast<int>(touch_y); return 1; }
+    const FileScreen s = nl_overlay_visible() || !nl_overlay_menu_shown() ? FileScreen{} : ReadFileScreen();
+    int focus = file_focus.load(std::memory_order_relaxed);
+    if (s.kind != last_kind) {   // a screen came: Copy / Erase with Copy, anything else with none
+        focus = s.kind == 2 ? FocusCopy : FocusNone;
+        last_kind = s.kind;
+    }
+    if (!s.kind) { file_focus = FocusNone; return -1; }
+    float box[4];
+    if (focus == FocusNotebook && !FocusBox(s, focus, box)) focus = FocusNone;   // (the selection went to a file without one)
+    uint32_t take = 0;   // (this frame's presses used here)
+    if (s.kind == 1) {
+        if (focus == FocusNone) {
+            if ((pressed & kLeft) && s.has_notebook) { focus = FocusNotebook; take = pressed & kLeft; }
+        } else {
+            take = pressed & (kA | kB | kLeft | kRight);   // (Up and Down: the game's)
+            if (pressed & (kRight | kB)) focus = FocusNone;
+            else if ((pressed & kA) && FocusBox(s, focus, box)) {
+                touch_x = (box[0] + box[1]) * .5f; touch_y = (box[2] + box[3]) * .5f; touch_until = now + 0.12;
+                std::fprintf(stderr, "[input] a file's notebook (Copy / Erase) touched at %.0f, %.0f (A)\n", touch_x, touch_y);
+            }
+        }
+    } else {
+        take = pressed & (kA | kLeft | kRight);   // (B: the game's back)
+        if (pressed & kLeft) focus = FocusCopy;
+        if (pressed & kRight) focus = FocusErase;
+        if ((pressed & kA) && FocusBox(s, focus, box)) {
+            touch_x = (box[0] + box[1]) * .5f; touch_y = (box[2] + box[3]) * .5f; touch_until = now + 0.12;
+            std::fprintf(stderr, "[input] %s touched at %.0f, %.0f (A)\n", focus == FocusCopy ? "Copy" : "Erase", touch_x, touch_y);
+        }
+    }
+    used |= take;
+    *buttons &= ~used;
+    file_focus.store(focus, std::memory_order_relaxed);
+    if (now < touch_until) { *x = static_cast<int>(touch_x); *y = static_cast<int>(touch_y); return 1; }
+    return 0;
+}
+}  // namespace
+// pica.c: the touch screen's draws as it draws them again (not the pictures between): each with its texture's key and its
+// box in touch-screen pixels, a frame at a time
+extern "C" void nl_overlay_frame_begin(void) { std::lock_guard<std::mutex> g(seen_lock); seen_cur.clear(); }
+extern "C" void nl_overlay_draw_seen(uint32_t key, float x0, float x1, float y0, float y1) {
+    std::lock_guard<std::mutex> g(seen_lock);
+    if (seen_cur.size() < 512) seen_cur.push_back({key, x0, x1, y0, y1});
+}
+extern "C" void nl_overlay_frame_end(void) {
+    std::lock_guard<std::mutex> g(seen_lock);
+    seen_last.swap(seen_cur);
+    static const bool log = std::getenv("PWR_NL_SEENLOG") != nullptr;   // (a test) each frame's draws, when their count changes
+    static size_t told_n;
+    static int told;
+    if (log && seen_last.size() != told_n && told < 20) {
+        told_n = seen_last.size(); told++;
+        std::fprintf(stderr, "seen: %zu draws\n", seen_last.size());
+        for (const SeenDraw& d : seen_last) std::fprintf(stderr, "  %08x x %.1f..%.1f y %.1f..%.1f\n", d.key, d.x0, d.x1, d.y0, d.y1);
+    }
+}
+// pica.c: the box to draw the selection round (touch-screen pixels: x0, x1, y0, y1), if any
+extern "C" int nl_overlay_focus_box(float box[4]) {
+    const int focus = file_focus.load(std::memory_order_relaxed);
+    if (focus == FocusNone) return 0;
+    return FocusBox(ReadFileScreen(), focus, box) ? 1 : 0;
+}
+namespace {
+bool NotebookFocused() { return file_focus.load(std::memory_order_relaxed) == FocusNotebook; }
+}
 extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
     static int turn_dir;                 // the arrow held: -1 left, 1 right, 0 none
     static double ring_until, lift_until;  // the ring's touch (at least 0.12 s); a lifted finger between two touches
     static int item_was;
     const double now = Seconds();
     MapPanelInput(buttons);
+    if (const int r = FileMenuInput(buttons, x, y); r >= 0) return r;
     const bool course = !nl_overlay_visible() && !nl_overlay_menu_shown() && CourseHud();
     const uint32_t b = *buttons;
     if (!course) {
