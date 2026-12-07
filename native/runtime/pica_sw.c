@@ -1193,7 +1193,7 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
     /* its box on the screen (x/w, y/w: Super Mario 3D Land draws its HUD through a perspective camera, w about 290, for
        the stereoscopic 3D's depth); clip x runs down the screen, y across (the top screen is turned). Its vertices at one
        depth (w within 15%): a draw whose w varies (the sky, an effect without depth test) is not the interface. */
-    if (ext) ext->on = 0;
+    if (ext) ext->on = ext->push = 0;
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, w0 = 1e30f, w1 = 0.f;
     for (uint32_t i = 0; i < count; i++) {
         const Vtx *v = &shaded[slots[i]];
@@ -1247,6 +1247,33 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
        copy of the screen (240 x 400 of its texture, over the whole screen) is the view's. Nothing of a panel is cut at the
        HUD's edges. */
     const int across = y1 - y0 >= 1.96f, down = x1 - x0 >= 1.96f;
+    {   /* The circle closing on Mario as he loses a life (and opening, a course's start): one quad far past the screen
+           with a 128x128 A4 circle, centered where Mario is on the 3DS's screen. It belongs to the world's picture: placed
+           as the world's draws are (squeezed about the middle to the view's shape, nothing moved to an edge), it stays
+           round and on Mario; as a panel, kept at an edge, it was moved and stretched off him, a stripe beside it
+           (2026-12-07, the user's clip at 1:27). Told by its texture's size, format and content (pica.c tex_key). */
+        const uint32_t dim = R(0x082), fmt = R(0x08E) & 15;
+        if ((R(0x080) & 1) && dim == 0x00800080u && fmt == 11) {   /* its circles (the wide one, and the small one it closes to) */
+            extern uint32_t pica_tex_key(void);
+            const uint32_t k = pica_tex_key();
+            if (k == 0xed7fc8edu || k == 0x0d7b4b9fu) {
+                *msx = sx; *msy = sy; *mox = *moy = 0.f;
+                if (told) fprintf(stderr, "uidbg: the world's circle, x %.3f..%.3f y %.3f..%.3f -> scale %.3f %.3f\n", x0, x1, y0, y1, sx, sy);
+                return 2;
+            }
+        }
+        /* the black round the small circle: four quads of an 8x8 texture past every edge of the screen, placed as the
+           circle, their outer edges moved out to cover a wider view's sides too */
+        if ((R(0x080) & 1) && count == 24 && dim == 0x00080008u && fmt == 10 && x0 < -1.f && x1 > 1.f && y0 < -1.f && y1 > 1.f) {
+            extern uint32_t pica_tex_key(void);
+            if (pica_tex_key() == 0xdc38d7a7u) {
+                *msx = sx; *msy = sy; *mox = *moy = 0.f;
+                if (ext) { ext->push = 1; ext->box[0] = x0; ext->box[1] = x1; ext->box[2] = y0; ext->box[3] = y1; }
+                if (told) fprintf(stderr, "uidbg: the black round the world's circle, x %.3f..%.3f y %.3f..%.3f\n", x0, x1, y0, y1);
+                return 2;
+            }
+        }
+    }
     if (across || down) {
         int picture = 0;
         float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
@@ -1364,6 +1391,13 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
 /* pica_vk.c / pica_gl.c: a panel's vertices as they are sent, its pattern's texture coordinates extended (each moved as
    its place would be at the panel's own shape: about the anchor, by its stretch over its shape) */
 void pica_top_ui_extend(Vtx *v, uint32_t n, const UiExtend *e) {
+    if (e->push) for (uint32_t i = 0; i < n; i++) {   /* the vertices on its box's edges moved 20 clip units out */
+        const float w = v[i].pos.w;
+        if (!(w > 1e-6f)) continue;
+        const float x = v[i].pos.x / w, y = v[i].pos.y / w, m = 1e-3f;
+        if (x <= e->box[0] + m) v[i].pos.x = (e->box[0] - 20.f) * w; else if (x >= e->box[1] - m) v[i].pos.x = (e->box[1] + 20.f) * w;
+        if (y <= e->box[2] + m) v[i].pos.y = (e->box[2] - 20.f) * w; else if (y >= e->box[3] - m) v[i].pos.y = (e->box[3] + 20.f) * w;
+    }
     if (!e->on) return;
     for (uint32_t i = 0; i < n; i++) {
         if (!(v[i].pos.w > 1e-6f)) continue;
@@ -1482,6 +1516,18 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
     }
 }
 
+/* frame_interp.c: the draw about to be made is a piece of the circle closing on Mario as he loses a life (its two circles'
+   128x128 A4 textures, or the black round it: 24 vertices of the 8x8 texture), by their textures' sizes and formats
+   first, then their content (pica.c tex_key) */
+int pica_iris_draw(void) {
+    if (!(R(0x080) & 1)) return 0;
+    const uint32_t dim = R(0x082), fmt = R(0x08E) & 15;
+    const int circle = dim == 0x00800080u && fmt == 11, black = dim == 0x00080008u && fmt == 10 && R(0x228) == 24;
+    if (!circle && !black) return 0;
+    extern uint32_t pica_tex_key(void);
+    const uint32_t k = pica_tex_key();
+    return circle ? k == 0xed7fc8edu || k == 0x0d7b4b9fu : k == 0xdc38d7a7u;
+}
 unsigned long long g_gs_draws;   /* draws with the geometry shader stage enabled (not implemented) */
 /* A world draw on a world map with its first vertex in a HUD group at a side (pica_ui_world_place): shaded on the CPU, so
    the renderer has all its corners. One vertex of each world draw there is shaded for it. */
