@@ -659,12 +659,12 @@ static int behind(void) {
 int fi_has_picture(void) { return on && g_fi_pictures > 0 && last_picture_t > 0 && now_s() - last_picture_t < 0.25 && !behind(); }
 
 /* main.c's stats: the pictures made since the last call, their draws blended, their time on the GX worker */
-void fi_stats(unsigned requests, unsigned missed) {
+void fi_stats(unsigned requests, unsigned missed, unsigned missed_begun, unsigned missed_behind) {
     if (!on) return;
     pthread_mutex_lock(&L);
     if (st_pictures)
-        fprintf(stderr, "[perf] frame interpolation: %u pictures (%u asked, %u not in time), %.1f%% of their matched draws blended (%u jumps, %u batches of objects as in N), "
-                        "%.2f ms each on the GX thread, moments %.2f on average; %u of the game's %u frames drew the one before again\n", st_pictures, requests, missed,
+        fprintf(stderr, "[perf] frame interpolation: %u pictures (%u asked, %u not in time: %u begun by half the tick, %u behind the picture before), %.1f%% of their matched draws blended (%u jumps, %u batches of objects as in N), "
+                        "%.2f ms each on the GX thread, moments %.2f on average; %u of the game's %u frames drew the one before again\n", st_pictures, requests, missed, missed_begun, missed_behind,
                 st_draws ? 100.0 * st_blended / st_draws : 0.0, st_jumps, st_batches, st_ms / st_pictures, st_t / st_pictures, st_repeats, st_frames);
     else fprintf(stderr, "[perf] frame interpolation: no pictures (%u asked)\n", requests);
     if (st_vcopies) fprintf(stderr, "[perf] frame interpolation: %u draws' buffers copied for the runs again, %.0f KB a frame%s\n", st_vcopies,

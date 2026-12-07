@@ -36,7 +36,7 @@ void fi_replay_end(void);
 double fi_moment(void);
 int  fi_has_picture(void);
 /* gsp.c: run the last frame again at moment t into FI_OUT_VA (on the GX worker); main.c asks and waits (ms) */
-int  gsp_fi_request(double t, int wait_ms, int more_ms);
-void fi_stats(unsigned requests, unsigned missed);   /* main.c's stats line */
+int  gsp_fi_request(double t, int wait_ms, int more_ms);   /* 1 made, -1 begun but late, -2/0 not begun (behind the picture before / the game's commands) */
+void fi_stats(unsigned requests, unsigned missed, unsigned missed_begun, unsigned missed_behind);   /* main.c's stats line */
 
 #endif

@@ -825,7 +825,8 @@ static void gsp_fi_replay(double t) {
     fi_replay_end();
 }
 /* main.c, at each tick: the picture at moment t, made by the worker when it has none of the game's commands to run;
-   waits up to wait_ms for it, and up to more_ms more once the worker has begun it. 1 when made.
+   waits up to wait_ms for it, and up to more_ms more once the worker has begun it. 1 when made, -1 begun but not made
+   in time, -2 not begun (the worker still making the one before), 0 not begun (the game's commands).
    (more_ms, 2026-12-07: on a Steam Deck a picture takes 6-7 ms of the worker, and one asked while a command list of the
    game's ran began a few ms later and came after the half tick: shown a tick late, 92 of 241 pictures in a busy 1-1) */
 static unsigned fi_begun_seq;   /* the picture the worker is making (or made last) */
@@ -844,9 +845,9 @@ int gsp_fi_request(double t, int wait_ms, int more_ms) {
         }
         g_holder = k_who();
     }
-    const int done = (int)(fi_done_seq - want) >= 0;
+    const int done = (int)(fi_done_seq - want) >= 0, begun = fi_begun_seq == want, behind = !begun && fi_begun_seq != fi_done_seq;
     pthread_mutex_unlock(&G);
-    return done;
+    return done ? 1 : begun ? -1 : behind ? -2 : 0;
 }
 
 /* under G, after a command: its time, its interrupts (held back while TriggerCmdReqQueue waits), a VBlank held back */
