@@ -24,7 +24,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   instead of popping in ("Draw only the 3DS's view" turns this off), and the world maps fill the
   view at the game's own framing.
 - **30 FPS as the game runs it, and 60, 90, 120 or 144 FPS** by frame interpolation (pictures
-  between the game's frames, one frame behind).
+  between the game's frames, one frame behind). Or the game itself draws 60 frames a second
+  with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
   anisotropic filtering, video presets.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
@@ -97,7 +98,10 @@ The settings menu (F1, Back + Start) has these tabs:
 - **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that
   downloads Henriko Magnifico's SM3DL 4K pack (175 MB) into that folder, and the dumping of the
   game's textures.
-- **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form).
+- **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form). MODS lists
+  the game mods (in `user/mods/game/`) and installs AlonBorodAHub's 60 FPS patch as one: it
+  downloads the patch (3 KB) from its author's GitHub, checks it, and makes the executable
+  header it needs from your game file. Turn the mod off in the list for the game's own 30.
 
 ## Saves
 
@@ -105,7 +109,8 @@ Saves are in `user/native-save/savedata/GameData.bin` (the game's own file: its 
 and its settings). **Import saves...** in the launcher brings them from a 3DS backup
 (Checkpoint, JKSM) or a 3DS emulator's folder (Azahar, Citra, Lime3DS); the saves it replaces
 go to `user/nl/save-backups/` first. Save states are in `user/states/` and load only into the
-build that made them.
+build that made them, with the same game mods (a state made with the 60 FPS patch on loads only
+with it on).
 
 ## Known issues
 
@@ -212,7 +217,9 @@ It needs Python 3 with capstone, and a C++ compiler. The library goes into
 3DNewLand is built on [msr2ds](https://github.com/gminustwo/msr2ds), the native
 *Metroid: Samus Returns* port: its recompiler, 3DS runtime, renderer, launcher and menus.
 The SM3DL 4K texture pack the TEXTURES tab downloads is Henriko Magnifico's; it comes from
-their server and is not part of 3DNewLand.
+their server and is not part of 3DNewLand. The 60 FPS patch the MODS tab installs is
+AlonBorodAHub's ([mario-3d-land-60fps](https://github.com/AlonBorodAHub/mario-3d-land-60fps));
+it is downloaded from its author's GitHub and is not part of 3DNewLand either.
 
 ## License
 

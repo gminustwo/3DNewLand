@@ -718,6 +718,13 @@ void Overlay::SetDownload(int state, float progress, const std::string& note, bo
     mods.download_installed = installed;
 }
 
+void Overlay::SetFps60(int state, const std::string& note, bool installed) {
+    std::scoped_lock lock{mutex};
+    mods.fps60_state = state;
+    mods.fps60_note = note;
+    mods.fps60_installed = installed;
+}
+
 void Overlay::PlayerChanged(bool layout) {
     std::scoped_lock lock{mutex};
     player.Publish();
@@ -1275,8 +1282,17 @@ void Overlay::DrawGameMods(const std::function<void()>& default_focus) {
          "wins where mods overlap.");
     // Below the list: the folder button and a line about restarting.
     const char* const mods_note = "Mods load when the game starts.";
+    // 3dnewland: AlonBorodAHub's 60 FPS patch made into a mod here (launcher.cpp: downloaded from its GitHub, the
+    // executable header from the player's own game file)
+    const bool fps60_row = snapshot.fps60_option != 0;
+    const std::string fps60_text =
+        snapshot.fps60_state == 2 || snapshot.fps60_state == 3 ? snapshot.fps60_note
+        : "The game draws 60 frames a second (its play stays at 30); the FPS above fill in between. A preview by "
+          "AlonBorodAHub, downloaded from its GitHub. Save states made with it on load only with it on.";
+    const float fps60_height =
+        fps60_row ? ImGui::GetFrameHeightWithSpacing() + NoteHeight(fps60_text.c_str()) : 0.f;
     const float footer =
-        ImGui::GetFrameHeightWithSpacing() +
+        ImGui::GetFrameHeightWithSpacing() + fps60_height +
         (snapshot.restart_needed ? ImGui::GetTextLineHeightWithSpacing() : NoteHeight(mods_note));
     const float height = std::max(ImGui::GetFrameHeightWithSpacing() * 2.f,
                                   ImGui::GetContentRegionAvail().y - footer);
@@ -1297,6 +1313,16 @@ void Overlay::DrawGameMods(const std::function<void()>& default_focus) {
 #endif
     if (count == 0) {
         default_focus();
+    }
+    if (fps60_row) {
+        if (snapshot.fps60_state == 1) {
+            ImGui::ProgressBar(-1.f * static_cast<float>(ImGui::GetTime()), {-FLT_MIN, 0.f}, snapshot.fps60_note.c_str());
+        } else if (ImGui::Button(snapshot.fps60_installed ? "Install the 60 FPS patch by AlonBorodAHub again"
+                                                          : "Install the 60 FPS patch by AlonBorodAHub (3 KB)",
+                                 {-FLT_MIN, 0.f})) {
+            Act(OverlayAction::Kind::Fps60Install, 1);
+        }
+        Note(fps60_text.c_str());
     }
     DrawModsFooter(snapshot, mods_note);
 }
