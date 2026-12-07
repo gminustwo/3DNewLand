@@ -56,8 +56,8 @@ cp "$root/tools/package/3dnewland.png" "$appdir/usr/share/icons/hicolor/512x512/
 cat > "$appdir/usr/share/applications/3dnewland.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Metroid: Samus Returns
-Comment=3dnewland $version: the game's code built from your own dump, without an emulator
+Name=3DNewLand
+Comment=3DNewLand $version: Super Mario 3D Land's code built from your own dump, without an emulator
 Exec=3dnewland
 Icon=3dnewland
 Categories=Game;

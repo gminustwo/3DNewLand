@@ -18,6 +18,8 @@ First start
 -----------
 1. Windows: unpack the zip anywhere you can write to and start 3dnewland.exe.
    Linux / Steam Deck: make the AppImage executable and start it.
+   macOS (Apple Silicon, macOS 13 or newer): unzip it and open 3dnewland.app. It is not
+   notarized: the first time, choose "Open Anyway" in System Settings, Privacy & Security.
 2. GAME tab, "Game file": choose your dump with Browse... or type its path.
 3. "Build the native code". This takes a few minutes the first time, then it is done.
 4. Play.
@@ -52,7 +54,8 @@ kept. "What's new" opens the release's page.
 Your files
 ----------
 Everything goes in the user folder ("Open the user folder" on the GAME tab): user\ beside
-3dnewland.exe, or user/ beside the AppImage on Linux. It holds your saves
+3dnewland.exe, user/ beside the AppImage on Linux, ~/Library/Application Support/3dnewland
+on a Mac (or a user folder you make beside 3dnewland.app). It holds your saves
 (native-save/savedata/GameData.bin), settings, logs, save states, the native code and its
 build tools. To bring saves from a 3DS or an emulator, use "Import saves..." and choose the
 folder they are in (a Checkpoint or JKSM backup, or the emulator's folder); your current
