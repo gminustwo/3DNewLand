@@ -834,6 +834,7 @@ int gsp_fi_request(double t, int wait_ms, int more_ms) {
     g_lock();
     fi_req_t = t;
     const unsigned want = ++fi_req_seq;
+    GXT("fi ask %u (worker %s)\n", want, gx_busy ? "busy" : "idle");
     pthread_cond_signal(&gx_wake);
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_nsec += (long)wait_ms * 1000000L; while (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
@@ -846,6 +847,7 @@ int gsp_fi_request(double t, int wait_ms, int more_ms) {
         g_holder = k_who();
     }
     const int done = (int)(fi_done_seq - want) >= 0, begun = fi_begun_seq == want, behind = !begun && fi_begun_seq != fi_done_seq;
+    if (!done) GXT("fi late %u (%s)\n", want, begun ? "begun" : behind ? "behind the one before" : "not begun");
     pthread_mutex_unlock(&G);
     return done ? 1 : begun ? -1 : behind ? -2 : 0;
 }
@@ -885,6 +887,7 @@ static void *gx_worker(void *arg) {
             if (!gx_busy && fi_req_seq != fi_done_seq) {
                 const unsigned seq = fi_req_seq; const double t = fi_req_t;
                 gx_busy = 1; fi_begun_seq = seq;
+                GXT("fi begin %u\n", seq);
                 pthread_mutex_unlock(&G);
                 stage_set(STAGE_GX, "making a picture between two game frames (frame interpolation)");
                 gsp_fi_replay(t);
@@ -892,6 +895,7 @@ static void *gx_worker(void *arg) {
                 g_lock();
                 gx_busy = 0; pthread_cond_broadcast(&gx_idle);
                 fi_done_seq = seq; pthread_cond_broadcast(&fi_done_cv);
+                GXT("fi end %u\n", seq);
                 continue;
             }
             if (!game_first && !gx_busy && pop_gx(w, qs)) break;
@@ -931,6 +935,7 @@ static void gx_inline(void) {
     int qs[2];
     const uint64_t own0 = frame_thread_here() ? gxs_now() : 0;
     const int was = own0 ? k_frame_at_set(K_AT_GX) : 0;
+    GXT("inline begin\n");
     while (pop_gx(w, qs)) {
         uint64_t t0 = gxs_now();
         uint8_t *snap = (w[0] & 0xff) == 0x01 ? take_snapshot(qs[0], qs[1], w[1], w[2]) : NULL;
@@ -940,6 +945,7 @@ static void gx_inline(void) {
         gx_done(w, t0, irqs);
     }
     gx_busy = 0; pthread_cond_broadcast(&gx_idle);
+    GXT("inline end\n");
     gxl_end = gxs_now();
     if (own0) { g_gsp_frame_gx_ns += gxl_end - own0; g_k_frame_at = was; }
 }
