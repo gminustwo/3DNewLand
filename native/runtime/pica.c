@@ -120,7 +120,7 @@ static void write_reg(uint32_t id, uint32_t value, uint32_t mask) {
         pica_overlay_draw_note();
         if (pica_right_eye_skip()) { eye_count[1]++; goto skipped; }   /* the right eye, which only stereoscopic 3D shows */
         if (f24(regs[0x043]) == 200.f && !g_fi_replaying && !pica_overlay_replaying()) eye_count[0]++;
-        fi_draw_pre();   /* frame interpolation: the draw's uniforms kept, or moved toward the frame before's */
+        fi_draw_pre(id == 0x22F);   /* frame interpolation: the draw's uniforms kept, or moved toward the frame before's */
         n_draws++; pica_sw_draw(id == 0x22F);
         fi_draw_post();
     skipped:;

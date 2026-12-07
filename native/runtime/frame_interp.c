@@ -20,6 +20,7 @@
 #include "pica_int.h"
 #include "gpu.h"
 #include "state.h"
+#include "cpu.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -29,8 +30,13 @@
 
 extern V4 pica_vs_cf[96];
 
-typedef struct { uint32_t key[6]; V4 cf[96]; V4 dcf[96]; int has_d; } FiDraw;   /* dcf: its uniforms' change from its match in
-                                                                               the frame before (has_d: it had one) */
+typedef struct {
+    uint32_t key[6]; V4 cf[96];
+    V4 dcf[96]; int has_d;       /* its uniforms' change from its match in the frame before (has_d: it had one) */
+    uint32_t own[3];             /* the vectors set for it (the others as the draw before it left them) */
+    uint32_t ibh, vbh;           /* (PWR_FI_VBCHECK: its buffers' hashes as recorded) */
+    uint32_t vbase, voff[12], ioff;   /* its buffers' copy (vtx_copy; 0 none), the loaders' and indices' offsets from it */
+} FiDraw;
 typedef struct {
     FiCmd *cmds; int ncmd, capc;
     uint8_t *arena; size_t narena, capa;
@@ -44,6 +50,7 @@ typedef struct {
     int hud;    /* the touch screen's course HUD was drawn into it (pica.c hud_replay): its pictures get it too */
     unsigned seq;   /* the game's frames shown when it was recorded (gsp.c g_gsp_top_frames) */
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
+    uint32_t vused;   /* its buffer copies' area (FI_VTX_PA): bytes taken */
 } FiFrame;
 
 static FiFrame frames[3];
@@ -54,8 +61,9 @@ int g_fi_replaying;                              /* gsp.c is running frame N aga
 static double fi_t;
 static int replay_draw;                          /* the draw of the run again (index into N's) */
 static V4 saved_cf[96]; static int overridden;
-static unsigned st_pictures, st_draws, st_blended, st_jumps; static double st_ms, st_t, st_begin;   /* fi_stats */
+static unsigned st_pictures, st_draws, st_blended, st_jumps, st_batches; static double st_ms, st_t, st_begin;   /* fi_stats */
 static unsigned st_frames, st_repeats;   /* the game's frames, those that drew the one before again (fi_stats) */
+static unsigned st_vcopy, st_vcopies, st_vfull;   /* bytes of buffers copied, draws, frames whose area filled (fi_stats) */
 static int rp_draws, rp_blended, rp_jumped, rp_unmatched; static uint32_t rp_key[6];   /* this picture's (PWR_FI_TRACE) */
 /* PWR_FI_TRACE=1: the first lines of each trace; =<s> above 1: every line from that run time (from the first ask) for 1.5 s */
 static double now_s(void);
@@ -84,7 +92,7 @@ void fi_set_enabled(int enabled) {
 int fi_enabled(void) { return on; }
 
 static void frame_reset(FiFrame *f) {
-    f->ncmd = 0; f->narena = 0; f->ndraw = 0; f->start.n = 0; f->ok = 0; f->nmade = 0;
+    f->ncmd = 0; f->narena = 0; f->ndraw = 0; f->start.n = 0; f->ok = 0; f->nmade = 0; f->vused = 0;
 }
 /* VRAM [lo, hi) written by the frame: run again, it goes to the shadow copy; what the frame does not write (the textures
    the game put in VRAM when the course loaded) is read where it is */
@@ -196,6 +204,42 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
             }
         }
     }
+    {   /* PWR_FI_DRAWLOG=<first>-<last> (with PWR_FI_TRACE=<s>): those draws' matches in N-1, the others alike there and
+           their distances, and the uniforms that changed (a test) */
+        static int lo = -2, hi, cnt;
+        if (lo == -2) { const char *e = getenv("PWR_FI_DRAWLOG"); lo = -1; if (e) { lo = atoi(e); const char *d = strchr(e, '-'); hi = d ? atoi(d + 1) : lo; } }
+        if (lo >= 0 && fi_trace(&cnt, 400)) for (int i = lo; i <= hi && i < n->ndraw; i++) {
+            const FiDraw *d = &n->draws[i];
+            fprintf(stderr, "fi draw %d of %d, key %x %x %x %x %x %x: ", i, n->ndraw, d->key[0], d->key[1], d->key[2], d->key[3], d->key[4], d->key[5]);
+            if (n->match[i] < 0) fprintf(stderr, "unmatched");
+            else fprintf(stderr, "<- %d (distance %g)", n->match[i], cf_distance(d->cf, p->draws[n->match[i]].cf));
+            fprintf(stderr, "; own rows");
+            for (int r = 0; r < 96;) {
+                if (!(d->own[r >> 5] >> (r & 31) & 1)) { r++; continue; }
+                int e = r; while (e + 1 < 96 && (d->own[(e + 1) >> 5] >> ((e + 1) & 31) & 1)) e++;
+                fprintf(stderr, " c%d-%d", r, e); r = e + 1;
+            }
+            if (n->match[i] >= 0) {
+                const FiDraw *m = &p->draws[n->match[i]];
+                fprintf(stderr, "; its match's own rows");
+                for (int r = 0; r < 96;) {
+                    if (!(m->own[r >> 5] >> (r & 31) & 1)) { r++; continue; }
+                    int e = r; while (e + 1 < 96 && (m->own[(e + 1) >> 5] >> ((e + 1) & 31) & 1)) e++;
+                    fprintf(stderr, " c%d-%d", r, e); r = e + 1;
+                }
+            }
+            fprintf(stderr, "; places:");
+            for (int r = 35; r < 96; r += 9) fprintf(stderr, " c%d (%g %g %g)", r, d->cf[r].x, d->cf[r].y, d->cf[r].z);
+            fprintf(stderr, "; alike in N-1:");
+            for (int k = 0; k < p->ndraw; k++) if (!memcmp(d->key, p->draws[k].key, sizeof d->key)) fprintf(stderr, " %d (%g)", k, cf_distance(d->cf, p->draws[k].cf));
+            if (n->match[i] >= 0) {
+                const V4 *a = p->draws[n->match[i]].cf;
+                for (int r = 0; r < 96; r++)
+                    if (memcmp(&a[r], &d->cf[r], sizeof a[r])) fprintf(stderr, " c%d (%g %g %g %g)->(%g %g %g %g)", r, a[r].x, a[r].y, a[r].z, a[r].w, d->cf[r].x, d->cf[r].y, d->cf[r].z, d->cf[r].w);
+            }
+            fputc('\n', stderr);
+        }
+    }
     if (p) {   /* the same draws with the same uniforms: the frame before drawn again (fi_stats) */
         int same = n->ndraw == p->ndraw && n->ndraw > 0;
         for (int i = 0; same && i < n->ndraw; i++)
@@ -249,8 +293,87 @@ static int draw_key(uint32_t key[6]) {
     key[3] = pica_regs[0x228]; key[4] = pica_regs[0x085]; key[5] = pica_regs[0x11D];
     return 1;
 }
-void fi_draw_pre(void) {
+/* PWR_FI_VBCHECK=<first>-<last>: those draws' index and vertex buffers hashed as recorded and again as run again, a
+   difference logged (the game writing its next frame's there meanwhile; a test) */
+static int vb_lo = -2, vb_hi;
+static uint32_t vb_hash(uint32_t *ibh) {
+    extern uint32_t pica_regs[];
+    const uint32_t base = (pica_regs[0x200] & 0x1fffffffu) << 3, ib = pica_regs[0x227], cnt = pica_regs[0x228];
+    const uint32_t iva = pa_to_va(base + (ib & 0x0fffffffu));
+    uint32_t h = 2166136261u, top = 0;
+    *ibh = 0;
+    if (!iva || cnt > 65536) return 0;
+    for (uint32_t k = 0; k < cnt; k++) { const uint32_t v = (ib >> 31) ? rd16(iva + 2 * k) : rd8(iva + k); if (v > top) top = v; h = (h ^ v) * 16777619u; }
+    *ibh = h;
+    const uint32_t vva = pa_to_va(base + (pica_regs[0x203] & 0x0fffffffu)), stride = (pica_regs[0x205] >> 16) & 0xff;
+    uint32_t hv = 2166136261u;
+    if (vva && stride) for (uint32_t k = 0; k < (top + 1) * stride && k < 0x40000; k++) hv = (hv ^ rd8(vva + k)) * 16777619u;
+    return hv;
+}
+/* A draw's vertex and index buffers in the linear heap (what the CPU writes) copied to at_pa (room bytes there): its
+   loaders' and indices' offsets from at_pa in loff[] and *ioff (loaders it does not use keep theirs). The bytes taken in
+   *used; 0 when there is nothing to copy, a buffer is elsewhere (VRAM), or it does not fit (over 256 KB: the course's own
+   meshes, which do not change). frame_interp.c's runs again and pica.c's touch screen replays draw from such copies. */
+int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff) {
+    extern uint32_t pica_regs[];
+    *used = 0;
+    const uint32_t base = (pica_regs[0x200] & 0x1fffffffu) << 3, cnt = pica_regs[0x228], ib = pica_regs[0x227];
+    if (!cnt || cnt > 65536) return 0;
+    uint32_t top = 0, ilen = 0;
+    if (indexed) {
+        const uint32_t ipa = base + (ib & 0x0fffffffu), iva = pa_to_va(ipa);
+        ilen = cnt << (ib >> 31);
+        if (!iva || ipa < 0x20000000u || ipa + ilen > 0x28000000u) return 0;
+        for (uint32_t k = 0; k < cnt; k++) { const uint32_t v = (ib >> 31) ? rd16(iva + 2 * k) : rd8(iva + k); if (v > top) top = v; }
+    } else top = pica_regs[0x22A] + cnt - 1;
+    uint32_t lpa[12], llen[12], total = (ilen + 15) & ~15u;
+    for (int l = 0; l < 12; l++) {
+        const uint32_t ch = pica_regs[0x205 + 3 * l], stride = (ch >> 16) & 0xff;
+        lpa[l] = llen[l] = 0;
+        if (!(ch >> 28) || !stride) continue;
+        lpa[l] = base + (pica_regs[0x203 + 3 * l] & 0x0fffffffu); llen[l] = (top + 1) * stride;
+        if (lpa[l] < 0x20000000u || lpa[l] + llen[l] > 0x28000000u) return 0;
+        total += (llen[l] + 15) & ~15u;
+    }
+    if (total > 0x40000u || total > room) return 0;
+    const uint32_t at_va = pa_to_va(at_pa);
+    if (!at_va) return 0;
+    uint32_t pos = 0;
+    *ioff = 0;
+    if (indexed) { memcpy(g_mem + at_va, g_mem + pa_to_va(base + (ib & 0x0fffffffu)), ilen); pos = (ilen + 15) & ~15u; }
+    for (int l = 0; l < 12; l++) {
+        loff[l] = pica_regs[0x203 + 3 * l] & 0x0fffffffu;
+        if (!llen[l]) continue;
+        memcpy(g_mem + at_va + pos, g_mem + pa_to_va(lpa[l]), llen[l]);
+        loff[l] = pos; pos += (llen[l] + 15) & ~15u;
+    }
+    *used = total;
+    return 1;
+}
+/* A draw's vertex and index buffers in the linear heap, copied into the frame's area (FI_VTX_PA): a run again draws from
+   the copy. The game builds its next frame's effects in the same buffers while a frame is run again (13,476 of 30,500
+   such draws of 1-1's effects found theirs changed, 2026-12-06), so the pictures between drew the effects from the next
+   frame's vertices, part written, with this frame's uniforms. Buffers in VRAM, and draws over 256 KB (the course's own
+   meshes, which do not change), are read where they are. */
+static int vtx_copy(FiFrame *f, int slot, FiDraw *d, int indexed) {
+    d->vbase = 0;
+    static int off_ = -1; if (off_ < 0) off_ = getenv("PWR_FI_NO_VCOPY") != NULL;
+    if (off_) return 0;
+    const uint32_t at = FI_VTX_PA + (uint32_t)slot * FI_VTX_AREA + f->vused;
+    uint32_t used;
+    if (!pica_buffers_copy(indexed, at, FI_VTX_AREA - f->vused, &used, d->voff, &d->ioff)) {
+        if (used == 0 && f->vused > FI_VTX_AREA - 0x1000u) st_vfull++;
+        return 0;
+    }
+    f->vused += used;
+    d->vbase = at;
+    st_vcopy += used; st_vcopies++;
+    return 1;
+}
+static uint32_t vsaved[14]; static int vredirected;   /* a run again's draw: its buffer registers as the list set them */
+void fi_draw_pre(int indexed) {
     overridden = 0;
+    if (vb_lo == -2) { const char *e = getenv("PWR_FI_VBCHECK"); vb_lo = -1; if (e) { vb_lo = atoi(e); const char *d = strchr(e, '-'); vb_hi = d ? atoi(d + 1) : vb_lo; } }
     if (!on) return;
     if (!g_fi_replaying) {
         if (phase != 1) return;
@@ -271,14 +394,88 @@ void fi_draw_pre(void) {
         }
         memcpy(d->cf, pica_vs_cf, sizeof d->cf);
         d->has_d = 0;
+        d->own[0] = d->own[1] = d->own[2] = ~0u;
+        d->ibh = d->vbh = 0;
+        vtx_copy(f, rec_i, d, indexed);
+        if (vb_lo >= 0 && f->ndraw - 1 >= vb_lo && f->ndraw - 1 <= vb_hi) d->vbh = vb_hash(&d->ibh);
+        {   /* (the frame's first draw: against the last one recorded before it, the frame before's; what the effects of
+               that frame left in its table counted as the first draw's own, and a mesh was taken for a batch) */
+            static V4 last_rec[96]; static int last_rec_ok;
+            const V4 *q = f->ndraw >= 2 ? f->draws[f->ndraw - 2].cf : last_rec_ok ? last_rec : NULL;
+            if (q) for (int r = 0; r < 96; r++) if (!memcmp(&q[r], &d->cf[r], sizeof q[r])) d->own[r >> 5] &= ~(1u << (r & 31));
+            memcpy(last_rec, d->cf, sizeof last_rec); last_rec_ok = 1;
+        }
         return;
     }
     const int i = replay_draw++;
     if (cur_i < 0 || prev_i < 0) return;
     const FiFrame *n = &frames[cur_i], *p = &frames[prev_i];
+    if (i < n->ndraw && n->draws[i].vbase) {   /* its buffers from the copy (vtx_copy) */
+        extern uint32_t pica_regs[];
+        const FiDraw *d = &n->draws[i];
+        vsaved[0] = pica_regs[0x200]; vsaved[1] = pica_regs[0x227];
+        for (int l = 0; l < 12; l++) vsaved[2 + l] = pica_regs[0x203 + 3 * l];
+        pica_regs[0x200] = (vsaved[0] & ~0x1fffffffu) | (d->vbase >> 3);
+        if (indexed) pica_regs[0x227] = (vsaved[1] & 0xf0000000u) | d->ioff;
+        for (int l = 0; l < 12; l++) pica_regs[0x203 + 3 * l] = (vsaved[2 + l] & 0xf0000000u) | d->voff[l];
+        vredirected = 1;
+    }
+    if (vb_lo >= 0 && i >= vb_lo && i <= vb_hi && i < n->ndraw) {
+        uint32_t ibh, vbh = vb_hash(&ibh);
+        static int cnt;
+        if ((ibh != n->draws[i].ibh || vbh != n->draws[i].vbh) && fi_trace(&cnt, 400))
+            fprintf(stderr, "fi buffers: draw %d (key %x %x %x %x) run again with %s%s changed since its frame was recorded\n", i, n->draws[i].key[0],
+                    n->draws[i].key[1], n->draws[i].key[2], n->draws[i].key[3], ibh != n->draws[i].ibh ? "its indices" : "",
+                    vbh != n->draws[i].vbh ? (ibh != n->draws[i].ibh ? " and vertices" : "its vertices") : "");
+        static unsigned same, diff; if (ibh != n->draws[i].ibh || vbh != n->draws[i].vbh) diff++; else same++;
+        if ((same + diff) % 500 == 0) fprintf(stderr, "fi buffers: %u draws run again with their buffers as recorded, %u changed\n", same, diff);
+    }
+    {   /* PWR_FI_HOLD=<first>-<last>, PWR_FI_HOLD_TEX=<hex>,...: those draws (by place, by texture) as in N in the runs
+           again (a test: which draw's blending makes an artifact) */
+        static int hlo = -2, hhi;
+        if (hlo == -2) { const char *e = getenv("PWR_FI_HOLD"); hlo = -1; if (e) { hlo = atoi(e); const char *d = strchr(e, '-'); hhi = d ? atoi(d + 1) : hlo; } }
+        if (hlo >= 0 && i >= hlo && i <= hhi) return;
+        static int hk = -1; static uint32_t hkeys[8]; static int nhk;
+        if (hk < 0) { hk = 0; const char *e = getenv("PWR_FI_HOLD_TEX"); while (e && *e && nhk < 8) { hkeys[nhk++] = (uint32_t)strtoul(e, (char **)&e, 16); if (*e == ',') e++; else break; } hk = nhk > 0; }
+        if (hk && i < n->ndraw) for (int k = 0; k < nhk; k++) if (n->draws[i].key[4] == hkeys[k]) return;
+    }
     if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) {
         if (i < n->ndraw && !rp_unmatched++) memcpy(rp_key, n->draws[i].key, sizeof rp_key);   /* (PWR_FI_TRACE) */
         return;
+    }
+    /* A batch of objects drawn as in N: its own table of them (a place each, x, y and z beyond 1 with w 0, then their
+       size and matrix), sorted again every frame as they come and go. 1-1's butterflies are such batches, by kind (the
+       texture): a slot blended with the one of N-1 held another butterfly, and the pictures between drew a butterfly
+       twice, a butterfly apart in two poses (2026-12-06, the user's clip: "they are impossible to see"). Most frames one
+       vector of the table jumped and held the batch already; it keeps the game's 30 a second, as on the 3DS.
+       (PWR_FI_BATCHES=1: blended as other draws) */
+    {
+        static int batches = -1; if (batches < 0) batches = getenv("PWR_FI_BATCHES") == NULL;
+        const uint32_t *own = n->draws[i].own;
+        int places = 0;
+        for (int r = 0; r < 96 && batches; r++) {
+            if (!(own[r >> 5] >> (r & 31) & 1)) continue;
+            const V4 *v = &pica_vs_cf[r];
+            places += v->w == 0.f && fabsf(v->x) > 10.f && fabsf(v->y) > 10.f && fabsf(v->z) > 10.f;
+        }
+        /* (a batch: two triangles an object, about as many objects as places; a mesh with one place among its vectors and
+           hundreds of triangles, and small constant vectors such as (3, 4, 5), are not) */
+        const uint32_t objects = n->draws[i].key[3] % 6 == 0 ? n->draws[i].key[3] / 6 : 0;
+        if (places >= 1 && objects >= 1 && (uint32_t)places * 2 >= objects) {
+            static int bl = -1, cnt; if (bl < 0) bl = getenv("PWR_FI_BATCHLOG") != NULL;   /* (PWR_FI_BATCHLOG=1 with PWR_FI_TRACE: which) */
+            if (bl && fi_trace(&cnt, 3000)) {
+                fprintf(stderr, "fi batch: draw %d (%d places), key %x %x %x %x %x %x:", i, places, n->draws[i].key[0],
+                        n->draws[i].key[1], n->draws[i].key[2], n->draws[i].key[3], n->draws[i].key[4], n->draws[i].key[5]);
+                for (int r = 0; r < 96; r++) {
+                    const V4 *v = &pica_vs_cf[r];
+                    if ((own[r >> 5] >> (r & 31) & 1) && v->w == 0.f && fabsf(v->x) > 10.f && fabsf(v->y) > 10.f && fabsf(v->z) > 10.f)
+                        fprintf(stderr, " c%d (%g %g %g)", r, v->x, v->y, v->z);
+                }
+                fputc('\n', stderr);
+            }
+            st_draws++; st_jumps++; st_batches++; rp_draws++; rp_jumped++;
+            return;
+        }
     }
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
     const V4 *dp = p->draws[n->match[i]].has_d ? p->draws[n->match[i]].dcf : NULL;   /* N-1's change from N-2 */
@@ -355,6 +552,12 @@ void fi_draw_pre(void) {
 }
 void fi_draw_post(void) {
     if (overridden) { memcpy(pica_vs_cf, saved_cf, sizeof saved_cf); overridden = 0; }
+    if (vredirected) {
+        extern uint32_t pica_regs[];
+        pica_regs[0x200] = vsaved[0]; pica_regs[0x227] = vsaved[1];
+        for (int l = 0; l < 12; l++) pica_regs[0x203 + 3 * l] = vsaved[2 + l];
+        vredirected = 0;
+    }
 }
 
 /* pica.c, while running N again: a buffer address register (color, depth, a texture's) moved into the shadow VRAM */
@@ -449,10 +652,12 @@ void fi_stats(unsigned requests, unsigned missed) {
     if (!on) return;
     pthread_mutex_lock(&L);
     if (st_pictures)
-        fprintf(stderr, "[perf] frame interpolation: %u pictures (%u asked, %u not in time), %.1f%% of their matched draws blended (%u jumps), "
+        fprintf(stderr, "[perf] frame interpolation: %u pictures (%u asked, %u not in time), %.1f%% of their matched draws blended (%u jumps, %u batches of objects as in N), "
                         "%.2f ms each on the GX thread, moments %.2f on average; %u of the game's %u frames drew the one before again\n", st_pictures, requests, missed,
-                st_draws ? 100.0 * st_blended / st_draws : 0.0, st_jumps, st_ms / st_pictures, st_t / st_pictures, st_repeats, st_frames);
+                st_draws ? 100.0 * st_blended / st_draws : 0.0, st_jumps, st_batches, st_ms / st_pictures, st_t / st_pictures, st_repeats, st_frames);
     else fprintf(stderr, "[perf] frame interpolation: no pictures (%u asked)\n", requests);
-    st_pictures = st_draws = st_blended = st_jumps = st_frames = st_repeats = 0; st_ms = st_t = 0;
+    if (st_vcopies) fprintf(stderr, "[perf] frame interpolation: %u draws' buffers copied for the runs again, %.0f KB a frame%s\n", st_vcopies,
+                            st_frames ? st_vcopy / 1024.0 / st_frames : 0.0, st_vfull ? " (the area filled in some)" : "");
+    st_pictures = st_draws = st_blended = st_jumps = st_batches = st_frames = st_repeats = 0; st_vcopy = st_vcopies = st_vfull = 0; st_ms = st_t = 0;
     pthread_mutex_unlock(&L);
 }
