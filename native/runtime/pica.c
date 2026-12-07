@@ -407,6 +407,8 @@ static float hud_place[HUD_GROUPS][4];   /* each group's scale (across, along) a
 static int hud_shown;   /* the game's last frame had it (frame interpolation's pictures do as it did: pica_overlay_hud_shown) */
 int pica_overlay_hud_shown(void) { return hud_shown; }
 static int ov_menu_seen;   /* overlay_replay: a draw of the menu's own (screen.cpp nl_overlay_menu_texture) has come */
+static float ov_vp[4];     /* overlay_replay: the draw's own viewport as its lists set it (half across, half along, offset x, y) */
+static int ov_report;      /* overlay_replay of the game's frame (not the pictures between): its draws reported (nl_overlay_draw_seen) */
 int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) {
     if (!overlay_replaying || overlay_card_drawing || !shaded) return 0;
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
@@ -436,12 +438,43 @@ int pica_overlay_skip(const Vtx *shaded, const uint32_t *slots, uint32_t count) 
     extern int nl_overlay_menu_texture(uint32_t key);
     extern int nl_overlay_hidden_texture(uint32_t key, float x0, float x1, float y0, float y1, int after_menu);
     if (key && nl_overlay_menu_texture(key)) ov_menu_seen = 1;   /* (the menu's first draw: what came before is under it) */
+    if (ov_report && count) {   /* its box in touch-screen pixels (x across, y down), by its own viewport (screen.cpp: the file
+                                   select's touch-only buttons) */
+        extern void nl_overlay_draw_seen(uint32_t key, float x0, float x1, float y0, float y1);
+        const float X0 = (x0 + 1.f) * ov_vp[0] + ov_vp[2], X1 = (x1 + 1.f) * ov_vp[0] + ov_vp[2];
+        const float Y0 = (y0 + 1.f) * ov_vp[1] + ov_vp[3], Y1 = (y1 + 1.f) * ov_vp[1] + ov_vp[3];
+        nl_overlay_draw_seen(key, 320.f - Y1, 320.f - Y0, 240.f - X1, 240.f - X0);
+    }
     return nl_overlay_hidden_texture(key, x0, x1, y0, y1, ov_menu_seen);
 }
 /* the replays leave out the touch screen's writes to its color and depth buffers' places, sizes and formats and their
    flushes (0x110, 0x111, 0x116 to 0x11F): the top screen's stay. Its depth and stencil access (0x112 to 0x115) are
    its own: left out, a draw kept the top screen's last one, and around a coin taken, the sparkle's turned the stocked
    item's depth test on against the course: the ring empty for half a second (2026-12-06, the user's clip at 9 s). */
+/* The selection's corner marks round a box of the touch screen (touch-screen pixels: x0, x1 across, y0, y1 down), in the
+   colors of the game's own (dark red, an orange rim), breathing as they do: the file select's touch-only buttons chosen
+   on the controller (screen.cpp nl_overlay_focus_box). Placed as the touch screen's draws are (ov_x0, ov_sx...). */
+static void overlay_focus_marks(const float b[4]) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    const float t = (float)((double)ts.tv_sec + ts.tv_nsec * 1e-9), pulse = 1.5f + 1.5f * sinf(t * 6.2832f * .9f);
+    const float m = 3.f + pulse, L = 8.f, T = 2.6f, R = 1.f;   /* margin, arm length, thickness, rim (pixels) */
+    const float x0 = b[0] - m, x1 = b[1] + m, y0 = b[2] - m, y1 = b[3] + m;
+    for (int pass = 0; pass < 2; pass++) {   /* the rim (orange, a pixel wider), then the marks (dark red) */
+        const float g = pass ? 0.f : R;
+        const float c[4] = { pass ? .40f : .70f, pass ? .02f : .32f, 0.f, 1.f };
+        const float arms[8][4] = {   /* each corner's two arms (x0, x1, y0, y1) */
+            { x0 - g, x0 + L + g, y0 - g, y0 + T + g }, { x0 - g, x0 + T + g, y0 - g, y0 + L + g },
+            { x1 - L - g, x1 + g, y0 - g, y0 + T + g }, { x1 - T - g, x1 + g, y0 - g, y0 + L + g },
+            { x0 - g, x0 + L + g, y1 - T - g, y1 + g }, { x0 - g, x0 + T + g, y1 - L - g, y1 + g },
+            { x1 - L - g, x1 + g, y1 - T - g, y1 + g }, { x1 - T - g, x1 + g, y1 - L - g, y1 + g } };
+        for (int k = 0; k < 8; k++) {   /* touch pixels -> the touch screen's buffer (240 across = 240 - y, 320 along = 320 - x) -> placed */
+            const float *a = arms[k];
+            const float r[4] = { ov_x0 + (240.f - a[3]) * ov_sx, ov_y0 + (320.f - a[1]) * ov_sy,
+                                 ov_x0 + (240.f - a[2]) * ov_sx, ov_y0 + (320.f - a[0]) * ov_sy };
+            overlay_card(r, c);
+        }
+    }
+}
 static int target_reg(uint32_t id) { return id >= 0x110 && id <= 0x11F && (id < 0x112 || id > 0x115); }
 static void overlay_replay(void) {
     float place[4], dim, sx, sy;   /* where the touch screen goes in the top screen's buffer (x0, y0 across, along), scale */
@@ -450,6 +483,9 @@ static void overlay_replay(void) {
     pica_state_save(&saved);
     overlay_replaying = 1;
     ov_menu_seen = 0;
+    extern void nl_overlay_frame_begin(void); extern void nl_overlay_frame_end(void);
+    ov_report = !g_fi_replaying;
+    if (ov_report) nl_overlay_frame_begin();
     static const uint16_t fbr[5] = { 0x116, 0x117, 0x11C, 0x11D, 0x11E };
     for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
     {   /* the game behind dimmed */
@@ -487,10 +523,18 @@ static void overlay_replay(void) {
             write_reg(0x065, L065, 0xf);
             write_reg(0x066, overlay_reg(0x066, L066), 0xf);
             write_reg(0x067, overlay_reg(0x067, L067), 0xf);
+            {   int ox = (int)(L068 & 0x3ff), oy = (int)(L068 >> 16 & 0x3ff);
+                if (ox & 0x200) ox -= 0x400; if (oy & 0x200) oy -= 0x400;
+                ov_vp[0] = f24(L041); ov_vp[1] = f24(L043); ov_vp[2] = (float)ox; ov_vp[3] = (float)oy; }
         }
         write_reg(id, w->value, m);
     }
     pica_sw_imm_flush();
+    if (ov_report) nl_overlay_frame_end();
+    ov_report = 0;
+    {   float box[4]; extern int nl_overlay_focus_box(float box[4]);
+        if (nl_overlay_focus_box(box)) { overlay_card_drawing = 1; overlay_focus_marks(box); overlay_card_drawing = 0; pica_sw_imm_flush(); }
+    }
     overlay_replaying = 0;
     SRd r = { saved.p, saved.n, 0, 0 };
     pica_state_load(&r);
