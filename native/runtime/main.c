@@ -974,6 +974,7 @@ int main(int argc, char **argv) {
     { extern void nl_gx_trace_install(void); nl_gx_trace_install(); }   /* PWR_NL_GXQ_TRACE (nl/gx_trace.cpp) */
     { extern void nl_hooklog_install(void); nl_hooklog_install(); }   /* PWR_NL_HOOKLOG (nl/gx_trace.cpp) */
     { extern void nl_sm3dl_cheats_install(void); nl_sm3dl_cheats_install(); }   /* the CHEATS tab's (nl/screen.cpp) */
+    { extern void nl_sm3dl_fixes_install(void); nl_sm3dl_fixes_install(); }   /* a job request queued twice mended (nl/screen.cpp) */
     { extern void nl_vsync_test_install(void); nl_vsync_test_install(); }   /* PWR_NL_VSYNC (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
