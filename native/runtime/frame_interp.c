@@ -482,6 +482,12 @@ void fi_draw_pre(int indexed) {
             return;
         }
     }
+    {   /* The circle closing on Mario as he loses a life and the black round it (pica_sw.c pica_iris_draw): as in N, both.
+           Blended, the circle and the black's square hole about it parted in the pictures between, a rounded square of
+           the course left lit as they closed (2026-12-07, 120 FPS); the game's 30 a second, as on the 3DS. */
+        extern int pica_iris_draw(void);
+        if (pica_iris_draw()) { st_draws++; st_jumps++; rp_draws++; rp_jumped++; return; }
+    }
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
     const V4 *dp = p->draws[n->match[i]].has_d ? p->draws[n->match[i]].dcf : NULL;   /* N-1's change from N-2 */
     /* each vector of four blended, unless it jumps (a camera cut, a teleport, a texture's scroll wrapping, a counter): a
