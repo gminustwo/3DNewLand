@@ -945,6 +945,10 @@ static void gx_inline(void) {
         gx_done(w, t0, irqs);
     }
     gx_busy = 0; pthread_cond_broadcast(&gx_idle);
+    /* a picture asked for meanwhile: the worker, woken by the ask, found the GX busy and slept again; nothing else wakes
+       it before the game's next command, and the picture came after its half tick with the worker idle (2026-12-07, a
+       Steam Deck: 20-45 of 241 pictures a few seconds late in 1-1) */
+    if (fi_req_seq != fi_done_seq) pthread_cond_signal(&gx_wake);
     GXT("inline end\n");
     gxl_end = gxs_now();
     if (own0) { g_gsp_frame_gx_ns += gxl_end - own0; g_k_frame_at = was; }
