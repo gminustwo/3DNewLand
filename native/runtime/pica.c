@@ -362,6 +362,35 @@ static void overlay_card(const float r[4], const float c[4]) {
     write_reg(0x245, 1, 0xf);   /* back to configuration: the vertices are drawn */
     write_reg(0x245, 0, 0xf);
 }
+/* The top screen's depth buffer cleared before the course's HUD from the touch screen is drawn into it (just before the
+   left eye's transfer, the course finished): a quad over the whole screen with the depth test always passing, depth
+   written (0.999 with the game's mapping, scale -1 and offset 0: just inside its clear of 1.0) and no color (overlay_card's
+   shader). The HUD's draws then test depth as their lists set them, as on the touch screen, whose own buffer the game
+   cleared: the stocked item is a model (a fire flower's head, petals, face and leaves), drawn without the test its head's
+   back showed over its face (2026-12-06, the user's clip at 6:59), and against the course it could sink behind it. */
+static void hud_depth_reset(void) {
+    static const uint32_t prog[3] = { 0x4C00007Fu, 0x4C20107Fu, 0x88000000u };   /* (overlay_card's: mov o0, v0; mov o1, v1) */
+    write_reg(0x2CB, 4090, 0xf); for (int i = 0; i < 3; i++) write_reg(0x2CC, prog[i], 0xf);
+    write_reg(0x2D5, 127, 0xf); write_reg(0x2D6, 0x0006C36Fu, 0xf);
+    write_reg(0x2BA, 0x7FFF0000u | 4090, 0xf);
+    write_reg(0x2B9, 0xA0000001u, 0xf); write_reg(0x2BB, 0x76543210u, 0xf); write_reg(0x2BC, 0xFEDCBA98u, 0xf);
+    write_reg(0x242, 1, 0xf); write_reg(0x201, 0xFFu, 0xf); write_reg(0x202, 0x10000000u, 0xf);
+    write_reg(0x04F, 2, 0xf); write_reg(0x050, 0x03020100u, 0xf); write_reg(0x051, 0x0B0A0908u, 0xf);
+    for (uint32_t i = 0x052; i <= 0x056; i++) write_reg(i, 0x1F1F1F1Fu, 0xf);
+    write_reg(0x2BD, 3, 0xf); write_reg(0x229, 0, 0xf);
+    write_reg(0x041, to_f24(120.f), 0xf); write_reg(0x043, to_f24(200.f), 0xf); write_reg(0x068, 0, 0xf); write_reg(0x065, 0, 0xf);
+    write_reg(0x04D, to_f24(-1.f), 0xf); write_reg(0x04E, 0, 0xf); write_reg(0x06D, regs[0x06D] | 1u, 0xf);
+    write_reg(0x040, 0, 0xf); write_reg(0x080, 0, 0xf); write_reg(0x08F, 0, 0xf); write_reg(0x0E0, 0, 0xf);
+    write_reg(0x100, 0x00E40000u, 0xf); write_reg(0x104, 0, 0xf); write_reg(0x105, 0, 0xf);
+    write_reg(0x107, 0x00001011u, 0xf);   /* depth test on, always passing, depth written, no color */
+    write_reg(0x112, 0, 0xf); write_reg(0x113, 0, 0xf); write_reg(0x114, 3, 0xf); write_reg(0x115, 3, 0xf);
+    write_reg(0x25E, regs[0x25E] & ~0x300u, 0xf);
+    static const float vx[6] = { -1.f, 1.f, 1.f, -1.f, 1.f, -1.f }, vy[6] = { -1.f, -1.f, 1.f, -1.f, 1.f, 1.f };
+    write_reg(0x232, 0xF, 0xf);
+    for (int i = 0; i < 6; i++) { put_f24x4(vx[i], vy[i], -.999f, 1.f); put_f24x4(0.f, 0.f, 0.f, 0.f); }
+    write_reg(0x245, 1, 0xf);
+    write_reg(0x245, 0, 0xf);
+}
 /* pica_vk.c / pica_gl.c / pica_sw.c (while replaying): a draw across the whole touch screen is its backdrop, left out. The
    box is the draw's, in its own clip space (before the viewport places it). */
 static int overlay_card_drawing;   /* the cards are the port's own, never left out */
@@ -438,7 +467,7 @@ static void overlay_replay(void) {
     for (size_t i = 0; i < rec_ready_n; i++) {
         const RecWrite *w = &rec_ready[i];
         const uint32_t id = w->id, m = w->mask;
-        if (id >= 0x110 && id <= 0x11F) continue;   /* the top screen's color and depth buffers stay (and no flushes) */
+        if (target_reg(id)) continue;   /* the top screen's color and depth buffers stay (and no flushes) */
         const uint32_t M = (m & 1 ? 0xffu : 0) | (m & 2 ? 0xff00u : 0) | (m & 4 ? 0xff0000u : 0) | (m & 8 ? 0xff000000u : 0);
         if (id == 0x041) { L041 = (L041 & ~M) | (w->value & M); continue; }
         if (id == 0x043) { L043 = (L043 & ~M) | (w->value & M); continue; }
@@ -486,7 +515,7 @@ static void hud_run(int classify) {
         const RecWrite *w = &rec_ready[i];
         const uint32_t id = w->id, m = w->mask;
         if (id == 0x11D) L11D = w->value;
-        if (id >= 0x110 && id <= 0x11F) continue;
+        if (target_reg(id)) continue;
         const uint32_t M = (m & 1 ? 0xffu : 0) | (m & 2 ? 0xff00u : 0) | (m & 4 ? 0xff0000u : 0) | (m & 8 ? 0xff000000u : 0);
         if (id == 0x041) { L041 = (L041 & ~M) | (w->value & M); continue; }
         if (id == 0x043) { L043 = (L043 & ~M) | (w->value & M); continue; }
@@ -509,12 +538,9 @@ static void hud_run(int classify) {
             write_reg(0x065, L065, 0xf);
             write_reg(0x066, overlay_reg(0x066, L066), 0xf);
             write_reg(0x067, overlay_reg(0x067, L067), 0xf);
-            /* drawn without the depth test and depth writes: the top screen's depth buffer holds the course behind them,
-               the touch screen's its own, cleared; the stocked item's quad, depth-tested as it bounced after a coin was
-               taken, failed against the course and left the ring empty for half a second each time (2026-12-06, the
-               user's clip at 9 s). (PWR_NL_HUD_DEPTH=1: as the lists set it) */
-            static int keep_depth = -1; if (keep_depth < 0) keep_depth = getenv("PWR_NL_HUD_DEPTH") != NULL;
-            if (!classify && !keep_depth) write_reg(0x107, regs[0x107] & ~0x1001u, 0xf);
+            /* (its depth test and writes as its lists set them, against a depth buffer cleared first: hud_depth_reset) */
+            static int no_depth = -1; if (no_depth < 0) no_depth = getenv("PWR_NL_HUD_NO_DEPTH") != NULL;   /* (=1: off, the old way; a test) */
+            if (!classify && no_depth) write_reg(0x107, regs[0x107] & ~0x1001u, 0xf);
         }
         write_reg(id, w->value, m);
     }
@@ -617,6 +643,17 @@ static int hud_replay(void) {
     if (look) {   /* the state the looking pass left undone, then the groups drawn */
         SRd r = { saved.p, saved.n, 0, 0 };
         pica_state_load(&r);
+    }
+    {   /* the depth cleared under them first (hud_depth_reset), then the state as the game left it */
+        static int no_depth = -1; if (no_depth < 0) no_depth = getenv("PWR_NL_HUD_NO_DEPTH") != NULL;
+        if (!no_depth) {
+            static const uint16_t fbr[5] = { 0x116, 0x117, 0x11C, 0x11D, 0x11E };
+            for (int i = 0; i < 5; i++) if (regs[fbr[i]] != top_fb[i]) write_reg(fbr[i], top_fb[i], 0xf);
+            overlay_card_drawing = 1; hud_depth_reset(); overlay_card_drawing = 0;
+            pica_sw_imm_flush();
+            SRd r = { saved.p, saved.n, 0, 0 };
+            pica_state_load(&r);
+        }
     }
     hud_placing = 1; hud_run(0); hud_placing = 0;
     overlay_replaying = 0;
