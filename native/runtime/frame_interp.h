@@ -7,6 +7,9 @@
 #define FI_SHADOW  0x00600000u   /* added to a VRAM address in a run again: the shadow copies of the render targets */
 #define FI_OUT_VA  0x1FC00000u   /* the picture made (the left eye's transfer's output), after the shadow VRAM */
 #define FI_OUT_PA  0x18C00000u
+#define FI_VTX_PA  0x18C60000u   /* after the picture: the recorded frames' vertex and index buffers copied, 512 KB each of three
+                                    (then pica.c's two for the touch screen's, 128 KB each) */
+#define FI_VTX_AREA 0x00080000u
 
 typedef struct { uint32_t w[8]; uint32_t off, size; } FiCmd;
 
@@ -18,7 +21,8 @@ extern volatile unsigned g_fi_pictures;
 void fi_note_cmd(const uint32_t w[8], const uint8_t *list);
 void fi_note_transfer(uint32_t out_dim);
 /* pica.c: around each draw; buffer address registers and GX addresses while running a frame again */
-void fi_draw_pre(void);
+void fi_draw_pre(int indexed);
+int  pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff);
 void fi_draw_post(void);
 uint32_t fi_remap_reg(uint32_t id, uint32_t value);
 int fi_frame_menu(void);   /* the frame run again had the touch screen's menu drawn into it */

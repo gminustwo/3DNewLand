@@ -1403,6 +1403,11 @@ static void draw_debug(uint32_t n, int topo, const uint32_t *idx, int shaded) {
 
 unsigned long long g_gs_draws;   /* draws with the geometry shader stage enabled (not implemented) */
 void pica_sw_draw(int indexed) {
+    {   /* PWR_SKIP_TEX=<hex>: drop the draws with that texture (its address register, 0x085), to see what they are */
+        static int st = -1; static uint32_t tex;
+        if (st < 0) { const char *e = getenv("PWR_SKIP_TEX"); st = e != NULL; if (e) tex = (uint32_t)strtoul(e, NULL, 16); }
+        if (st && R(0x085) == tex) return;
+    }
     {   /* PWR_SKIP=<first>-<last>: drop those draws of every game frame (counted from each top-screen swap), to find
            which draw makes an artifact by bisection */
         static int lo = -2, hi; static unsigned frame, n;
