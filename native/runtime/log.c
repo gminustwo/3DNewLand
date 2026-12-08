@@ -578,8 +578,9 @@ void log_start_lines(void) {
 #elif defined(_WIN32)
     snprintf(package, sizeof package, "%s", source ? "built from source" : "the Windows release");
 #else
-    const char *appimage = getenv("APPIMAGE");
+    const char *appimage = getenv("APPIMAGE"), *appdir = getenv("APPDIR");
     if (appimage) { const char *b = strrchr(appimage, '/'); snprintf(package, sizeof package, "the AppImage %s", b ? b + 1 : appimage); }
+    else if (appdir && *appdir) snprintf(package, sizeof package, "the AppImage, unpacked in %s", appdir);   /* (RecompLauncher runs it so) */
     else snprintf(package, sizeof package, "%s", source ? "built from source" : "a Linux build");
 #endif
     fprintf(stderr, "native: 3DNewLand %s, %s, build %s (%s), %s\n", NL_NATIVE_VERSION,
@@ -609,6 +610,7 @@ void log_start_lines(void) {
 #else
             by && !strcmp(by, "launcher") ? "the launcher's Play" : by && !strcmp(by, "direct") ? "the direct start (3dnewland-direct)"
             : by && !strcmp(by, "skip") ? "3DNewLand, the launcher skipped (its Skip the launcher)"
+            : by && !strcmp(by, "recomplauncher") ? "RecompLauncher's Play (3dnewland --direct --game=...)"
             : "itself (3dnewland --play, no launcher)";
 #endif
         static const char *const steam_vars[] = { "SteamGameId", "SteamOverlayGameId", "SteamClientLaunch", "SteamAppId", "SteamEnv" };

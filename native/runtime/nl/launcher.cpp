@@ -19,6 +19,10 @@
 // The user folder: beside the program (Windows and Linux, a portable folder, on Linux beside the AppImage; macOS when a
 // user/ folder is beside 3dnewland.app), else, where that cannot be written, the system's (%LOCALAPPDATA%\3dnewland,
 // ~/.local/share/3dnewland, ~/Library/Application Support/3dnewland); NL_NATIVE_HOME overrides it.
+// RecompLauncher (recomplauncher.com; recomplauncher.json at the top of the repository and of each release): it installs
+// and updates 3DNewLand itself, so started by it (RECOMPLAUNCHER) the program never looks for releases and writes no
+// direct start beside itself, and the user folder goes in the data folder it gives (RECOMPLAUNCHER_DATA: user/ in it).
+// Its setup step is --prepare (the prepare section below), its Play --direct --game=<dump>.
 // macOS (Apple Silicon): the program is 3dnewland.app (tools/package/macos.sh), the recompiler in its
 // Contents/Resources/recomp/; the build tools are downloaded as on Linux, Python always (the system's python3 may be
 // only the stub that asks to install Apple's developer tools).
@@ -187,6 +191,38 @@ std::string JsonValue(const std::string& text, const char* key) {
     const auto end = text.find_first_of(",}\r\n", v);
     return Trim(text.substr(v, end == std::string::npos ? std::string::npos : end - v));
 }
+// A line as players may share it: the home folder written %USERPROFILE% (Windows) or ~, as the session logs write it
+// (log.c). For launcher.log and what --prepare prints, which RecompLauncher shows and lets the player copy.
+std::string HideHome(std::string s) {
+#ifdef _WIN32
+    const char* h = std::getenv("USERPROFILE");
+    const std::string as = "%USERPROFILE%";
+    const auto same = [](char a, char b) {
+        if (a == '/') a = '\\';
+        if (b == '/') b = '\\';
+        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+    };
+#else
+    const char* h = std::getenv("HOME");
+    const std::string as = "~";
+    const auto same = [](char a, char b) { return a == b; };
+#endif
+    std::string home = h ? h : "";
+    while (home.size() > 1 && (home.back() == '/' || home.back() == '\\')) home.pop_back();
+    if (home.size() < 4) return s;   // ("/", "/" and a short name: nothing to hide)
+    for (std::size_t at = 0; at + home.size() <= s.size();) {
+        std::size_t i = 0;
+        while (i < home.size() && same(s[at + i], home[i])) i++;
+        if (i == home.size()) {
+            s.replace(at, home.size(), as);
+            at += as.size();
+        } else {
+            at++;
+        }
+    }
+    return s;
+}
+
 std::string JsonEscape(const std::string& s) {
     std::string out;
     for (char c : s) {
@@ -232,11 +268,26 @@ bool Writable(const fs::path& dir) {
     return true;
 }
 
+// Started by RecompLauncher, which installs and updates this program (its RECOMPLAUNCHER=1)
+bool UnderRecompLauncher() {
+#ifdef __ANDROID__
+    return false;
+#else
+    const char* v = std::getenv("RECOMPLAUNCHER");
+    return v && *v && std::strcmp(v, "0") != 0;
+#endif
+}
+
 // The folder that holds user/ (and that the game runs in)
 fs::path DataRoot() {
     if (const char* home = std::getenv("NL_NATIVE_HOME"); home && *home) return FromUtf8(home);
 #ifdef __ANDROID__
     return FromUtf8(nl_android_root());   // Android/data/<app>/files: reachable from a PC over USB
+#else
+    // RecompLauncher's data folder for the game ({data}: recompdata in the game's folder), which it keeps through
+    // updates, moves and backs up with the game; on Linux it runs the AppImage unpacked, from usr/bin, which its
+    // updates replace
+    if (const char* data = std::getenv("RECOMPLAUNCHER_DATA"); data && *data) return FromUtf8(data);
 #endif
     const fs::path exe_dir = ExePath().parent_path();
 #ifdef __APPLE__
@@ -642,7 +693,32 @@ void Log(const std::string& text) {
     f << text;
 }
 
+// --prepare (RecompLauncher's setup step, the prepare section below): the build's status also goes to stdout, as its
+// "progress <0..1> <text>" lines, the fraction for the whole step: the build tools' downloads up to 0.2, the
+// recompiler's steps after 0.25 (build_module.py: "Step a of b", and the compile's files)
+bool preparing = false;
+void PrepareLine(const std::string& note, float progress) {
+    static float overall = 0.f;
+    static std::string last;
+    const float part = progress >= 0.f ? std::min(progress, 1.f) : 0.f;
+    int a = 0, b = 0;
+    float at = overall;
+    if (std::sscanf(note.c_str(), "Step %d of %d", &a, &b) == 2 && a >= 1 && b >= a)
+        at = 0.25f + 0.75f * (static_cast<float>(a - 1) + part) / static_cast<float>(b);
+    else if (note.rfind("Downloading", 0) == 0) at = 0.02f + 0.18f * part;
+    else if (note.rfind("Unpacking", 0) == 0) at = 0.21f;
+    else if (note.rfind("Starting the recompiler", 0) == 0 || note.rfind("Reading the compressed", 0) == 0) at = 0.24f;
+    overall = std::max(overall, std::min(at, 0.99f));   // (1 only when it is done)
+    char line[640];
+    std::snprintf(line, sizeof line, "progress %.3f %s", overall, HideHome(note).c_str());
+    if (line == last) return;   // (a download's size, polled every 250 ms)
+    last = line;
+    std::printf("%s\n", line);
+    std::fflush(stdout);
+}
+
 void Status(const std::string& note, float progress = -1.f) {
+    if (preparing) PrepareLine(note, progress);
     std::scoped_lock lock{S.lock};
     S.code_note = note;
     S.progress = progress;
@@ -776,7 +852,9 @@ void CheckCode() {
         }
     }
 #ifndef __ANDROID__
-    if (code == Code::Ready) WriteDirect();   // the game can start: the program that starts it without the launcher
+    // the game can start: the program that starts it without the launcher (RecompLauncher starts it its own way, and
+    // its updates own the program's folder)
+    if (code == Code::Ready && !UnderRecompLauncher()) WriteDirect();
 #endif
     std::scoped_lock lock{S.lock};
     if (S.building) return;
@@ -3366,8 +3444,10 @@ void WriteDirect() {
 
 // ---- Play: this program again, with the display settings ----
 // How the game was started, for its log (log.c) and its menu's Quit to the launcher: "launcher" (the launcher's Play),
-// "direct" (3dnewland-direct) or "skip" (Skip the launcher)
+// "direct" (3dnewland-direct), "skip" (Skip the launcher) or "recomplauncher" (its Play: --direct --game=<dump>)
 static const char* started_by = "launcher";
+// Options for the game after the launcher's own (RecompLauncher's start: the player's launch options there)
+static std::vector<std::string> game_options;
 bool StartGame() {
     NlIni::File file(Utf8(S.settings));
     const bool fullscreen = file.Bool("native", "fullscreen", false), vsync = file.Bool("native", "vsync", true);
@@ -3391,6 +3471,7 @@ bool StartGame() {
     // the bottom screen on a second display, a dual-screen handheld's lower screen (Android: video.c's bottom output;
     // Linux: the panel the compositor leases, second_display_lease.c)
     if (file.Bool("native", "bottom_display", false)) args.push_back("--bottom-display=on");
+    args.insert(args.end(), game_options.begin(), game_options.end());
 #ifdef __ANDROID__
     {   // a GPU driver the player installed (the GPU driver section)
         std::scoped_lock lock{S.lock};
@@ -3444,6 +3525,7 @@ void Publish() {
         s.update_note = S.update_note;
         s.update_progress = S.update_progress;
         s.update_installable = S.update_installable;
+        s.updates_by_recomplauncher = UnderRecompLauncher();
         s.direct = S.direct;
 #ifdef __ANDROID__
         s.can_build = false;   // built on a PC (its Build for Android)
@@ -3751,14 +3833,16 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_gminustwo_newland_NlActivity_gp
 namespace {
 
 // The user folder, the working folder (the game's paths are user/...) and the log: the launcher's and the direct start's
-void Setup() {
+// (launcher.log). `own_log` false: --prepare, whose stderr RecompLauncher reads, as its stdout.
+void Setup(bool own_log = true) {
     S.root = DataRoot();
     std::error_code e;
     fs::create_directories(S.root / "user" / "nl", e);
     fs::current_path(S.root, e);   // the game runs here too: its paths are user/...
     S.user = S.root / "user";
     S.settings = S.user / "nl" / "settings.ini";
-    {   // the launcher's own log (a program without a console has no stderr)
+    if (!own_log) setvbuf(stderr, nullptr, _IONBF, 0);
+    else {   // the launcher's own log (a program without a console has no stderr)
         const fs::path log = S.user / "launcher.log";
 #ifdef __ANDROID__
         S.game_ended_opening = video_game_ended_opening() != 0;   // (the GPU driver section)
@@ -3771,7 +3855,7 @@ void Setup() {
 #endif
         setvbuf(stderr, nullptr, _IONBF, 0);
     }
-    std::fprintf(stderr, "launcher: 3DNewLand %s, user folder %s\n", NL_NATIVE_VERSION, Utf8(S.user).c_str());
+    std::fprintf(stderr, "launcher: 3DNewLand %s, user folder %s\n", NL_NATIVE_VERSION, HideHome(Utf8(S.user)).c_str());
 #ifdef _WIN32
     _putenv("PYTHONUNBUFFERED=1"); _putenv("PYTHONUTF8=1"); _putenv("PYTHONDONTWRITEBYTECODE=1");
     _putenv("PYTHONHOME="); _putenv("PYTHONPATH=");
@@ -3860,8 +3944,9 @@ int Launcher() {
 #endif
     Publish();
 #ifndef __ANDROID__
-    if (!S.update_checker.joinable())   // (a game started without the launcher made its own look: its result is kept)
-        S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });   // a newer release (the updates section)
+    // a newer release (the updates section); not under RecompLauncher, which brings each release itself
+    if (!S.update_checker.joinable() && !UnderRecompLauncher())   // (a game started without the launcher made its own look: its result is kept)
+        S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });
 #else
     auto code_checked = std::chrono::steady_clock::now();   // (the native code's last look, below)
 #endif
@@ -3969,6 +4054,7 @@ int Launcher() {
 //   - a newer release waits (UpdateWaiting: found while a game ran before), which its Game tab then offers;
 //   - the game's menu asks (Quit to the launcher, NL_EXIT_LAUNCHER);
 //   - the game ended with an error: it could not start, or it crashed (the REPORT tab is there, and the settings).
+//     Not under RecompLauncher, which reports it itself: there the game's exit code.
 // While the game runs, an update's leftovers are cleaned and the releases looked at, as the launcher does when it opens.
 int PlayWithoutLauncher(const char* how) {
     ReadGame();
@@ -3982,13 +4068,14 @@ int PlayWithoutLauncher(const char* how) {
         std::fprintf(stderr, "launcher: the game cannot start yet (the game file or the native code): the launcher\n");
         return Launcher();
     }
-    if (UpdateWaiting()) {
+    const bool own_updates = !UnderRecompLauncher();   // (RecompLauncher brings each release itself)
+    if (own_updates && UpdateWaiting()) {
         std::fprintf(stderr, "launcher: a newer release to install: the launcher\n");
         return Launcher();
     }
     started_by = how;
 #ifndef __ANDROID__
-    S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });
+    if (own_updates) S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });
 #endif
     int code = 1;
     for (;;) {
@@ -4002,6 +4089,12 @@ int PlayWithoutLauncher(const char* how) {
         }
         nl_discord_hold(0);
         if (code != NL_EXIT_RESTART) break;
+    }
+    if (code != 0 && code != NL_EXIT_LAUNCHER && !own_updates) {
+        // RecompLauncher's Play: the game's error is its exit code, for RecompLauncher's crash report (with the
+        // newest log of recomplauncher.json's folders.logs), not this launcher's window, which it would wait for
+        std::fprintf(stderr, "launcher: the game ended with an error: its code to RecompLauncher\n");
+        return code;
     }
     if (code != 0) {   // (the launcher takes over the look at the releases: Launcher joins it)
         std::fprintf(stderr, "launcher: %s: the launcher\n", code == NL_EXIT_LAUNCHER ? "the game's Quit to the launcher"
@@ -4042,8 +4135,89 @@ extern "C" int nl_launcher_main(int may_skip) {
 
 // main.c, --direct (3dnewland-direct.exe, the direct start section): Play at once, without the launcher's window, and
 // again when the game's Restart asks; the game's exit code. The launcher in its place as PlayWithoutLauncher says.
-extern "C" int nl_launcher_direct(void) {
+// RecompLauncher's Play (recomplauncher.json's start) gives the game file the player chose there (`game`, kept as the
+// launcher's choice) and the player's launch options there (`extra`, after the launcher's own options for the game).
+extern "C" int nl_launcher_direct(const char* game, int extra_count, char** extra) {
     Setup();
+    for (int i = 0; i < extra_count; i++) game_options.emplace_back(extra[i]);
+    if (game && *game) {
+        const std::string path = Trim(game);
+        if (Trim(ReadText(S.user / "nl" / "game-path.txt")) != path) WriteText(S.user / "nl" / "game-path.txt", path + "\n");
+        std::fprintf(stderr, "launcher: the direct start (--direct), the game file given: %s%s\n", HideHome(path).c_str(),
+                     UnderRecompLauncher() ? " (RecompLauncher's Play)" : "");
+        return PlayWithoutLauncher(UnderRecompLauncher() ? "recomplauncher" : "direct");
+    }
     std::fprintf(stderr, "launcher: the direct start (--direct)\n");
     return PlayWithoutLauncher("direct");
+}
+
+// ---- the prepare step: RecompLauncher's setup ----
+// main.c, --prepare (recomplauncher.json's prepare): no window and no questions. The game file (`game`, else the one
+// chosen before) is checked and kept as the launcher's choice, and the native code built from it as the launcher's
+// Build does, unless this version's is there already ("Already built": RecompLauncher runs the step again after each
+// update). Printed on stdout: the progress, "progress <0..1> <text>" (Status); a game file that is not the game,
+// "wrong-input game <why>"; what failed, as the last line. `done` (recomplauncher.json's prepare.done): removed first,
+// written once the game can start, so a step cut short never looks finished. 0 when the game can start.
+extern "C" int nl_launcher_prepare(const char* game, const char* done) {
+    Setup(false);
+    preparing = true;
+    std::fprintf(stderr, "launcher: the prepare step (--prepare)%s\n", UnderRecompLauncher() ? ", for RecompLauncher" : "");
+    const auto say = [](const std::string& line) {
+        std::printf("%s\n", HideHome(line).c_str());
+        std::fflush(stdout);
+    };
+    std::error_code e;
+    const fs::path done_file = done && *done ? FromUtf8(done) : fs::path{};
+    if (!done_file.empty()) fs::remove(done_file, e);
+    const auto finished = [&](const std::string& what) {
+        if (!done_file.empty() && !WriteText(done_file, "3DNewLand " NL_NATIVE_VERSION "\n")) {
+            say("Could not write " + Utf8(done_file) + ". Check that the game's folder can be written to.");
+            return 1;
+        }
+        say("progress 1 " + what);
+        return 0;
+    };
+    const std::string path = Trim(game && *game ? std::string(game) : ReadText(S.user / "nl" / "game-path.txt"));
+    if (path.empty()) {
+        say("wrong-input game Choose your decrypted dump of Super Mario 3D Land (USA, revision 1).");
+        return 1;
+    }
+    Status("Checking your game file");
+    if (const std::string why = CheckGame(path); !why.empty()) {
+        std::fprintf(stderr, "launcher: the game file %s: %s\n", HideHome(path).c_str(), why.c_str());
+        say("wrong-input game " + why);
+        return 1;
+    }
+    SetGame(path);   // (the launcher's choice from now on: game-path.txt; and the native code looked at)
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.code == Code::Ready) {
+            std::fprintf(stderr, "launcher: the native code is this version's: nothing to build\n");
+            return finished("Already built");
+        }
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const std::string error = Build(path, false);
+    if (!error.empty()) {
+        std::fprintf(stderr, "launcher: the build failed: %s\n", HideHome(error).c_str());
+        say("The build's log: " + Utf8(S.user / "nl" / "recomp-build.log"));
+        say(error);
+        return 1;
+    }
+    {
+        std::scoped_lock lock{S.lock};
+        S.code = Code::Missing;   // (CheckCode keeps a failure's state; this is a fresh look)
+    }
+    CheckCode();
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.code != Code::Ready) {
+            say("The native code was built, but 3DNewLand cannot use it (" + S.code_note + "). Its log: " +
+                Utf8(S.user / "nl" / "recomp-build.log"));
+            return 1;
+        }
+    }
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+    std::fprintf(stderr, "launcher: built in %lld s\n", static_cast<long long>(seconds));
+    return finished("Built in " + std::to_string(seconds / 60) + " min " + std::to_string(seconds % 60) + " s");
 }

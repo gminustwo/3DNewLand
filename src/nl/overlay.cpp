@@ -2497,7 +2497,8 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     ImGui::Spacing();
 
     Note((l.version + ": the game's code runs as native code built from your own dump, on a small "
-          "3DS runtime of its own. Nothing of the game comes with this program.").c_str());
+          "3DS runtime of its own. Nothing of the game comes with this program." +
+          (l.updates_by_recomplauncher ? " RecompLauncher keeps it up to date." : "")).c_str());
     ImGui::Separator();
 }
 
