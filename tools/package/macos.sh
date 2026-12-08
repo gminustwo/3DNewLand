@@ -125,4 +125,7 @@ mkdir -p "$root/dist"
 out="$root/dist/3dnewland-$version-macos-arm64.zip"
 rm -f "$out"
 ditto -c -k --keepParent "$app" "$out"
+# RecompLauncher's profile (its Easy Setup), beside the app at the top of the zip
+cp "$root/recomplauncher.json" "$build/recomplauncher.json"
+(cd "$build" && zip -q "$out" recomplauncher.json)
 ls -la "$out"

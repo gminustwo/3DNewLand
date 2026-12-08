@@ -4,7 +4,7 @@
 
 The zip holds 3dnewland.exe, 3dnewland-direct.exe (the game without the launcher), the MSYS2 libraries it needs
 (SDL2, libpng, zlib, the GCC runtime, shaderc: the vertex shader compiler), recomp/ (the recompiler that builds the native code from the player's dump:
-tools/nl/recomp/bundle_files.txt, same layout), README.txt and the licenses. No game code or data: the player's dump, the code made from it, saves and settings all
+tools/nl/recomp/bundle_files.txt, same layout), recomplauncher.json (RecompLauncher's profile), README.txt and the licenses. No game code or data: the player's dump, the code made from it, saves and settings all
 go in the user folder the program makes beside itself.
 """
 import os
@@ -75,6 +75,9 @@ def main():
     (out / 'sysdata').mkdir(exist_ok=True)
     for f in ('mii.app.romfs', 'bad_word_list.app.romfs', 'shared_font.app.romfs', 'README.md', 'OFL-Montserrat.txt'):
         shutil.copy2(archives / f, out / 'sysdata' / f)
+
+    # RecompLauncher's profile (its Easy Setup: the setup step and Play), beside the program as it looks for it
+    shutil.copy2(ROOT / 'recomplauncher.json', out / 'recomplauncher.json')
 
     # the player's notes and the licenses
     shutil.copy2(ROOT / 'tools/package/README.txt', out / 'README.txt')
