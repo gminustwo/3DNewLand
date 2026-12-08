@@ -23,6 +23,9 @@
 #endif
 
 std::string NlHideHome(const std::string& s);   // launcher.cpp: the home folder as ~ or %USERPROFILE%
+#ifndef _WIN32
+extern char** environ;   // (the process's environment; Windows: _environ)
+#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -39,7 +42,6 @@ bool TestRun(int input_none) {
 #ifdef _WIN32
     char** env = _environ;
 #else
-    extern char** environ;
     char** env = environ;
 #endif
     for (; env && *env; ++env) {
