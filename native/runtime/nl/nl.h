@@ -58,6 +58,9 @@ const char *nl_scenario_area(const char *scenario);
 void nl_report_game_start(const char *user_dir);
 void nl_report_tick(void);
 void nl_report_stop(void);
+/* Save sync with the player's own save server (save_sync.cpp; recomp_saves/recomp_saves_c.h for the rest): on when
+   user_dir has save_server.json and this is no test run (input_none: --input=none). 1 when on. */
+int  nl_save_sync_start(const char *user_dir, int input_none);
 
 /* ---- game mods (mods.cpp, layered_fs.cpp; the launcher's Mods and Textures tabs) ---- */
 /* The user folder (ending in '/'), settings.ini and 3dnewland's folder; then, before the dump is read, the enabled

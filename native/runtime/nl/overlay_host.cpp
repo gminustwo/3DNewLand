@@ -856,6 +856,9 @@ extern "C" void nl_overlay_frame(void) {
         case Kind::LauncherPlaceMove:
         case Kind::LauncherPlaceConfirm:
         case Kind::LauncherPlaceCancel:
+        case Kind::LauncherSyncKeep:
+        case Kind::LauncherSyncUseServer:
+        case Kind::LauncherSyncRetry:
             nl_launcher_action(static_cast<int>(action.kind), action.text.c_str());
             break;
         case Kind::Quit:
