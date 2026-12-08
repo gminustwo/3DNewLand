@@ -33,6 +33,7 @@
 #include "input.h"
 #include "log.h"
 #include "nl/nl.h"
+#include "recomp_saves/recomp_saves_c.h"
 #include "vk_diag.h"
 #include <SDL_filesystem.h>
 #include <SDL_messagebox.h>
@@ -955,6 +956,9 @@ int main(int argc, char **argv) {
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
         putenv(save_path);
     }
+    /* save sync (nl/save_sync.cpp), when the user folder has save_server.json: its look at the server starts now (unless
+       the launcher's just made it), and the game waits for it before it first reads its save (k_start_main below) */
+    nl_save_sync_start("user", g_input_none);
     if (!settings) settings = exists("user/nl/settings.ini") ? "user/nl/settings.ini" : "../nl/settings.ini";
     nl_settings_load(settings);
     if (nl_original_3ds_start()) video_option("layout", "stacked");   /* 3DS mode: both screens as the console has them, in
@@ -1015,6 +1019,7 @@ int main(int argc, char **argv) {
     settings_line(fps);
     fprintf(stderr, "native: boot (input=%s, audio=%s)\n", g_input_none ? "none" : "default", g_mute ? "muted" : "on");
 
+    recomp_saves_before_boot();   /* save sync's look at the server done (a few seconds at most): the save is the game's now */
     volatile int *done = k_start_main(0x100000);
     g_booted = 1;
 #ifdef __ANDROID__
@@ -1295,6 +1300,7 @@ int main(int argc, char **argv) {
     video_shutdown();
     nl_discord_stop();   /* the Discord presence cleared */
     nl_report_stop();    /* a bug report under way stopped (nl/launcher.cpp) */
+    recomp_saves_finish();   /* save sync: a save not sent yet goes to the server (a few seconds at most, the window closed) */
 #ifndef _WIN32
     /* Linux and macOS: end here, without exit()'s static destructors. The guest threads, the GX worker and the texture packs'
        PNG workers are still running, and glibc's pthread_cond_destroy waits for the waiters of a condition variable:

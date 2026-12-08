@@ -78,6 +78,7 @@
 #include "mods.h"
 #include "nl.h"
 #include "nl/overlay.h"
+#include "recomp_saves/recomp_saves_c.h"
 #ifdef NL_HAVE_ZLIB
 #include <zlib.h>   // (the 4K texture pack's zip)
 #endif
@@ -1840,8 +1841,11 @@ void ConfirmSaves() {
         from = S.saves_from;
     }
     fs::path backup;
+    recomp_saves_write_begin();   // (save sync reads the saves only once they are in place)
     const std::string error = ImportSaves(from, backup);
+    recomp_saves_write_end();
     std::fprintf(stderr, "launcher: saves: import from %s: %s\n", Utf8(from).c_str(), error.empty() ? "done" : error.c_str());
+    if (error.empty()) recomp_saves_retry();   // save sync: the server asked again, with these saves as this device's
     std::scoped_lock lock{S.lock};
     S.saves = error.empty() ? Snapshot::Saves::Done : Snapshot::Saves::Failed;
     S.saves_note = !error.empty() ? error
@@ -3442,6 +3446,41 @@ void WriteDirect() {
     S.dirty = true;
 }
 
+// ---- Save sync (save_sync.cpp): the menus' Save sync row, and the hand-over to the game around Play ----
+// The launcher asks the server when it opens (Launcher) and again when the game ends back in it (resume); the game's
+// process, started right after its look (pause), skips its own, sends what the game saves and shows the same row in
+// its menu.
+RecompSavesStatus sync_seen{};   // the status the menu last got (Publish, PublishGame)
+
+// Whether the status changed since the menu last got it (looked at each frame)
+bool SyncChanged() {
+    RecompSavesStatus now;
+    recomp_saves_status(&now);   // (zeroed past each text: compared whole)
+    if (!std::memcmp(&now, &sync_seen, sizeof now)) return false;
+    sync_seen = now;
+    return true;
+}
+
+void SyncTo(Snapshot& s) {
+    const RecompSavesStatus& st = sync_seen;
+    s.sync = static_cast<Snapshot::Sync>(st.phase);
+    s.sync_booted = st.booted != 0;
+    s.sync_text = st.text;
+    s.sync_local_when = st.local_when;
+    s.sync_server = std::string("from ") + (st.server_device[0] ? st.server_device : "another device") +
+                    (st.server_when[0] ? std::string(" at ") + st.server_when : std::string()) +
+                    (st.server_note[0] ? std::string(", ") + st.server_note : std::string());
+}
+
+// The game started again by its menu's Restart asks the server itself (its last run sent its save as it quit)
+void SyncRestart() {
+#ifdef _WIN32
+    _putenv_s("RECOMP_SAVES_CHECKED", "");   // (pause()'s word to the game's process: recomp_saves_sync.h)
+#else
+    unsetenv("RECOMP_SAVES_CHECKED");
+#endif
+}
+
 // ---- Play: this program again, with the display settings ----
 // How the game was started, for its log (log.c) and its menu's Quit to the launcher: "launcher" (the launcher's Play),
 // "direct" (3dnewland-direct), "skip" (Skip the launcher) or "recomplauncher" (its Play: --direct --game=<dump>)
@@ -3506,9 +3545,10 @@ bool StartGame() {
 
 void Publish() {
     Snapshot s;
+    const bool sync = SyncChanged();
     {
         std::scoped_lock lock{S.lock};
-        if (!S.dirty) return;
+        if (!S.dirty && !sync) return;
         S.dirty = false;
         s.active = true;
         s.version = "3DNewLand " NL_NATIVE_VERSION;
@@ -3565,6 +3605,7 @@ void Publish() {
     s.report_option = reports;
     static const bool browse = CanBrowse();
     s.can_browse = browse;
+    SyncTo(s);
     NL::GetOverlay().SetLauncher(s);
 }
 
@@ -3574,9 +3615,10 @@ bool game_reports = false;   // (nl_report_game_start's ReportOption)
 bool game_has_launcher = false;   // (nl_report_game_start's: NL_STARTED_BY set, StartGame's: a launcher waits)
 void PublishGame() {
     Snapshot s;
+    const bool sync = SyncChanged();
     {
         std::scoped_lock lock{S.lock};
-        if (!S.in_game || !S.dirty) return;
+        if (!S.in_game || (!S.dirty && !sync)) return;
         S.dirty = false;
         s.report_tab = true;
         s.report_logs = S.report_logs;
@@ -3590,10 +3632,14 @@ void PublishGame() {
     }
     s.report_option = game_reports;
     s.quit_to_launcher = game_has_launcher;
+    SyncTo(s);
     NL::GetOverlay().SetLauncher(s);
 }
 
 } // namespace
+
+// A line with the home folder hidden, for save_sync.cpp's [sync] lines (the launcher's own log has no writer to hide it)
+std::string NlHideHome(const std::string& s) { return HideHome(s); }
 
 // The game's process (main.c): its menu gets the REPORT tab and the Discord button, and Quit to the launcher when a
 // launcher's process started it (its exit code NL_EXIT_LAUNCHER opens the launcher's window). The user folder is the one its mods are
@@ -3699,10 +3745,15 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
         }
         if (ready) {
             nl_settings_save();
+            recomp_saves_pause();   // save sync: the game's process takes over (a transfer under way finishes first)
             if (StartGame()) video_show(0);
+            else recomp_saves_resume();
         }
         break;
     }
+    case Kind::LauncherSyncKeep: recomp_saves_keep_local(); break;
+    case Kind::LauncherSyncUseServer: recomp_saves_use_server(); break;
+    case Kind::LauncherSyncRetry: recomp_saves_retry(); break;
     case Kind::LauncherBuild: StartBuild(false); break;
     case Kind::LauncherBuildAndroid: StartBuild(true); break;
     case Kind::LauncherCancel: CancelBuild(); break;
@@ -3906,6 +3957,7 @@ int Launcher() {
     started_by = "launcher";   // (its Play, also after a game started without it)
     const std::string settings = Utf8(S.settings);
     nl_settings_load(settings.c_str());
+    nl_save_sync_start(Utf8(S.user).c_str(), 0);   // save sync (save_sync.cpp), when set up: the server asked now
     nl_discord_start(1);   // Discord Rich Presence: "In the launcher" (discord.cpp)
     {
         char* base = SDL_GetBasePath();
@@ -3968,7 +4020,10 @@ int Launcher() {
                 Close(S.game_process);
                 S.playing = false;
             }
-            if (code == NL_EXIT_RESTART && StartGame()) continue;   // its menu's Restart
+            if (code == NL_EXIT_RESTART) {   // its menu's Restart
+                SyncRestart();
+                if (StartGame()) continue;
+            }
             // The game closed (its window, its menu's Quit): the program ends with it. The launcher comes back for its
             // menu's Quit to the launcher, and after an error (the REPORT tab). Until 2026-12-05 it came back every
             // time, a second window to close (the user: "it seems like 2 versions of the game open? Like the launcher
@@ -3979,6 +4034,7 @@ int Launcher() {
                 S.quit = true;
                 continue;
             }
+            recomp_saves_resume();   // save sync: the server asked again (the game may have saved)
             nl_overlay_reload();   // what its menu changed
             CheckCode();
             nl_discord_hold(0);
