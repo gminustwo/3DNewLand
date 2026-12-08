@@ -302,6 +302,7 @@ struct LauncherSnapshot {
     std::string update_note;         ///< Its size, the download's progress, or what failed
     float update_progress = -1.f;    ///< The download's progress, 0..1, or -1
     bool update_installable = false; ///< The launcher can put it in place (else: its download page)
+    bool updates_by_recomplauncher = false; ///< RecompLauncher installed it and brings its updates (none looked for here)
     /// The program beside the launcher that starts the game without it (3dnewland-direct.exe), once
     /// the native code is built; empty when there is none
     std::string direct;

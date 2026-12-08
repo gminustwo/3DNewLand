@@ -6,7 +6,10 @@
  * code's build and Play, which starts this program again with --play and the options below; with the launcher's Skip
  * the launcher on, Play at once, as --direct. --launcher: the launcher always.
  * --direct (3dnewland-direct.exe's): Play without the launcher, which opens only when the game cannot start yet, a
- * newer release waits, the game crashed, or its menu's Quit to the launcher asked.
+ * newer release waits, the game crashed, or its menu's Quit to the launcher asked. RecompLauncher's start
+ * (recomplauncher.json) adds --game=<dump>, kept as the launcher's choice; options after it go to the game.
+ * --prepare [--game=<dump>] [--done=<file>]: RecompLauncher's setup step, with no window: the dump checked and the
+ * native code built from it, as the launcher's Build does (nl/launcher.cpp nl_launcher_prepare).
  *
  * usage: 3dnewland [--play] [--dump <dump.3ds|.cci|.cxi>] [--module <library>] [options]
  *   --dump        the decrypted dump (also $NL_DUMP, or the first line of user/nl/game-path.txt)
@@ -625,7 +628,8 @@ static void log_buffered(void) {
 }
 
 int nl_launcher_main(int may_skip);
-int nl_launcher_direct(void);
+int nl_launcher_direct(const char *game, int extra_count, char **extra);
+int nl_launcher_prepare(const char *game, const char *done);
 
 /* ---- what a slow computer is short of, in the log players send (2026-11-06) ---- */
 /* the process's processor time, all its threads, in seconds */
@@ -864,7 +868,29 @@ int main(int argc, char **argv) {
     log_buffered();
     if (argc == 1) return nl_launcher_main(1);   /* (Play at once when the launcher's Skip the launcher is on) */
     if (argc == 2 && !strcmp(argv[1], "--launcher")) return nl_launcher_main(0);
-    if (argc == 2 && !strcmp(argv[1], "--direct")) return nl_launcher_direct();
+    if (argc == 2 && !strcmp(argv[1], "--direct")) return nl_launcher_direct(NULL, 0, NULL);
+#ifndef __ANDROID__
+    /* RecompLauncher (recomplauncher.json): its start, --direct --game=<dump> [the player's launch options, for the
+       game], and its setup step, --prepare */
+    if (argc > 2 && !strcmp(argv[1], "--direct") && !strncmp(argv[2], "--game=", 7))
+        return nl_launcher_direct(argv[2] + 7, argc - 3, argv + 3);
+    if (argc >= 2 && !strcmp(argv[1], "--prepare")) {
+        const char *game = NULL, *done = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (!strncmp(argv[i], "--game=", 7)) game = argv[i] + 7;
+            else if (!strncmp(argv[i], "--done=", 7)) done = argv[i] + 7;
+            else { printf("3dnewland --prepare: unknown option %s\n", argv[i]); return 2; }
+        }
+#ifdef _WIN32
+        {   /* its progress lines go to stdout: to a console it was started from, when nothing reads them */
+            HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE);
+            if ((o == NULL || o == INVALID_HANDLE_VALUE) &&
+                (AttachConsole(ATTACH_PARENT_PROCESS) || GetLastError() == ERROR_ACCESS_DENIED)) freopen("CONOUT$", "w", stdout);
+        }
+#endif
+        return nl_launcher_prepare(game, done);
+    }
+#endif
 #ifndef __ANDROID__
     log_start("user/logs");   /* this session's own log, the newest 10 kept (log.c; Android's main started it) */
 #endif

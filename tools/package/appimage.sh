@@ -8,7 +8,8 @@
 # emulator-based build's externals/zstd). LINUXDEPLOY: the linuxdeploy AppImage (it collects libpng and
 # the others the program links; the system keeps glibc, the Vulkan loader, X11, Wayland and the sound servers).
 # NL_JOBS: parallel compiles (default 8). The AppImage holds the program, recomp/ (the recompiler: the launcher
-# builds the native code from the player's dump with it) and the licenses. No game code or data.
+# builds the native code from the player's dump with it), recomplauncher.json (RecompLauncher's profile) and the
+# licenses. No game code or data.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 build="${1:-$HOME/3dnewland-build}"
@@ -44,6 +45,8 @@ mkdir -p "$appdir/usr/bin/sysdata"
 for file in mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs README.md OFL-Montserrat.txt; do
   cp "$root/externals/open_source_archives/$file" "$appdir/usr/bin/sysdata/$file"
 done
+# RecompLauncher's profile (its Easy Setup), at the AppDir's root, where it reads it from the AppImage
+cp "$root/recomplauncher.json" "$appdir/recomplauncher.json"
 cp "$root/tools/package/README.txt" "$appdir/usr/share/doc/3dnewland/README.txt"
 cp "$root/native/LICENSE" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-3.0.txt"
 cp "$root/license.txt" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-2.0.txt"
