@@ -35,7 +35,7 @@ launcher makes 3dnewland-direct.sh beside the AppImage once the native code is b
 Android
 -------
 The Android app (3dnewland-<version>-android-arm64.apk: Android 10 or newer, a 64-bit
-phone or handheld with Vulkan 1.3, and a controller) cannot build the native code itself:
+phone or handheld with Vulkan 1.1 or newer, and a controller) cannot build the native code itself:
 the PC version builds it for the app.
 1. On the PC, with your game file chosen: GAME tab, "Build for Android" (a few minutes).
 2. Install the APK and start it once, so it makes its folder.
