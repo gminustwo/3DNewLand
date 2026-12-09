@@ -276,6 +276,24 @@ void PerspectiveHook(CPU* c) {
 }
 }
 extern "C" void nl_camera_frame(double now) {
+    {   // (a test) PWR_NL_PEEK=<hex address>,<bytes>,<every s>[,<from s>]: those words logged that often (from that long
+        // after the start, or the quick load with PWR_TEST_FROM_LOAD), at most 60 times: a game mod's state, a camera
+        static int peek = -1; static u32 at, bytes; static double every, from, next, t0; static int told;
+        if (peek < 0) {
+            const char* e = std::getenv("PWR_NL_PEEK");
+            peek = e && std::sscanf(e, "%x,%x,%lf,%lf", &at, &bytes, &every, &from) >= 3;
+            t0 = nl_test_clock(0);
+        }
+        const double t = std::getenv("PWR_TEST_FROM_LOAD") ? nl_test_clock(0) : nl_test_clock(t0);
+        if (peek && told < 60 && t >= from && t >= next && Valid(at) && Valid(at + bytes - 4)) {
+            next = t + every; told++;
+            for (u32 o = 0; o < bytes; o += 32) {
+                std::fprintf(stderr, "peek: %.2f %08x:", t, at + o);
+                for (u32 k = o; k < o + 32 && k < bytes; k += 4) std::fprintf(stderr, " %08x", rd32(at + k));
+                std::fprintf(stderr, "\n");
+            }
+        }
+    }
     {   static bool hooked;
         if (!hooked) { hooked = true;
             {

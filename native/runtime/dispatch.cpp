@@ -436,6 +436,12 @@ extern "C" void rt_cpu_init(CPU* c, uint32_t entry) {
 }
 
 /// The guest's MXCSR while its code runs; the host's around system calls.
+// PWR_FP_TRAP=<from s> (a test, Windows): from that long after the start (or the quick load, PWR_TEST_FROM_LOAD), a float
+// operation of the guest's that makes a NaN of numbers (SSE's invalid operation: 0/0, infinity - infinity, the square root
+// of a negative) stops with an exception, logged the first 10 times (the host address, the recompiled function it is in);
+// the operation then runs on as usual. Where a NaN the game spreads was made (a game mod's camera, #12).
+std::atomic<bool> fp_trap{false};
+
 class GuestMxcsr {
 public:
     explicit GuestMxcsr(uint32_t fpscr) : host(_mm_getcsr()) {
@@ -445,7 +451,9 @@ public:
         Leave();
     }
     void Enter(uint32_t fpscr) {
-        _mm_setcsr(NlAot::MxcsrFor(fpscr, host));
+        uint32_t m = NlAot::MxcsrFor(fpscr, host);
+        if (fp_trap.load(std::memory_order_relaxed)) m &= ~0xBFu;   // (invalid operation unmasked, the flags cleared)
+        _mm_setcsr(m);
     }
     void Leave() {
         _mm_setcsr(host);
@@ -620,6 +628,22 @@ LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
     }
     return EXCEPTION_CONTINUE_EXECUTION;
 }
+std::atomic<int> fp_told{0};
+LONG CALLBACK FpTrapHandler(EXCEPTION_POINTERS* x) {
+    const DWORD code = x->ExceptionRecord->ExceptionCode;
+    if (code != STATUS_FLOAT_MULTIPLE_TRAPS && code != EXCEPTION_FLT_INVALID_OPERATION) return EXCEPTION_CONTINUE_SEARCH;
+    const uintptr_t at = reinterpret_cast<uintptr_t>(x->ExceptionRecord->ExceptionAddress);
+    auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at, 0xffffffffu));
+    const uint32_t fn = it == watch_handlers.begin() ? 0 : std::prev(it)->second;
+    const uintptr_t off = it == watch_handlers.begin() ? 0 : at - std::prev(it)->first;
+    if (fp_told.fetch_add(1) < 10)
+        std::fprintf(stderr, "fptrap: a NaN made of numbers at host %p, in the function at %06x (+0x%zx in its handler)\n",
+                     reinterpret_cast<void*>(at), fn, static_cast<size_t>(off));
+    else fp_trap.store(false);
+    x->ContextRecord->MxCsr = (x->ContextRecord->MxCsr | 0x80u) & ~0x3Fu;   // masked again: the operation makes its NaN
+    x->ContextRecord->FltSave.MxCsr = x->ContextRecord->MxCsr;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
 void WatchSet(uintptr_t host) {
     const DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -648,6 +672,24 @@ void WatchSet(uintptr_t host) {
 }
 }  // namespace
 extern "C" void nl_watch_tick(void) {
+    {   // PWR_FP_TRAP (above)
+        static int fp = -1; static double fp_at;
+        if (fp < 0) {
+            const char* e = std::getenv("PWR_FP_TRAP");
+            fp = e && module ? 1 : 0;
+            if (fp) {
+                fp_at = std::atof(e);
+                if (watch_handlers.empty()) {
+                    for (uint32_t i = 0; i < arm_handlers.size(); ++i)
+                        if (arm_handlers[i]) watch_handlers.push_back({reinterpret_cast<uintptr_t>(arm_handlers[i]), module->text_base + 4 * i});
+                    for (auto& [pc, h] : thumb_handlers) watch_handlers.push_back({reinterpret_cast<uintptr_t>(h), pc});
+                    std::sort(watch_handlers.begin(), watch_handlers.end());
+                }
+                AddVectoredExceptionHandler(1, FpTrapHandler);
+            }
+        }
+        if (fp == 1 && nl_test_clock(0) >= fp_at) { fp = 2; fp_trap.store(true); std::fprintf(stderr, "fptrap: on\n"); }
+    }
     static int state = -1;
     static double at;
     if (state < 0) {

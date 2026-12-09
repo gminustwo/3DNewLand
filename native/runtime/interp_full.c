@@ -15,6 +15,8 @@
 #include "cpu.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { STEP_OK = 0, STEP_SVC = 1, STEP_BAD = -1 };
@@ -159,6 +161,16 @@ static int64_t vfp_round(const CPU *c, double v, int toward_zero) {
     }
 }
 
+/* PWR_INTERP_NAN=1 (a test): the first 20 float operations that make a NaN of numbers, with their address (a game mod's
+   code turning a camera into NaN: which instruction did it) */
+static void nan_made(const CPU *c, uint32_t w, double x, double a, double b, double d, int uses_d) {
+    static int on = -1, told;
+    if (on < 0) on = getenv("PWR_INTERP_NAN") != NULL;
+    if (!on || x == x || a != a || b != b || (uses_d && d != d) || told >= 20) return;
+    told++;
+    fprintf(stderr, "interp: NaN made at %08x (%08x) of %g and %g%s\n", c->r[15] - 4, w, a, b, uses_d ? " (and the destination)" : "");
+}
+
 /* CDP on coprocessors 10/11 */
 static int vfp_data(CPU *c, uint32_t w) {
     int dbl = (w >> 8) & 1;
@@ -195,6 +207,7 @@ static int vfp_data(CPU *c, uint32_t w) {
             case 0x8: x = a / b; break;
             default: return STEP_BAD;
             }
+            nan_made(c, w, x, a, b, d, opc < 4);
             dset(c, dd, x);
         } else {
             float a = sf(c, sn), b = sf(c, sm), d = sf(c, sd), x;
@@ -210,6 +223,7 @@ static int vfp_data(CPU *c, uint32_t w) {
             case 0x8: x = a / b; break;
             default: return STEP_BAD;
             }
+            nan_made(c, w, x, a, b, d, opc < 4);
             sset(c, sd, x);
         }
         return 0;
@@ -219,7 +233,8 @@ static int vfp_data(CPU *c, uint32_t w) {
     case 0x00: if (dbl) dset(c, dd, df(c, dm)); else c->s[sd] = c->s[sm]; return 0;                  /* VMOV */
     case 0x01: if (dbl) dset(c, dd, fabs(df(c, dm))); else c->s[sd] = c->s[sm] & 0x7FFFFFFFu; return 0;   /* VABS */
     case 0x02: if (dbl) { dset(c, dd, df(c, dm)); c->s[2 * dd + 1] ^= 0x80000000u; } else c->s[sd] = c->s[sm] ^ 0x80000000u; return 0;   /* VNEG */
-    case 0x03: if (dbl) dset(c, dd, sqrt(df(c, dm))); else sset(c, sd, sqrtf(sf(c, sm))); return 0;    /* VSQRT */
+    case 0x03: if (dbl) dset(c, dd, sqrt(df(c, dm))); else sset(c, sd, sqrtf(sf(c, sm)));                /* VSQRT */
+        nan_made(c, w, dbl ? df(c, dd) : sf(c, sd), dbl ? df(c, dm) : sf(c, sm), 0, 0, 0); return 0;
     case 0x08: case 0x09: vfp_compare(c, dbl ? df(c, dd) : sf(c, sd), dbl ? df(c, dm) : sf(c, sm)); return 0;   /* VCMP(E) */
     case 0x0A: case 0x0B: vfp_compare(c, dbl ? df(c, dd) : sf(c, sd), 0.0); return 0;                   /* VCMP(E) #0 */
     case 0x0F: if (dbl) sset(c, sd, (float)df(c, dm)); else dset(c, dd, (double)sf(c, sm)); return 0;  /* VCVT between precisions */
