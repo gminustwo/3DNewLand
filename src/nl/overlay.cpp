@@ -2315,6 +2315,15 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
                  "this app's user/nl folder, shown below.");
             ImGui::PopTextWrapPos();
         }
+        // while the setup isn't done: the video that shows it, the PC's part and the phone's
+        if (l.code != Code::Ready || l.game.empty() || !l.game_note.empty()) {
+            if (ImGui::Button("How to install (video)", {width, 0.f})) {
+                Act(OverlayAction::Kind::LauncherAndroidGuide);
+            }
+            ImGui::PushTextWrapPos(0.f);
+            Note("Every step on the PC and the phone, in a video that opens in your browser.");
+            ImGui::PopTextWrapPos();
+        }
     } else {
         ImGui::BeginDisabled(l.game.empty() || !l.game_note.empty());
         if (ImGui::Button(l.code == Code::Missing ? "Build the native code" : "Rebuild the native code", {width, 0.f})) {

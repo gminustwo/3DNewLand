@@ -41,7 +41,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 
 1. Download the newest release for your system from
    [Releases](https://github.com/gminustwo/3DNewLand/releases/latest): the Windows zip, the
-   Linux AppImage (Steam Deck too), the macOS zip (Apple Silicon) or the Android APK.
+   Linux AppImage (Steam Deck too) or the macOS zip (Apple Silicon). For Android, see
+   [On Android](#on-android).
 2. Unpack it anywhere you can write to. Your saves, settings and logs go in a `user` folder
    beside the program (beside the AppImage on Linux; on a Mac in
    `~/Library/Application Support/3dnewland`, or in a `user` folder you make beside
@@ -55,6 +56,27 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 
 Other releases of the game (Europe, Japan, the first USA printing) are not supported yet:
 the launcher says so when it sees one.
+
+### On Android
+
+**[How to install on Android (video)](https://youtu.be/MQ2ipegMHRg)**
+
+The app is `3dnewland-<version>-android-arm64.apk` on
+[Releases](https://github.com/gminustwo/3DNewLand/releases) (the newest release that has it). It
+needs Android 10 or newer on a 64-bit phone or handheld with Vulkan 1.3, and a controller: it
+has no touch controls. It can't build the native code itself, so the PC version builds it:
+
+1. On the PC, with your game file chosen: GAME tab, **Build for Android** (a few minutes).
+2. Install the APK (allow your browser to install apps when Android asks) and start it once,
+   so it makes its folder.
+3. Connect the device to the PC over USB and open its storage. In
+   `Android/data/io.github.gminustwo.newland/files/user`, put your game file, and copy the
+   PC's `user/nl/recomp-android` folder into the `user/nl` folder there.
+4. Start the app: the launcher finds both. Play.
+
+The app has no in-app update: install a newer APK over it, and your saves and settings stay.
+If its launcher then says the native code was built for another version, build it again on
+the PC.
 
 ## Controls
 

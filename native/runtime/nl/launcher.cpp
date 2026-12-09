@@ -95,6 +95,9 @@
 #ifndef NL_DISCORD_INVITE
 #define NL_DISCORD_INVITE ""
 #endif
+// the Android app: the video of its setup, the PC's Build for Android and the phone's part (its launcher's
+// "How to install")
+#define NL_ANDROID_GUIDE "https://youtu.be/MQ2ipegMHRg"
 
 extern "C" {
 int video_init(int scale);
@@ -3785,6 +3788,7 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
     }
     case Kind::LauncherGpuDriverInstall: nl_android_pick_gpu_driver(); break;
     case Kind::LauncherGpuDriverRemove: RemoveGpuDriver(text ? text : ""); break;
+    case Kind::LauncherAndroidGuide: OpenPage(NL_ANDROID_GUIDE); break;
     case Kind::LauncherPlaceMove: AskPlace(); break;
     case Kind::LauncherPlaceConfirm: MovePlace(); break;
     case Kind::LauncherPlaceCancel: CancelPlace(); break;

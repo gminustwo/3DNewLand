@@ -414,6 +414,7 @@ struct OverlayAction {
         LauncherGpuDriver,        ///< 3dnewland (Android): the game's GPU driver, `text` its folder name ("": the system's)
         LauncherGpuDriverInstall, ///< 3dnewland (Android): install a GPU driver package (the system's file picker)
         LauncherGpuDriverRemove,  ///< 3dnewland (Android): remove the GPU driver `text`
+        LauncherAndroidGuide,     ///< 3dnewland (Android): open the video on installing the app
         LauncherDiscord,          ///< Open the project's Discord invite
         LauncherReportLogs,       ///< Look at the play sessions' logs again (the REPORT tab shown)
         LauncherReportSend,       ///< Sign in if needed, then send the report: `text` its fields, '\x1f' between them

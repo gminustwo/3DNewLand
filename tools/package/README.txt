@@ -43,6 +43,7 @@ the PC version builds it for the app.
    Android/data/io.github.gminustwo.newland/files/user, put your game file, and copy the
    PC's user/nl/recomp-android folder into the user/nl folder there.
 4. Start the app: the launcher finds both. Play.
+A video shows every step: https://youtu.be/MQ2ipegMHRg
 
 Updates
 -------
