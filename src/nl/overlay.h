@@ -358,6 +358,7 @@ struct LauncherSnapshot {
     std::string report_issue;     ///< Sent: the issue's page
     bool report_signed_in = false; ///< Signed in while this launcher (or the game) runs (kept in memory until it closes)
     std::string discord;          ///< The project's Discord invite, empty when there is none
+    std::string support;          ///< The launcher's Buy Me a Coffee page, empty in the game's menu
     /// 3dnewland's Android app: the user folder on the phone's storage or the SD card, and a move between them (#39)
     enum class Place { Idle, Confirm, Moving, Failed };
     bool place_option = false;  ///< The row is shown (the Android app)
@@ -416,6 +417,7 @@ struct OverlayAction {
         LauncherGpuDriverRemove,  ///< 3dnewland (Android): remove the GPU driver `text`
         LauncherAndroidGuide,     ///< 3dnewland (Android): open the video on installing the app
         LauncherDiscord,          ///< Open the project's Discord invite
+        LauncherSupport,          ///< Open the Buy Me a Coffee page
         LauncherReportLogs,       ///< Look at the play sessions' logs again (the REPORT tab shown)
         LauncherReportSend,       ///< Sign in if needed, then send the report: `text` its fields, '\x1f' between them
         LauncherReportCancel,     ///< Stop signing in
