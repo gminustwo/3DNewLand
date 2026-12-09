@@ -1699,10 +1699,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 Note(("Saves, settings, game mods and texture packs: " + l.folder).c_str());
 #endif
                 if (!l.discord.empty()) {   // the project's Discord server
-                    if (ImGui::Button("Join the 3DNewLand Discord", button)) {
+                    if (ImGui::Button("Join the Mario Recomps Discord", button)) {
                         Act(OverlayAction::Kind::LauncherDiscord);
                     }
-                    Note("Chat and news. Bug reports go on GitHub Issues, from the REPORT tab.");
+                    Note("Opens the invite in your browser: chat and news. Bug reports go on GitHub Issues, from the REPORT tab.");
                 }
                 if (!l.support.empty()) {   // supporting the project (the launcher only)
                     if (ImGui::Button("Buy Me a Coffee", button)) {
@@ -1755,7 +1755,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     SetVisible(false);
                 }
                 if (!l.discord.empty()) {   // the project's Discord server, as in the launcher
-                    if (ImGui::Button("Join the 3DNewLand Discord", button)) {
+                    if (ImGui::Button("Join the Mario Recomps Discord", button)) {
                         Act(OverlayAction::Kind::LauncherDiscord);
                     }
                     Note("Opens the invite in your browser. Bug reports go on GitHub Issues, from the REPORT tab.");
