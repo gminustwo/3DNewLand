@@ -1114,6 +1114,14 @@ typedef struct { float x0, x1, y0, y1; } UiBox;
 #define UI_BOXES 256
 static UiBox ui_now[UI_BOXES], ui_groups[UI_BOXES];
 static int ui_nnow, ui_ngroups;
+/* The stacks: draws lying over one another (a quarter of the smaller one's box or more in common), kept as the groups
+   are, and a draw goes up, down or stays by the middle of the stack it lay in last frame. The title's logo is six
+   pictures over one another ("SUPER", its letters, their outline, the tail); in a view taller than 16:9 (16:10, 4:3
+   mode: the interface squeezed up the view, its top and bottom thirds moved to the view's edges) each went by its own,
+   "SUPER" up and the bottom strip of "3D LAND" down, the logo torn ("3B LAND", 2026-12-08, the user's Steam Deck clip).
+   Up to 16:9 and wider nothing moves up or down, so only the taller views change. */
+static UiBox ui_stacks[UI_BOXES];
+static int ui_nstacks;
 /* The world map's stocked item, in its bubble at the upper right: a model the game puts in its world just before the
    camera, where the bubble is on the 3DS's screen, drawn by the world's camera (widened for the view: nl/camera_fov.cpp)
    and so where the bubble was in the 3DS's part of the view, while the bubble, the HUD's, went to the view's edge: the
@@ -1173,6 +1181,30 @@ static void ui_frame_end(void) {   /* this frame's boxes -> groups (connected wh
         UiBox *g = &ui_groups[slot[r]]; const UiBox *b = &ui_now[i];
         if (b->x0 < g->x0) g->x0 = b->x0; if (b->x1 > g->x1) g->x1 = b->x1;
         if (b->y0 < g->y0) g->y0 = b->y0; if (b->y1 > g->y1) g->y1 = b->y1;
+    }
+    /* the stacks (above): boxes over one another */
+    for (int i = 0; i < ui_nnow; i++) parent[i] = i;
+    for (int i = 0; i < ui_nnow; i++) for (int j = i + 1; j < ui_nnow; j++) {
+        const UiBox *a = &ui_now[i], *b = &ui_now[j];
+        const float lx = fminf(a->x1, b->x1) - fmaxf(a->x0, b->x0), ly = fminf(a->y1, b->y1) - fmaxf(a->y0, b->y0);
+        if (lx <= 0.f || ly <= 0.f) continue;
+        const float small = fminf((a->x1 - a->x0) * (a->y1 - a->y0), (b->x1 - b->x0) * (b->y1 - b->y0));
+        if (lx * ly < .25f * small) continue;
+        int ra = i, rb = j;
+        while (parent[ra] != ra) ra = parent[ra];
+        while (parent[rb] != rb) rb = parent[rb];
+        if (ra != rb) parent[rb] = ra;
+    }
+    ui_nstacks = 0;
+    for (int i = 0; i < ui_nnow; i++) {
+        int r = i; while (parent[r] != r) r = parent[r];
+        if (r == i) { slot[i] = ui_nstacks; ui_stacks[ui_nstacks++] = ui_now[i]; }
+    }
+    for (int i = 0; i < ui_nnow; i++) {
+        int r = i; while (parent[r] != r) r = parent[r];
+        UiBox *s = &ui_stacks[slot[r]]; const UiBox *b = &ui_now[i];
+        if (b->x0 < s->x0) s->x0 = b->x0; if (b->x1 > s->x1) s->x1 = b->x1;
+        if (b->y0 < s->y0) s->y0 = b->y0; if (b->y1 > s->y1) s->y1 = b->y1;
     }
     ui_nnow = 0;
 }
@@ -1351,20 +1383,30 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             return 0;
         }
     }
-    float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f;
+    float cy = (y0 + y1) * .5f, cx = (x0 + x1) * .5f, ux = cx;   /* (ux: the middle it goes up or down by) */
     {   /* its group's middle (last frame's groups), and its box for this frame's (not the pictures frame interpolation
            makes: the game's own frames) */
         extern int g_fi_replaying;
         if (ui_frame_seen != g_pica_ui_frame) { ui_frame_seen = g_pica_ui_frame; ui_frame_end(); }
+        const float own_y = cy;
         for (int i = 0; i < ui_ngroups; i++) {
             const UiBox *g = &ui_groups[i];
-            if (cx >= g->x0 && cx <= g->x1 && cy >= g->y0 && cy <= g->y1) { cy = (g->y0 + g->y1) * .5f; break; }
+            if (cx >= g->x0 && cx <= g->x1 && own_y >= g->y0 && own_y <= g->y1) { cy = (g->y0 + g->y1) * .5f; break; }
+        }
+        /* up and down by its stack's middle (the smallest one round its middle) */
+        static int own_up = -1;   /* PWR_NL_UI_OWN_UP=1: up and down by its own middle, as before (a test) */
+        if (own_up < 0) own_up = getenv("PWR_NL_UI_OWN_UP") != NULL;
+        float best = 1e9f;
+        for (int i = 0; i < ui_nstacks && !own_up; i++) {
+            const UiBox *s = &ui_stacks[i];
+            const float area = (s->x1 - s->x0) * (s->y1 - s->y0);
+            if (cx >= s->x0 && cx <= s->x1 && own_y >= s->y0 && own_y <= s->y1 && area < best) { best = area; ux = (s->x0 + s->x1) * .5f; }
         }
         if (!g_fi_replaying && ui_nnow < UI_BOXES) ui_now[ui_nnow++] = (UiBox){ x0, x1, y0, y1 };
     }
     *msy = sy; *msx = sx;
     *moy = cy < -1.f / 3 ? sy - ey : cy > 1.f / 3 ? ey - sy : 0.f;
-    *mox = cx < -1.f / 3 ? sx - ex : cx > 1.f / 3 ? ex - sx : 0.f;
+    *mox = ux < -1.f / 3 ? sx - ex : ux > 1.f / 3 ? ex - sx : 0.f;
     {   /* the HUD's upper right (a course's timer): its box as placed, this frame's (pica_top_hud_timer) */
         extern int g_fi_replaying;
         if (!g_fi_replaying && cx > 1.f / 3 && cy < -1.f / 3) {
