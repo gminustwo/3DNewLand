@@ -2,6 +2,7 @@
 
 [![release](https://img.shields.io/github/v/release/gminustwo/3DNewLand?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/3DNewLand/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/gminustwo/3DNewLand/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/3DNewLand/releases)
+[![Discord](https://img.shields.io/discord/1578498908102066188?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/capWGeHNm4)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
 *Super Mario 3D Land* (Nintendo 3DS) on PC, without an emulator: the game's own code,
@@ -117,7 +118,8 @@ The settings menu (F1, Back + Start) has these tabs:
 
 - **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the
   launcher: the game file, the native code, the language (English, French, Spanish), saves
-  import, updates, and **Buy Me a Coffee** (support the project).
+  import, updates, **Join the Discord** (chat and news; bugs still go to GitHub Issues) and
+  **Buy Me a Coffee** (support the project). The game's menu has the Discord button too.
 - **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, 4:3 mode (a quarter
   more of the level above and below), HDR, stereoscopic 3D, FXAA, smooth texture packs,
   brightness, contrast and saturation, internal resolution, anisotropic filtering, upscaling,
