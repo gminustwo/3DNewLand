@@ -98,6 +98,8 @@
 // the Android app: the video of its setup, the PC's Build for Android and the phone's part (its launcher's
 // "How to install")
 #define NL_ANDROID_GUIDE "https://youtu.be/MQ2ipegMHRg"
+// the launcher's Buy Me a Coffee button (GAME tab, above Quit): supporting the project
+#define NL_SUPPORT_PAGE "https://buymeacoffee.com/rengar"
 
 extern "C" {
 int video_init(int scale);
@@ -3602,6 +3604,7 @@ void Publish() {
         s.report_issue = S.report_issue;
         s.report_signed_in = !S.report_token.empty();
         s.discord = NL_DISCORD_INVITE;
+        s.support = NL_SUPPORT_PAGE;
         s.report_tab = true;
     }
     static const bool reports = ReportOption();
@@ -3803,6 +3806,10 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
         break;
     }
     case Kind::LauncherDiscord: OpenPage(NL_DISCORD_INVITE); break;
+    case Kind::LauncherSupport:
+        std::fprintf(stderr, "launcher: opening Buy Me a Coffee\n");
+        OpenPage(NL_SUPPORT_PAGE);
+        break;
     case Kind::LauncherReportLogs: {
         auto logs = ScanLogs();
         std::scoped_lock lock{S.lock};

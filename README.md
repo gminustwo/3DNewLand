@@ -117,7 +117,7 @@ The settings menu (F1, Back + Start) has these tabs:
 
 - **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the
   launcher: the game file, the native code, the language (English, French, Spanish), saves
-  import, updates.
+  import, updates, and **Buy Me a Coffee** (support the project).
 - **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, 4:3 mode (a quarter
   more of the level above and below), HDR, stereoscopic 3D, FXAA, smooth texture packs,
   brightness, contrast and saturation, internal resolution, anisotropic filtering, upscaling,
