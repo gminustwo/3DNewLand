@@ -275,8 +275,17 @@ static void hid_handle(KThread *t, uint32_t *cmd, KObject *s) {
         for (int i = 0; i < 6; i++) cmd[3 + i] = handles[i];
         return;
     }
-    /* EnableAccelerometer/DisableAccelerometer/EnableGyroscopeLow/... */
-    if (id >= 0x11 && id <= 0x16) { cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK; return; }
+    /* GetGyroscopeLowRawToDpsCoefficient: the factor from a raw sample to degrees a second, and
+       GetGyroscopeLowCalibrateParam: each axis's zero, positive and negative reference (s16), as a 3DS reports them (the
+       values Citra and Azahar give). They went unanswered (no words but the result): the game's gyroscope smoothing took
+       what the reply buffer held, and with the 60 FPS mod the binoculars' view turned NaN, a blue screen (#3, #12). */
+    if (id == 0x15) { const float coef = 14.375f; cmd[0] = HDR(id, 2, 0); cmd[1] = RES_OK; memcpy(&cmd[2], &coef, 4); return; }
+    if (id == 0x16) {
+        const int16_t unit = 6700, param[10] = { 0, unit, -unit, 0, unit, -unit, 0, unit, -unit, 0 };
+        cmd[0] = HDR(id, 6, 0); cmd[1] = RES_OK; memcpy(&cmd[2], param, sizeof param); return;
+    }
+    /* EnableAccelerometer/DisableAccelerometer/EnableGyroscopeLow/DisableGyroscopeLow */
+    if (id >= 0x11 && id <= 0x14) { cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK; return; }
     unhandled("hid:USER", cmd);
 }
 
