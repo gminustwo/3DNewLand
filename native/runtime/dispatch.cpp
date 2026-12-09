@@ -402,6 +402,24 @@ extern "C" void rt_code_changed(uint32_t base, const uint8_t* original, uint32_t
                          "on the interpreter\n", changed.size(), functions, entries);
 }
 
+// PWR_INTERP_AT=<hex>[,<hex>...] (a test): the recompiled functions covering those words run on the interpreter, as a game
+// mod's changed ones do, with the game's own code: whether the interpreter runs them as the recompiled code does (A/B)
+extern "C" void rt_interp_test(void) {
+    const char* list = std::getenv("PWR_INTERP_AT");
+    if (!module || !spans || !list) return;
+    std::vector<uint32_t> words;
+    for (const char* p = list; *p;) {
+        char* end;
+        const unsigned long a = std::strtoul(p, &end, 16);
+        if (end == p) break;
+        words.push_back(static_cast<uint32_t>(a) & ~3u);
+        p = *end == ',' ? end + 1 : end;
+    }
+    std::sort(words.begin(), words.end());
+    const auto [functions, entries] = TurnOff(words, false, "PWR_CODE_MOD_TRACE");
+    std::fprintf(stderr, "native: PWR_INTERP_AT: %zu functions (%zu entry points) run on the interpreter\n", functions, entries);
+}
+
 extern "C" int rt_has_code(uint32_t pc) {
     return module && Lookup(pc & ~1u, pc & 1) != nullptr;
 }

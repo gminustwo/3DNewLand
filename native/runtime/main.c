@@ -997,6 +997,7 @@ int main(int argc, char **argv) {
 #endif
     if (rt_module_load(module, g_text_sha256)) return 1;
     nl_patches_module_loaded();
+    { extern void rt_interp_test(void); rt_interp_test(); }   /* PWR_INTERP_AT (a test: dispatch.cpp) */
     if (g_code_orig) {   /* a game mod changed the code: the functions it changed run on the interpreter */
         rt_code_changed(g_code_base, g_code_orig, g_code_orig_size, g_code_mod, g_code_mod_size);
         free(g_code_orig); free(g_code_mod); g_code_orig = g_code_mod = NULL;
