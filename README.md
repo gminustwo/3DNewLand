@@ -64,8 +64,8 @@ the launcher says so when it sees one.
 
 The app is `3dnewland-<version>-android-arm64.apk` on
 [Releases](https://github.com/gminustwo/3DNewLand/releases) (the newest release that has it). It
-needs Android 10 or newer on a 64-bit phone or handheld with Vulkan 1.3, and a controller: it
-has no touch controls. It can't build the native code itself, so the PC version builds it:
+needs Android 10 or newer on a 64-bit phone or handheld with Vulkan 1.1 or newer (1.3 is the
+best tested), and a controller: it has no touch controls. It can't build the native code itself, so the PC version builds it:
 
 1. On the PC, with your game file chosen: GAME tab, **Build for Android** (a few minutes).
 2. Install the APK (allow your browser to install apps when Android asks) and start it once,
