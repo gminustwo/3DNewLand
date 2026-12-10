@@ -64,7 +64,6 @@ struct PlayerSettings {
     float stereo_depth = 1.f;   ///< 3D depth: the 3DS's 3D slider (StereoDepthMin..1)
     bool stereo_swap = false;   ///< The eyes swapped: the right eye's picture on the left
     bool fog = true;              ///< (#13) The game's distance fog (off: none, the far parts of a level clear)
-    float field_of_view = 1.f;    ///< (#13) The course camera's field of view over the game's (FieldOfViewMin..Max)
     bool rumble = true;           ///< Controller vibration from the game's shakes and hits (#17, nl/rumble.cpp)
     float rumble_strength = 1.f;  ///< Its strength (RumbleStrengthMin..RumbleStrengthMax, 1 = as the game shakes)
     // Extras otherwise given by amiibo (nl/cheats.h)
@@ -138,7 +137,6 @@ inline constexpr float CameraZoomMax = 1.5f;
 inline constexpr std::array<const char*, 3> StereoNames = {"Off", "Side by side (half width)",
                                                            "Side by side (full width)"};
 inline constexpr float StereoDepthMin = .1f;
-inline constexpr float FieldOfViewMin = .8f, FieldOfViewMax = 1.4f;   ///< (#13) times the game's (its tangent)
 inline constexpr float RumbleStrengthMin = .25f, RumbleStrengthMax = 2.f;   ///< (#17) vibration strength
 
 /// Frame rate choices, as FrameRate::Choices: the game's own 30, and 60, 90, 120 and 144 by frame interpolation.

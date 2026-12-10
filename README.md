@@ -28,8 +28,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   between the game's frames, one frame behind). Or the game itself draws 60 frames a second
   with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
-  anisotropic filtering, video presets, a wider (or narrower) field of view, and the distance
-  fog off if you like.
+  anisotropic filtering, video presets, a camera zoom (out to 0.70 to see more around Mario,
+  or in to 1.50), and the distance fog off if you like.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset (the whites go to 2.5 times paper white by default).
 - **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
   the TEXTURES tab downloads it and puts it in place. The left stick's click (or T) turns them

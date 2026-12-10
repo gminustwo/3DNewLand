@@ -68,8 +68,6 @@ void PlayerSettings::Load(const std::string& path) {
     stereo_depth = std::clamp(stereo_depth, StereoDepthMin, 1.f);
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
-    number("field_of_view", field_of_view);
-    field_of_view = std::clamp(field_of_view, FieldOfViewMin, FieldOfViewMax);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     rumble_strength = std::clamp(rumble_strength, RumbleStrengthMin, RumbleStrengthMax);
@@ -145,7 +143,6 @@ void PlayerSettings::Save(const std::string& path) const {
     number("stereo_depth", stereo_depth);
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
-    number("field_of_view", field_of_view);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     flag("unlock_galleries", unlock_galleries);
