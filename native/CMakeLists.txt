@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.5e")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.1.5f")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -191,7 +191,7 @@ set(NL_NATIVE_SOURCES
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c
-  runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/rumble.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
+  runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/rumble.cpp runtime/nl/touch_controls.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
   runtime/nl/music.cpp runtime/nl/music_decoders.c

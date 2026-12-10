@@ -33,6 +33,7 @@ unsigned input_combo_bit(int sdl_button);        /* an SDL_GameControllerButton 
 unsigned input_combo(int which);
 void input_set_combo(int which, unsigned mask);  /* taken from the other one if it had the same */
 void input_combo_text(int which, char *buf, size_t n);   /* "Back + RB", "" for none */
+void input_touchpad(unsigned controls, int sx, int sy, int stick);   /* (#1) the touch controls: C_* bits held, their stick */
 void input_set_trigger_press(int percent);       /* 10..90 */
 int input_trigger_press(void);                    /* the press point, % */
 void input_set_stick_deadzone(int percent);       /* the left stick's dead zone, 0..30 % of its travel (default 5) */

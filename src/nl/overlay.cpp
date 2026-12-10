@@ -28,6 +28,8 @@
 #include "nl/overlay.h"
 #include "nl/presentation.h"
 
+extern "C" void nl_touchpad_draw(float w, float h);   // (#1) the touch controls (native/runtime/nl/touch_controls.cpp)
+
 namespace NL {
 namespace {
 
@@ -436,6 +438,7 @@ void PlayerSettings::Load(const QString& path) {
     stereo_depth = std::clamp(file.value(QStringLiteral("stereo_depth"), stereo_depth).toFloat(), StereoDepthMin, 1.f);
     stereo_swap = file.value(QStringLiteral("stereo_swap"), stereo_swap).toBool();
     fog = file.value(QStringLiteral("fog"), fog).toBool();
+    touch_controls = file.value(QStringLiteral("touch_controls"), touch_controls).toBool();
     rumble = file.value(QStringLiteral("rumble"), rumble).toBool();
     rumble_strength = std::clamp(file.value(QStringLiteral("rumble_strength"), rumble_strength).toFloat(), RumbleStrengthMin,
                                  RumbleStrengthMax);
@@ -489,6 +492,7 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("stereo_depth"), stereo_depth);
     file.setValue(QStringLiteral("stereo_swap"), stereo_swap);
     file.setValue(QStringLiteral("fog"), fog);
+    file.setValue(QStringLiteral("touch_controls"), touch_controls);
     file.setValue(QStringLiteral("rumble"), rumble);
     file.setValue(QStringLiteral("rumble_strength"), rumble_strength);
     file.setValue(QStringLiteral("unlock_galleries"), unlock_galleries);
@@ -551,6 +555,7 @@ void PlayerSettings::Publish() const {
     P::stereo_depth = s.stereo_depth;
     P::stereo_swap = s.stereo_swap;
     P::fog = s.fog;
+    P::touch_controls = s.touch_controls;
     P::rumble = s.rumble;
     P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
@@ -918,6 +923,9 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     }
     if (GetPlayerSettings().show_fps && !launching) {
         DrawFps(scale, static_cast<float>(width));
+    }
+    if (!show && !launching) {   // (#1) phones and tablets: the touch controls (nl/touch_controls.cpp), under the menu
+        nl_touchpad_draw(static_cast<float>(width), static_cast<float>(height));
     }
     if (show) {
         if (!was_visible) {
@@ -2133,6 +2141,18 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         }
         if (tab_item("Controls", 3)) {
             DrawControls(scale, label_width, default_focus, [&] {
+                // (#1) the touch controls: phones and tablets (Android; elsewhere only for a test)
+#ifndef __ANDROID__
+                static const bool touch_here = std::getenv("PWR_NL_TOUCH_CONTROLS") != nullptr;
+#else
+                constexpr bool touch_here = true;
+#endif
+                if (touch_here) {
+                    row("Touch controls");
+                    player_changed |= OnOff("##touchcontrols", &p.touch_controls);
+                    Note("The 3DS's buttons and circle pad drawn over the game, to play with your fingers. They go away "
+                         "while a controller is used and come back at a touch. On by default.");
+                }
                 // (#17) vibration made from the game's shakes and hits (nl/rumble.cpp)
                 row("Vibration");
                 player_changed |= OnOff("##rumble", &p.rumble);
