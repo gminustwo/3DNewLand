@@ -2391,6 +2391,10 @@ int video_frame(void) {
             e.key.keysym.scancode = launcher ? SDL_SCANCODE_ESCAPE : SDL_SCANCODE_F1;
         }
 #endif
+        {   /* (#1) the touch controls take the fingers on them, and SDL's mouse made of such a finger */
+            extern int nl_touchpad_event(const SDL_Event *e, float msx, float msy);
+            if (nl_touchpad_event(&e, msx, msy)) continue;
+        }
         if (combo_event(&e)) continue;   /* Quick save or Quick load on a gamepad combo: its last button goes no further */
         /* the settings overlay: F1 and Select (its binding) open and close it; while it shows, or waits for a key or button to
            bind, it takes the input. In a text field Select's key is the field's (Backspace by default: it closed the menu
@@ -2562,6 +2566,7 @@ int video_frame(void) {
     if (opt_layout == L_AUTO) auto_update(now_s(), bottom_click);
     mouse_frame(rt);
     rumble_frame();
+    { extern void nl_touchpad_frame(float w, float h); nl_touchpad_frame((float)dw0, (float)dh0); }   /* (#1) the touch controls' fingers to input.c */
     {   /* touch navigation: the left stick steps or glides; the game's input comes back once nothing is held */
         float sx = 0, sy = 0;
         if (gc) { sx = pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTX) / 32767.f; sy = -pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTY) / 32767.f; }

@@ -110,6 +110,8 @@ inline std::atomic<float> hdr_paper{0.f};
 inline std::atomic<bool> fxaa{false};
 /// (#13) the game's distance fog
 inline std::atomic<bool> fog{true};
+/// (#1) the touch controls on phones and tablets (nl/touch_controls.cpp)
+inline std::atomic<bool> touch_controls{true};
 /// Controller vibration (#17, nl/rumble.cpp) and its strength (1 = as the game shakes)
 inline std::atomic<bool> rumble{true};
 inline std::atomic<float> rumble_strength{1.f};
