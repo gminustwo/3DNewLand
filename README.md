@@ -28,10 +28,12 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   between the game's frames, one frame behind). Or the game itself draws 60 frames a second
   with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
-  anisotropic filtering, video presets.
+  anisotropic filtering, video presets, a wider (or narrower) field of view, and the distance
+  fog off if you like.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset (the whites go to 2.5 times paper white by default).
 - **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
-  the TEXTURES tab downloads it and puts it in place.
+  the TEXTURES tab downloads it and puts it in place. The left stick's click (or T) turns them
+  off and on in play, to compare with the game's own.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - **Controller vibration** (the 3DS has none): the controller shakes when the game's camera does
   (a ground pound's landing, Mario hurt, Thwomps, Bowser, explosions), as strongly as it does,
@@ -98,6 +100,7 @@ the PC.
 | Settings | Back + Start | F1 |
 | Save state / load state | Back + RB / Back + LB (Select + R / Select + L) | F5 / F8 |
 | Fast-forward (held, up to 3x) | Right stick click | G |
+| Texture packs off / on (to compare) | Left stick click | T |
 | Fullscreen | | F11 |
 
 In menus, an Xbox or PlayStation controller chooses with its bottom button (A, Cross) and

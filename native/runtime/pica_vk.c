@@ -1140,9 +1140,10 @@ static VkImageView tex_get_(int unit, int *full) {
         t->dump_gen = g_nl_dump_gen; nl_texture_dump(g_mem + addr, w, h, fmt, t->hash);
     }
     if (need && tex_upload(t)) { t->checked_list = 0; t->hash = 0; t->hgen = 0; *full = 1; return NULL; }   /* hash 0: re-upload after the flush */
-    if (t->rep_key && !t->rep.img) tex_replace(t);
+    const int packs_shown = !nl_textures_hidden();   /* (#13: L3 or T hides them a moment, video.c) */
+    if (t->rep_key && !t->rep.img && packs_shown) tex_replace(t);
     t->used_batch = t->last_batch = batch_no;
-    if (t->rep.img) { tex_lod_extra[unit] = t->rep_extra; tex_packed[unit] = 1; return t->rep.view; }
+    if (t->rep.img && packs_shown) { tex_lod_extra[unit] = t->rep_extra; tex_packed[unit] = 1; return t->rep.view; }
     return t->im.view;
 }
 
@@ -2380,7 +2381,7 @@ static void draw_pkey(PKey *k, VkShaderModule vsm, int gpu) {
         static const int tb[6] = { 0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8 };
         k->sc[0] = 1;
         for (int i = 0; i < 6; i++) { k->sc[1 + i] = R(tb[i]) & 0x0FFF0FFF; k->sc[7 + i] = R(tb[i] + 1) & 0x777FFF; k->sc[13 + i] = R(tb[i] + 2) & 0x000F000F; k->sc[19 + i] = R(tb[i] + 4) & 0x00030003; }
-        k->sc[25] = R(0x0E0) & 0x1FF07; k->sc[26] = R(0x104) & 0x71;   /* alpha test enable + function: the animated reference stays a uniform */ k->sc[27] = pica_sc_texen();
+        k->sc[25] = R(0x0E0) & 0x1FF07; if ((k->sc[25] & 7) == 5 && !nl_fog()) k->sc[25] &= ~7u;   /* (#13: Distance fog off) */ k->sc[26] = R(0x104) & 0x71;   /* alpha test enable + function: the animated reference stays a uniform */ k->sc[27] = pica_sc_texen();
         k->sc[28] = (R(0x08F) & 1) && !(R(0x1C6) & 1); k->sc[29] = R(0x06D) & 1;
         if (k->sc[28] && light_spec) pica_sc_light(&k->sc[30]);   /* the material's lighting setup (#37) */
         else if (k->sc[28]) k->sc[32] = 0x80000000u;               /* ...or the registers' (pica.frag L_SPEC) */

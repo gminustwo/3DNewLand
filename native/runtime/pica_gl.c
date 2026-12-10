@@ -727,8 +727,9 @@ static GLuint tex_get(int unit, int *flush) {
     if (g_nl_dump_gen && (need || t->dump_gen != g_nl_dump_gen)) {   /* "Dump game textures": offered once (nl/textures.cpp) */
         t->dump_gen = g_nl_dump_gen; nl_texture_dump(g_mem + addr, w, h, fmt, t->hash);
     }
-    if (t->rep_key && !t->rep) tex_replace(t);
-    if (t->rep) { tex_lod_extra[unit] = t->rep_extra; tex_packed[unit] = 1; return t->rep; }
+    const int packs_shown = !nl_textures_hidden();   /* (#13: L3 or T hides them a moment, video.c) */
+    if (t->rep_key && !t->rep && packs_shown) tex_replace(t);
+    if (t->rep && packs_shown) { tex_lod_extra[unit] = t->rep_extra; tex_packed[unit] = 1; return t->rep; }
     return t->tex;
 }
 
@@ -820,7 +821,7 @@ static void draw_sc(uint32_t *sc) {
     static const int tb[6] = { 0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8 };
     sc[0] = 1;
     for (int i = 0; i < 6; i++) { sc[1 + i] = R(tb[i]) & 0x0FFF0FFF; sc[7 + i] = R(tb[i] + 1) & 0x777FFF; sc[13 + i] = R(tb[i] + 2) & 0x000F000F; sc[19 + i] = R(tb[i] + 4) & 0x00030003; }
-    sc[25] = R(0x0E0) & 0x1FF07; sc[26] = R(0x104) & 0x71; sc[27] = pica_sc_texen();
+    sc[25] = R(0x0E0) & 0x1FF07; if ((sc[25] & 7) == 5 && !nl_fog()) sc[25] &= ~7u;   /* (#13: Distance fog off) */ sc[26] = R(0x104) & 0x71; sc[27] = pica_sc_texen();
     sc[28] = (R(0x08F) & 1) && !(R(0x1C6) & 1); sc[29] = R(0x06D) & 1;
     if (sc[28]) pica_sc_light(&sc[30]); else memset(&sc[30], 0, 8 * sizeof *sc);   /* the material's lighting setup (#37) */
 }

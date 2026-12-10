@@ -435,6 +435,9 @@ void PlayerSettings::Load(const QString& path) {
     stereo = std::clamp(file.value(QStringLiteral("stereo"), stereo).toInt(), 0, static_cast<int>(StereoNames.size()) - 1);
     stereo_depth = std::clamp(file.value(QStringLiteral("stereo_depth"), stereo_depth).toFloat(), StereoDepthMin, 1.f);
     stereo_swap = file.value(QStringLiteral("stereo_swap"), stereo_swap).toBool();
+    fog = file.value(QStringLiteral("fog"), fog).toBool();
+    field_of_view = std::clamp(file.value(QStringLiteral("field_of_view"), field_of_view).toFloat(), FieldOfViewMin,
+                               FieldOfViewMax);
     rumble = file.value(QStringLiteral("rumble"), rumble).toBool();
     rumble_strength = std::clamp(file.value(QStringLiteral("rumble_strength"), rumble_strength).toFloat(), RumbleStrengthMin,
                                  RumbleStrengthMax);
@@ -487,6 +490,8 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("stereo"), stereo);
     file.setValue(QStringLiteral("stereo_depth"), stereo_depth);
     file.setValue(QStringLiteral("stereo_swap"), stereo_swap);
+    file.setValue(QStringLiteral("fog"), fog);
+    file.setValue(QStringLiteral("field_of_view"), field_of_view);
     file.setValue(QStringLiteral("rumble"), rumble);
     file.setValue(QStringLiteral("rumble_strength"), rumble_strength);
     file.setValue(QStringLiteral("unlock_galleries"), unlock_galleries);
@@ -548,6 +553,8 @@ void PlayerSettings::Publish() const {
     P::stereo = s.stereo;
     P::stereo_depth = s.stereo_depth;
     P::stereo_swap = s.stereo_swap;
+    P::fog = s.fog;
+    P::field_of_view = s.field_of_view;
     P::rumble = s.rumble;
     P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
@@ -1143,6 +1150,7 @@ void Overlay::DrawControls(float scale, float label_width,
             ButtonGlyphs::Keys("Crouch: {L} or {R} (also {ZL} or {ZR})        Stocked item: {Select}"),
             ButtonGlyphs::Keys("Settings: {Close}        Fullscreen: F11"),
             "Fast-forward, held: the right stick's click, or G",
+            "Texture packs off and on (to compare): the left stick's click, or T",
         };
         // a pad chooses and goes back in menus with its own layout's buttons (nl/glyphs.cpp), whatever A and B do in play
         const u32 dev = ButtonGlyphs::device.load();
@@ -1884,6 +1892,18 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                      "screen, with bars at the sides of a wider one. Widescreen, ultrawide and Fill 16:10 wait while "
                      "it's on.");
             }
+            // (#13) the course camera's field of view, over the game's (nl/camera_fov.cpp); 3DS mode keeps the game's
+            row("Field of view");
+            {
+                int pct = static_cast<int>(p.field_of_view * 100.f + .5f);
+                if (ImGui::SliderInt("##fov", &pct, static_cast<int>(FieldOfViewMin * 100.f + .5f),
+                                     static_cast<int>(FieldOfViewMax * 100.f + .5f), "%d%% of the game's")) {
+                    p.field_of_view = static_cast<float>(pct) / 100.f;
+                    player_changed = true;
+                }
+            }
+            Note("How much of a course the camera takes in, over the game's own: higher sees more around Mario. 100% "
+                 "by default.");
             ImGui::EndDisabled();
             if (e.hdr_option) {
                 row("HDR");
@@ -1973,6 +1993,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 player_changed |= OnOff("##smoothpacks", &p.smooth_packs);
                 Note("A texture pack's textures filtered smoothly, also where the game shows its own with sharp "
                      "pixels.");
+                // (#13) the game's distance fog
+                row("Distance fog");
+                player_changed |= OnOff("##fog", &p.fog);
+                Note("The haze the game puts over the far parts of a level. Off: they stay clear. On by default.");
                 auto percent = [&](const char* label, const char* id, float& value) {
                     row(label);
                     int v = static_cast<int>(std::lround(value * 100.f));
