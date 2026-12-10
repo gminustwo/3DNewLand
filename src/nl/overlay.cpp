@@ -436,8 +436,6 @@ void PlayerSettings::Load(const QString& path) {
     stereo_depth = std::clamp(file.value(QStringLiteral("stereo_depth"), stereo_depth).toFloat(), StereoDepthMin, 1.f);
     stereo_swap = file.value(QStringLiteral("stereo_swap"), stereo_swap).toBool();
     fog = file.value(QStringLiteral("fog"), fog).toBool();
-    field_of_view = std::clamp(file.value(QStringLiteral("field_of_view"), field_of_view).toFloat(), FieldOfViewMin,
-                               FieldOfViewMax);
     rumble = file.value(QStringLiteral("rumble"), rumble).toBool();
     rumble_strength = std::clamp(file.value(QStringLiteral("rumble_strength"), rumble_strength).toFloat(), RumbleStrengthMin,
                                  RumbleStrengthMax);
@@ -491,7 +489,6 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("stereo_depth"), stereo_depth);
     file.setValue(QStringLiteral("stereo_swap"), stereo_swap);
     file.setValue(QStringLiteral("fog"), fog);
-    file.setValue(QStringLiteral("field_of_view"), field_of_view);
     file.setValue(QStringLiteral("rumble"), rumble);
     file.setValue(QStringLiteral("rumble_strength"), rumble_strength);
     file.setValue(QStringLiteral("unlock_galleries"), unlock_galleries);
@@ -554,7 +551,6 @@ void PlayerSettings::Publish() const {
     P::stereo_depth = s.stereo_depth;
     P::stereo_swap = s.stereo_swap;
     P::fog = s.fog;
-    P::field_of_view = s.field_of_view;
     P::rumble = s.rumble;
     P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
@@ -1892,18 +1888,12 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                      "screen, with bars at the sides of a wider one. Widescreen, ultrawide and Fill 16:10 wait while "
                      "it's on.");
             }
-            // (#13) the course camera's field of view, over the game's (nl/camera_fov.cpp); 3DS mode keeps the game's
-            row("Field of view");
-            {
-                int pct = static_cast<int>(p.field_of_view * 100.f + .5f);
-                if (ImGui::SliderInt("##fov", &pct, static_cast<int>(FieldOfViewMin * 100.f + .5f),
-                                     static_cast<int>(FieldOfViewMax * 100.f + .5f), "%d%% of the game's")) {
-                    p.field_of_view = static_cast<float>(pct) / 100.f;
-                    player_changed = true;
-                }
-            }
-            Note("How much of a course the camera takes in, over the game's own: higher sees more around Mario. 100% "
-                 "by default.");
+            // (#13) Samus Returns' Camera zoom (msr2ds, 0.70 to 1.50): here the course camera's field of view
+            // (nl/camera_fov.cpp); 3DS mode keeps the game's (AsPlayed)
+            row("Camera zoom");
+            player_changed |= ImGui::SliderFloat("##zoom", &p.camera_zoom, CameraZoomMin, CameraZoomMax, "%.2f");
+            Note("The camera in a course: below 1 it takes in more around Mario (0.70 the widest), above 1 it comes "
+                 "closer. 1 by default, the game's own.");
             ImGui::EndDisabled();
             if (e.hdr_option) {
                 row("HDR");
