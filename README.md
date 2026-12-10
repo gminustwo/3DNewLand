@@ -33,6 +33,9 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 - **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
   the TEXTURES tab downloads it and puts it in place.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
+- **Controller vibration** (the 3DS has none): the controller shakes when the game's camera does
+  (a ground pound's landing, Mario hurt, Thwomps, Bowser, explosions), as strongly as it does,
+  and when Mario loses a life. On by default, with a strength setting (CONTROLS tab).
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
   controller rebinding, save states (Select + R to save, Select + L to load: Back + RB and
   Back + LB on an Xbox pad), fast-forward (held), cheats (infinite lives, stop the timer), a

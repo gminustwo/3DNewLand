@@ -28,6 +28,12 @@ void nl_state_quick_save(void);             /* state.c: the settings' Quick save
 void nl_state_quick_load(void);
 const char *nl_state_message(void);          /* state.c: "Saved", "Loaded"... once, for the screen */
 int nl_fxaa(void);                           /* FXAA on the game's picture (#51) */
+/* controller vibration (#17, nl/rumble.cpp): the world projection's shift as found (renderer), a pulse (any thread), and
+   the motors' strengths now, 0..65535 (main thread, once a frame) */
+void nl_rumble_lens(float down, float across);
+void nl_rumble_pulse(float low, float high, int ms, const char *why);
+void nl_rumble_motors(int play, int stereo, unsigned *low, unsigned *high);
+void nl_rumble_death(int life_taken);   /* Mario died (0: as it began; 1: his life taken, felt if the first was not) */
 int nl_smooth_packs(void);                   /* texture packs' textures filtered smoothly (#51) */
 int nl_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
 float nl_bloom(void);                        /* the player's Bloom setting, 1 = the game's glow as drawn */

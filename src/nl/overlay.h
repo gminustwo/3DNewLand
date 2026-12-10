@@ -63,6 +63,8 @@ struct PlayerSettings {
     int stereo = 0;             ///< Stereoscopic 3D (#17): 0 off, 1 side by side at half width, 2 at full width
     float stereo_depth = 1.f;   ///< 3D depth: the 3DS's 3D slider (StereoDepthMin..1)
     bool stereo_swap = false;   ///< The eyes swapped: the right eye's picture on the left
+    bool rumble = true;           ///< Controller vibration from the game's shakes and hits (#17, nl/rumble.cpp)
+    float rumble_strength = 1.f;  ///< Its strength (RumbleStrengthMin..RumbleStrengthMax, 1 = as the game shakes)
     // Extras otherwise given by amiibo (nl/cheats.h)
     bool unlock_galleries = true;
     bool unlock_fusion_mode = true;
@@ -134,6 +136,7 @@ inline constexpr float CameraZoomMax = 1.5f;
 inline constexpr std::array<const char*, 3> StereoNames = {"Off", "Side by side (half width)",
                                                            "Side by side (full width)"};
 inline constexpr float StereoDepthMin = .1f;
+inline constexpr float RumbleStrengthMin = .25f, RumbleStrengthMax = 2.f;   ///< (#17) vibration strength
 
 /// Frame rate choices, as FrameRate::Choices: the game's own 30, and 60, 90, 120 and 144 by frame interpolation.
 inline constexpr std::array<const char*, 5> FrameRateNames = {"30 FPS (original)", "60 FPS", "90 FPS", "120 FPS", "144 FPS"};
@@ -515,7 +518,8 @@ private:
                     const std::function<void()>& default_focus);
     /// 3dnewland: the Save sync row (the launcher's Game tab and the game's), only while save sync is on.
     void DrawSaveSync(const LauncherSnapshot& launcher, float label_width);
-    void DrawControls(float scale, float label_width, const std::function<void()>& default_focus);
+    void DrawControls(float scale, float label_width, const std::function<void()>& default_focus,
+                      const std::function<void()>& vibration);
     void DrawGameMods(const std::function<void()>& default_focus);
     void DrawTexturePacks(float label_width, const std::function<void()>& default_focus);
     /// The rows of a mod list: enable each one, move it up or down. Returns how many there are.
