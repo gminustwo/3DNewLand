@@ -18,6 +18,7 @@
 // wider values it moved off that place near the room's edges, and rose in a fight: the user saw the focus drift).
 // A field of view whose tangent is G times wider brings every projected point G times closer to the screen's center,
 // so clip x and y times G give the same picture (nl_fov_gain, measured per draw from its projection).
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -257,21 +258,38 @@ void PerspectiveHook(CPU* c) {
     const float want = P::view_aspect.load(std::memory_order_relaxed) / (zoom > 1.f ? zoom : 1.f);
     float fov; std::memcpy(&fov, &c->s[2], 4);
     if (!(fov > .01f && fov < 2.5f)) return;   // (radians)
+    // (#13) the player's Field of view: the game's (its tangent) times f, up and across alike, on top of what a wider or
+    // taller view adds; noted like the widening, so the game's own readers of it get the game's back (FovCopyHook)
+    const float f = std::clamp(P::field_of_view.load(std::memory_order_relaxed), .8f, 1.4f);   // (overlay.h FieldOfViewMin, Max)
+    const bool own = std::fabs(f - 1.f) < 1e-3f;
     if (want > a + 1e-3f && want < 8.f) {   // wider
-        if (!widen) { std::memcpy(&c->s[3], &want, 4); return; }
-        const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g);
+        if (!widen) {
+            std::memcpy(&c->s[3], &want, 4);
+            if (own) return;
+            const float wider = 2.f * std::atan(std::tan(fov * .5f) * f);
+            if (!(wider < 3.f)) return;
+            NoteWidened(fov, wider);
+            std::memcpy(&c->s[2], &wider, 4);
+            return;
+        }
+        const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g * f);
         if (!(wide < 3.f)) return;
         NoteWidened(fov, wide);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &wide, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
     } else if (want < a - 1e-3f && want > 1.f && widen) {   // taller
-        const float v = P::ViewFloor() / want, tall = 2.f * std::atan(std::tan(fov * .5f) * v);
+        const float v = P::ViewFloor() / want, tall = 2.f * std::atan(std::tan(fov * .5f) * v * f);
         if (!(v > 1.f && tall < 3.f)) return;
         NoteWidened(fov, tall);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &tall, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
+    } else if (!own) {   // the 3DS's own shape (5:3, or 16:9 without Widescreen): the player's field of view alone
+        const float other = 2.f * std::atan(std::tan(fov * .5f) * f);
+        if (!(other < 3.f)) return;
+        NoteWidened(fov, other);
+        std::memcpy(&c->s[2], &other, 4);
     }
 }
 }

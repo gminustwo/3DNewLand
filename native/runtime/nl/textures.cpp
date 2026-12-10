@@ -618,6 +618,15 @@ extern "C" unsigned nl_textures_dumped(void) { return dumped.load(); }
 
 extern "C" int nl_textures_active(void) { return active.load(std::memory_order_relaxed); }
 
+namespace { std::atomic<int> hidden{0}; }
+extern "C" int nl_textures_hidden(void) { return hidden.load(std::memory_order_relaxed); }
+extern "C" int nl_textures_toggle_hidden(void) {
+    const int now = !hidden.load(std::memory_order_relaxed);
+    hidden.store(now, std::memory_order_relaxed);
+    std::fprintf(stderr, "[settings] texture packs %s (L3 or T)\n", now ? "hidden: the game's own textures" : "shown again");
+    return now;
+}
+
 extern "C" uint64_t nl_texture_find(const uint8_t* level0, uint32_t w, uint32_t h, int fmt, uint64_t content, int* pending) {
     *pending = 0;
     if (!active.load(std::memory_order_relaxed) || fmt < 0 || fmt > 13 || !w || !h || (w % 8) || (h % 8)) return 0;

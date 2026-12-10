@@ -28,6 +28,7 @@ void nl_state_quick_save(void);             /* state.c: the settings' Quick save
 void nl_state_quick_load(void);
 const char *nl_state_message(void);          /* state.c: "Saved", "Loaded"... once, for the screen */
 int nl_fxaa(void);                           /* FXAA on the game's picture (#51) */
+int nl_fog(void);                            /* (#13) the game's distance fog drawn (the player's Distance fog) */
 /* controller vibration (#17, nl/rumble.cpp): the world projection's shift as found (renderer), a pulse (any thread), and
    the motors' strengths now, 0..65535 (main thread, once a frame) */
 void nl_rumble_lens(float down, float across);
@@ -237,6 +238,10 @@ void nl_fps60_install(void);
 int  nl_textures_add_pack(const char *dir);   /* the enabled packs, highest priority first, before the game starts */
 void nl_textures_start(void);
 int  nl_textures_active(void);
+/* (#13) the packs hidden for a moment, to compare with the game's own textures: L3 or T (video.c), not saved; the
+   renderers draw a texture's original while hidden (it stays uploaded beside its replacement, so the switch is at once) */
+int  nl_textures_hidden(void);
+int  nl_textures_toggle_hidden(void);         /* -> hidden now */
 /* pica_vk: new bytes of a texture (level 0, w x h, PICA format; content = its hash of all levels): the pack's hash when
    a pack replaces it (its PNG then loads on a worker), else 0. *pending: not known yet (a worker works out the legacy
    hash); ask again later with the same content. */

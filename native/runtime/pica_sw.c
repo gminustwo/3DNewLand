@@ -850,7 +850,7 @@ static void raster(const SV *v0, const SV *v1, const SV *v2, int band, int nband
     int depth_on = R(0x114) & 3 || R(0x115) & 3, color_on = (R(0x113) & 15) != 0;
     int blend = (R(0x100) >> 8) & 1;
     /* stencil (0x105/0x106) only with a D24S8 buffer; the test then runs after the alpha test, like the hardware's order */
-    int st_on = depth_on && (R(0x105) & 1) && dfmt == 3, fog_on = (R(0x0E0) & 7) == 5, wbuf = !(R(0x06D) & 1);   /* 0x06D bit 0: 1 = Z-buffer, 0 = W-buffer */
+    int st_on = depth_on && (R(0x105) & 1) && dfmt == 3, fog_on = (R(0x0E0) & 7) == 5 && nl_fog(), wbuf = !(R(0x06D) & 1);   /* 0x06D bit 0: 1 = Z-buffer, 0 = W-buffer */
     uint32_t sf = R(0x105), so = R(0x106); uint8_t st_ref = (uint8_t)(sf >> 16), st_im = (uint8_t)(sf >> 24), st_wm = (R(0x115) & 3) ? (uint8_t)(sf >> 8) : 0;
     C4 fogc = { (R(0x0E1) & 255) / 255.f, (R(0x0E1) >> 8 & 255) / 255.f, (R(0x0E1) >> 16 & 255) / 255.f, 0 };
     int lit = (R(0x08F) & 1) && !(R(0x1C6) & 1);   /* 0x08F bit0 = enable, 0x1C6 bit0 = disable (seen in the game's lists) */

@@ -1830,6 +1830,14 @@ static void pad_axes(void) {
 
 /* next screen layout (F9, the gamepad's Back/Select): a label shows the new layout for 1.5 s, and the choice is saved */
 static double toast_until; static int toast_dirty; static const char *toast_text;
+/* (#13) L3 or T, unless bound to a game button: the texture packs hidden or shown again, said where the layout label
+   goes (the game's own textures to compare with; not saved) */
+static void packs_toggle(void) {
+    static char shown[64];
+    if (!nl_textures_active()) snprintf(shown, sizeof shown, "No texture pack in use");
+    else snprintf(shown, sizeof shown, "Texture packs: %s", nl_textures_toggle_hidden() ? "off" : "on");
+    toast_text = shown; toast_until = now_s() + 2.0; toast_dirty = 1;
+}
 static double now_s(void);
 static void next_layout(void) {
     static const char *nice[L_COUNT] = { "Layout: stacked", "Layout: side by side", "Layout: large top", "Layout: top only", "Layout: bottom only", "Layout: single screen", "Layout: auto" };
@@ -2454,6 +2462,9 @@ int video_frame(void) {
             }
             if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && input_pad_control_now(e.cbutton.button) < 0) {
                 ff_pad = e.type == SDL_CONTROLLERBUTTONDOWN; break; }   /* fast-forward (video_fast_forward) */
+            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK && input_pad_control_now(e.cbutton.button) < 0) {
+                if (e.type == SDL_CONTROLLERBUTTONDOWN && !nl_overlay_visible()) packs_toggle();   /* (#13) */
+                break; }
             input_pad_sdl(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN); break;
         case SDL_CONTROLLERAXISMOTION: if (!g_input_none) {
             {   /* a stick pushed past half way or a trigger pulled: this pad is in use */
@@ -2510,6 +2521,7 @@ int video_frame(void) {
                 (void)c;
             }
             if (e.key.keysym.sym == SDLK_g && input_key_control(SDLK_g) < 0) { ff_key = e.type == SDL_KEYDOWN; break; }   /* fast-forward */
+            if (e.key.keysym.sym == SDLK_t && input_key_control(SDLK_t) < 0) { if (e.type == SDL_KEYDOWN && !nl_overlay_visible()) packs_toggle(); break; }   /* (#13) */
             input_key(e.key.keysym.sym, e.type == SDL_KEYDOWN); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: {
             if (e.type == SDL_MOUSEBUTTONDOWN) nl_input_device(0, 0);

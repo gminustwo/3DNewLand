@@ -67,6 +67,9 @@ void PlayerSettings::Load(const std::string& path) {
     number("stereo_depth", stereo_depth);
     stereo_depth = std::clamp(stereo_depth, StereoDepthMin, 1.f);
     flag("stereo_swap", stereo_swap);
+    flag("fog", fog);
+    number("field_of_view", field_of_view);
+    field_of_view = std::clamp(field_of_view, FieldOfViewMin, FieldOfViewMax);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     rumble_strength = std::clamp(rumble_strength, RumbleStrengthMin, RumbleStrengthMax);
@@ -141,6 +144,8 @@ void PlayerSettings::Save(const std::string& path) const {
     number("stereo", stereo);
     number("stereo_depth", stereo_depth);
     flag("stereo_swap", stereo_swap);
+    flag("fog", fog);
+    number("field_of_view", field_of_view);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     flag("unlock_galleries", unlock_galleries);
@@ -248,6 +253,11 @@ extern "C" int nl_settings_save(void) {
 /// The renderer's view of the player's picture settings (pica_vk.c, video.c).
 extern "C" float nl_bloom(void) {
     return 1.f;   // (3DNewLand: msr2ds's Bloom row is not offered, and its glow pass is Samus Returns': the game's own)
+}
+
+/// (#13) the game's distance fog drawn (pica_vk.c, pica_gl.c, pica_sw.c)
+extern "C" int nl_fog(void) {
+    return NL::Presentation::fog.load(std::memory_order_relaxed);
 }
 
 /// FXAA on the game's picture (video.c, video_gl.c)
