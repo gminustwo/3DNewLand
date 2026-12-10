@@ -1890,9 +1890,15 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     Note("Turn on Use HDR in Windows' display settings first.");
                 }
                 if (hdr) {
+                    // (#18) the highlights' default: 2.5x paper white, up to the display's peak (video.c
+                    // hdr_peak_default, HDR_HIGHLIGHTS_OVER_PAPER); down to 100 nits: at paper white or below, no
+                    // whites brighter than paper white
+                    constexpr float kHdrHighlightsOverPaper = 2.5f;
+                    const float paper_now = p.hdr_paper > 0.f ? p.hdr_paper : e.display_paper;
+                    const float peak_default = std::min(e.display_peak, kHdrHighlightsOverPaper * paper_now);
                     row("HDR highlights");
-                    int peak = static_cast<int>(p.hdr_peak > 0.f ? p.hdr_peak : e.display_peak);
-                    if (ImGui::SliderInt("##hdrpeak", &peak, 400, 4000, "%d nits")) {
+                    int peak = static_cast<int>(p.hdr_peak > 0.f ? p.hdr_peak : peak_default);
+                    if (ImGui::SliderInt("##hdrpeak", &peak, 100, 4000, "%d nits")) {
                         p.hdr_peak = static_cast<float>(peak);
                         player_changed = true;
                     }
@@ -1902,7 +1908,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                         p.hdr_paper = static_cast<float>(paper);
                         player_changed = true;
                     }
-                    Note("Highlights: the brightest lights and glows. Paper white: the game's white, menus and HUD.");
+                    Note("Highlights: how bright the game's whitest parts get (clouds, white clothes, lights, glows, "
+                         "the course's HUD). Lower it if whites look too bright or washed out; at paper white or "
+                         "below, nothing is brighter than paper white. Paper white: the brightness of everything "
+                         "else, and of these menus.");
                     // 2026-11-15, the user: a reset to the defaults (0: the display's peak up to 1000 nits, and the
                     // brightness Windows gives SDR content)
                     if (p.hdr_peak > 0.f || p.hdr_paper > 0.f) {
@@ -1911,11 +1920,12 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                             p.hdr_peak = p.hdr_paper = 0.f;
                             player_changed = true;
                         }
-                        char note[160];
+                        char note[224];
                         std::snprintf(note, sizeof note,
-                                      "The defaults: highlights at %d nits (the display's peak, up to 1000), paper white "
-                                      "at %d nits (Windows' SDR content brightness).",
-                                      static_cast<int>(e.display_peak), static_cast<int>(e.display_paper));
+                                      "The defaults: highlights at %d nits (2.5 times paper white, up to the display's "
+                                      "peak and 1000), paper white at %d nits (Windows' SDR content brightness).",
+                                      static_cast<int>(std::min(e.display_peak, kHdrHighlightsOverPaper * e.display_paper)),
+                                      static_cast<int>(e.display_paper));
                         Note(note);
                     }
                 }

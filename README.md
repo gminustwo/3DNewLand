@@ -29,7 +29,7 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA,
   anisotropic filtering, video presets.
-- **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
+- **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset (the whites go to 2.5 times paper white by default).
 - **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
   the TEXTURES tab downloads it and puts it in place.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.

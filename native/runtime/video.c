@@ -74,6 +74,11 @@ static VkFormat sdr_format;          /* the SDR swapchain format: target and ui_
 static int hdr_mode;                 /* the swapchain now: 0 SDR, 1 HDR10 (PQ, BT.2020), 2 scRGB (linear BT.709) */
 static int hdr_option;               /* 0 no HDR here, 1 the display is not in HDR mode, 2 HDR possible (nl_overlay_hdr) */
 static float disp_peak = 1000.f, disp_paper = 200.f;   /* nits: the display's peak, Windows' SDR content white */
+/* (#18) the highlights' default: 2.5x paper white, up to the display's peak (itself up to 1000 nits). Before, the display's
+   peak alone: 5x Windows' usual 200, and SM3DL's whites (clouds, white clothes, the course HUD's text, which the game
+   draws into its picture) went to 1000 nits. overlay.cpp's menu shows the same (kHdrHighlightsOverPaper). */
+#define HDR_HIGHLIGHTS_OVER_PAPER 2.5f
+static float hdr_peak_default(float paper) { const float p = HDR_HIGHLIGHTS_OVER_PAPER * paper; return p < disp_peak ? p : disp_peak; }
 static int has_colorspace_ext, has_hdr_metadata;
 static int has_memory_budget;   /* VK_EXT_memory_budget: the GPU's memory in use, for the log (video_gpu_memory) */
 #ifdef __APPLE__
@@ -750,7 +755,7 @@ static int create_swapchain(void) {
         if (ci.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT || ci.imageColorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
             float pk, pp; nl_hdr(&pk, &pp);
             snprintf(hdr, sizeof hdr, ", HDR on (%s, highlights %.0f nits, paper white %.0f nits%s)",
-                     ci.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : "scRGB", pk > 0 ? pk : disp_peak, pp > 0 ? pp : disp_paper,
+                     ci.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : "scRGB", pk > 0 ? pk : hdr_peak_default(pp > 0 ? pp : disp_paper), pp > 0 ? pp : disp_paper,
                      pk > 0 || pp > 0 ? "" : ": the display's");
         }
         fprintf(stderr, "video: swapchain %ux%u, %u images (%u asked, at least %u), %s%s\n", sc_extent.width, sc_extent.height, sc_count, n, caps.minImageCount,
@@ -795,7 +800,7 @@ static int create_swapchain(void) {
         if (hdr_mode) {
             if (has_hdr_metadata) {   /* what the game's picture reaches: the display tone-maps the rest */
                 PFN_vkSetHdrMetadataEXT set = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev, "vkSetHdrMetadataEXT");
-                float pk, pp; nl_hdr(&pk, &pp); if (pk <= 0) pk = disp_peak; if (pp <= 0) pp = disp_paper;
+                float pk, pp; nl_hdr(&pk, &pp); if (pp <= 0) pp = disp_paper; if (pk <= 0) pk = hdr_peak_default(pp); if (pk < pp) pk = pp;
                 VkHdrMetadataEXT md = { .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
                     .displayPrimaryRed = { 0.708f, 0.292f }, .displayPrimaryGreen = { 0.170f, 0.797f }, .displayPrimaryBlue = { 0.131f, 0.046f },
                     .whitePoint = { 0.3127f, 0.3290f }, .maxLuminance = pk, .minLuminance = 0.f, .maxContentLightLevel = pk, .maxFrameAverageLightLevel = pp };
@@ -2784,11 +2789,11 @@ int video_frame(void) {
             barrier_img(sc_images[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
             vk_mark(cmdbuf, VKM_HDR, frame_mark);
             begin_pass_view(sc_views[idx], sc_format, sc_extent, eye_band() ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE, 1);   /* (a band: black around it) */
-            float pk, pp; nl_hdr(&pk, &pp); if (pk <= 0) pk = disp_peak; if (pp <= 0) pp = disp_paper;
+            float pk, pp; nl_hdr(&pk, &pp); if (pp <= 0) pp = disp_paper; if (pk <= 0) pk = hdr_peak_default(pp);
             /* the knee (the SDR luminance where the highlights' expansion starts) and how far it moves them toward white:
                hdr.frag expand(); PWR_HDR_KNEE, PWR_HDR_DESAT for comparisons */
             static float knee = -1, desat;
-            if (knee < 0) { const char *k = getenv("PWR_HDR_KNEE"), *d = getenv("PWR_HDR_DESAT"); knee = k ? (float)atof(k) : 0.75f; desat = d ? (float)atof(d) : 0.5f; }
+            if (knee < 0) { const char *k = getenv("PWR_HDR_KNEE"), *d = getenv("PWR_HDR_DESAT"); knee = k ? (float)atof(k) : 0.75f; desat = d ? (float)atof(d) : 0.25f; }   /* (#18: desat 0.5 before: pale colors washed out) */
             const float extra[4] = { pp, pk > pp ? pk : pp, knee, desat };
             /* SDR (stereo without HDR): hdr.frag's mode 0, which an sRGB swapchain needs told (it encodes what is written) */
             const int srgb = !hdr_mode && (sc_format == VK_FORMAT_B8G8R8A8_SRGB || sc_format == VK_FORMAT_R8G8B8A8_SRGB);
