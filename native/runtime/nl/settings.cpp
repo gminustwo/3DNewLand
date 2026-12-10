@@ -67,6 +67,9 @@ void PlayerSettings::Load(const std::string& path) {
     number("stereo_depth", stereo_depth);
     stereo_depth = std::clamp(stereo_depth, StereoDepthMin, 1.f);
     flag("stereo_swap", stereo_swap);
+    flag("rumble", rumble);
+    number("rumble_strength", rumble_strength);
+    rumble_strength = std::clamp(rumble_strength, RumbleStrengthMin, RumbleStrengthMax);
     flag("unlock_galleries", unlock_galleries);
     flag("unlock_fusion_mode", unlock_fusion_mode);
     flag("unlock_hard_mode", unlock_hard_mode);
@@ -138,6 +141,8 @@ void PlayerSettings::Save(const std::string& path) const {
     number("stereo", stereo);
     number("stereo_depth", stereo_depth);
     flag("stereo_swap", stereo_swap);
+    flag("rumble", rumble);
+    number("rumble_strength", rumble_strength);
     flag("unlock_galleries", unlock_galleries);
     flag("unlock_fusion_mode", unlock_fusion_mode);
     flag("unlock_hard_mode", unlock_hard_mode);

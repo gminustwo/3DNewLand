@@ -435,6 +435,9 @@ void PlayerSettings::Load(const QString& path) {
     stereo = std::clamp(file.value(QStringLiteral("stereo"), stereo).toInt(), 0, static_cast<int>(StereoNames.size()) - 1);
     stereo_depth = std::clamp(file.value(QStringLiteral("stereo_depth"), stereo_depth).toFloat(), StereoDepthMin, 1.f);
     stereo_swap = file.value(QStringLiteral("stereo_swap"), stereo_swap).toBool();
+    rumble = file.value(QStringLiteral("rumble"), rumble).toBool();
+    rumble_strength = std::clamp(file.value(QStringLiteral("rumble_strength"), rumble_strength).toFloat(), RumbleStrengthMin,
+                                 RumbleStrengthMax);
     if (std::find(FrameRate::Choices.begin(), FrameRate::Choices.end(), frame_rate) ==
         FrameRate::Choices.end()) {
         frame_rate = 60;
@@ -484,6 +487,8 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("stereo"), stereo);
     file.setValue(QStringLiteral("stereo_depth"), stereo_depth);
     file.setValue(QStringLiteral("stereo_swap"), stereo_swap);
+    file.setValue(QStringLiteral("rumble"), rumble);
+    file.setValue(QStringLiteral("rumble_strength"), rumble_strength);
     file.setValue(QStringLiteral("unlock_galleries"), unlock_galleries);
     file.setValue(QStringLiteral("unlock_fusion_mode"), unlock_fusion_mode);
     file.setValue(QStringLiteral("unlock_hard_mode"), unlock_hard_mode);
@@ -543,6 +548,8 @@ void PlayerSettings::Publish() const {
     P::stereo = s.stereo;
     P::stereo_depth = s.stereo_depth;
     P::stereo_swap = s.stereo_swap;
+    P::rumble = s.rumble;
+    P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
     Cheats::enabled = (s.unlock_galleries ? Cheats::Galleries : 0u) |
                       (s.unlock_fusion_mode ? Cheats::FusionMode : 0u) |
@@ -1062,7 +1069,7 @@ static std::string ComboPrompt(double until, bool brief) {
 }
 
 void Overlay::DrawControls(float scale, float label_width,
-                           const std::function<void()>& default_focus) {
+                           const std::function<void()>& default_focus, const std::function<void()>& vibration) {
     ControlsSnapshot snapshot;
     {
         std::scoped_lock lock{mutex};
@@ -1126,6 +1133,7 @@ void Overlay::DrawControls(float scale, float label_width,
             Act(OverlayAction::Kind::StickDeadzone, dead);
         }
     }
+    vibration();   // (#17: the player's settings, Draw's)
 
     // The reference, at the page's end: 3DNewLand names the keys or buttons of the device in use (ButtonGlyphs::Keys).
     std::vector<std::string> reference;
@@ -2110,7 +2118,22 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("Controls", 3)) {
-            DrawControls(scale, label_width, default_focus);
+            DrawControls(scale, label_width, default_focus, [&] {
+                // (#17) vibration made from the game's shakes and hits (nl/rumble.cpp)
+                row("Vibration");
+                player_changed |= OnOff("##rumble", &p.rumble);
+                ImGui::BeginDisabled(!p.rumble);
+                row("Vibration strength");
+                int pct = static_cast<int>(p.rumble_strength * 100.f + .5f);
+                if (ImGui::SliderInt("##rumblestrength", &pct, static_cast<int>(RumbleStrengthMin * 100.f),
+                                     static_cast<int>(RumbleStrengthMax * 100.f), "%d%%")) {
+                    p.rumble_strength = static_cast<float>(pct) / 100.f;
+                    player_changed = true;
+                }
+                ImGui::EndDisabled();
+                Note("The controller shakes when the game's camera does (a ground pound's landing, Mario hurt, a "
+                     "Thwomp, Bowser, explosions), as strongly as it does, and when Mario loses a life. On by default.");
+            });
             end_tab_item();
         }
         if (tab_item("Mods", 4)) {

@@ -1039,13 +1039,18 @@ static void job_shade(int id, int n) {
    landing, 12 frames): such a projection was not found, so the world went unscaled for its shake, as wide as the widened
    camera (the camera seemed to jump far back: 2026-12-06, the user's clip). */
 static float world_lens_x, world_lens_y;   /* the projection last found: its shift (down the screen, across) */
+extern int g_fi_replaying;   /* (frame_interp.c) */
 float pica_world_aspect(void) {
     static int last = 86;
     for (int pass = 0; pass < 2; pass++)
         for (int k = pass ? 0 : last; k + 3 < 96; k++) {
             const V4 *a = &pica_vs_cf[k], *b = &pica_vs_cf[k + 1], *d = &pica_vs_cf[k + 3];
             if (a->x == 0.f && a->y > 0.f && fabsf(a->z) < .25f && a->w == 0.f && b->x < 0.f && b->y == 0.f && fabsf(b->z) < .25f && b->w == 0.f &&
-                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) { last = k; world_lens_x = a->z; world_lens_y = b->z; return a->y / -b->x; }
+                d->x == 0.f && d->y == 0.f && d->z == -1.f && d->w == 0.f) {
+                last = k; world_lens_x = a->z; world_lens_y = b->z;
+                if (!g_fi_replaying) nl_rumble_lens(a->z, b->z);   /* (#17: the game's shakes, nl/rumble.cpp; not frame interpolation's blends) */
+                return a->y / -b->x;
+            }
             if (!pass) break;
         }
     return 0.f;

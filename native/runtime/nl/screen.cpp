@@ -811,6 +811,7 @@ extern "C" void nl_sm3dl_cheats_install(void) {
         return;
     }
     rt_add_call_hook(TakeLife, [](CPU*) {
+        nl_rumble_death(1);   // (#17: if Mario's death was not felt as it began)
         if (!(NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::InfiniteLives)) return;
         const uint32_t record = PlayerRecord();
         if (!record) return;
@@ -818,6 +819,19 @@ extern "C" void nl_sm3dl_cheats_install(void) {
         wr16(record + 0x3e, static_cast<uint16_t>(lives + 1));
         std::fprintf(stderr, "[cheats] a life kept (%d lives, record %08x)\n", lives, record);
     });
+}
+
+// Vibration (#17, nl/rumble.cpp): Mario's death as it begins. 0x31a1a8 runs once on Mario when he dies, as "TOO BAD!"
+// comes up (found 2026-12-09 among the functions first entered at a death in W2-2's poison, PWR_FUNC_COUNT, and checked
+// with PWR_CALL_TRACE: not run when he is hurt or stomps an enemy). The life is taken (0x138c38) only at the end of the
+// death's scene, about a second later: that one is felt only if this one was not.
+extern "C" void nl_sm3dl_rumble_install(void) {
+    constexpr uint32_t DeathBegins = 0x31a1a8;
+    if (rd32(DeathBegins) != 0xE92D4030u || rd32(DeathBegins + 4) != 0xE24DD04Cu) {
+        std::fprintf(stderr, "[input] vibration: Mario's death is not where it was expected: it is felt when his life is taken\n");
+        return;
+    }
+    rt_add_call_hook(DeathBegins, [](CPU*) { nl_rumble_death(0); });
 }
 
 // A job request queued while it is still in its queue. The game's job threads queue requests with 0x1FB0D0 (0x1FB0C8

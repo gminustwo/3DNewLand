@@ -1661,6 +1661,30 @@ static int combo_event(const SDL_Event *e) {   /* 1: a combo went off, the event
     }
     return 0;
 }
+/* (#17) controller vibration: the motors nl/rumble.cpp asks for, on the pad used last (gc); renewed every 100 ms while on
+   (SDL stops a vibration when its time is up), stopped at once when they drop to 0, the settings open, the window loses
+   the focus (tests with PWR_TEST_PAD run in the background: not then) or another pad is used */
+static double now_s(void);
+static void rumble_frame(void) {
+    static SDL_GameController *on; static unsigned lo0, hi0; static double renewed;
+    static int test = -1; if (test < 0) test = getenv("PWR_TEST_PAD") != NULL;
+    const int play = !nl_overlay_visible() && (test || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0);
+    unsigned lo, hi; nl_rumble_motors(play, video_stereo() != 0, &lo, &hi);
+    if (on && on != gc) { if (pad_slot(on) >= 0) SDL_GameControllerRumble(on, 0, 0, 0); on = NULL; lo0 = hi0 = 0; }
+    if (!gc) return;
+    const double t = now_s();
+    if (lo == lo0 && hi == hi0 && (!(lo | hi) || t - renewed < 0.1)) return;
+    SDL_GameControllerRumble(gc, (Uint16)lo, (Uint16)hi, (lo | hi) ? 250 : 0);
+    on = gc; lo0 = lo; hi0 = hi; renewed = t;
+}
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+static int SDLCALL test_pad_rumble(void *user, Uint16 lo, Uint16 hi) {   /* PWR_TEST_PAD: the vibration asked for */
+    (void)user;
+    static Uint16 plo = 1, phi = 1;
+    if (lo != plo || hi != phi) { fprintf(stderr, "[input] test pad vibration: %u %u\n", lo, hi); plo = lo; phi = hi; }
+    return 0;
+}
+#endif
 /* PWR_TEST_PAD=<s>:<buttons>,...: a virtual gamepad (SDL's) that holds those buttons from that run time on, e.g.
    "10:back,10.3:back+lb,10.8:none" (a b x y back guide start l3 r3 lb rb up down left right, lt rt pulled all the way,
    sleft sright sup sdown the left stick pushed all the way): the pad's own events and state, for testing without one
@@ -1677,6 +1701,9 @@ static void test_pad_frame(void) {
         d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER; d.name = "PWR_TEST_PAD";
         d.naxes = SDL_CONTROLLER_AXIS_MAX; d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
         d.axis_mask = (1u << SDL_CONTROLLER_AXIS_MAX) - 1; d.button_mask = (1u << SDL_CONTROLLER_BUTTON_MAX) - 1;
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+        d.Rumble = test_pad_rumble;   /* (#17: the vibration it is asked for, logged) */
+#endif
         const int idx = SDL_JoystickAttachVirtualEx(&d);
         if (idx < 0 || !(joy_t = SDL_JoystickOpen(idx))) { fprintf(stderr, "native: PWR_TEST_PAD: %s\n", SDL_GetError()); return; }
         t0 = now_s(); state = 1;
@@ -1769,7 +1796,8 @@ static void pad_open(int idx) {
             gcs_id[i] = id; gcs_type[i] = t;
             for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) gcs_axis[i][a] = SDL_GameControllerGetAxis(gcs[i], (SDL_GameControllerAxis)a);
             char about[200]; pad_describe(SDL_GameControllerGetJoystick(gcs[i]), SDL_GameControllerHasSensor(gcs[i], SDL_SENSOR_GYRO), about, sizeof about);
-            fprintf(stderr, "pwr: controller opened: %s (%s; %s)\n", SDL_GameControllerName(gcs[i]), t >= 0 && t < (int)(sizeof types / sizeof *types) ? types[t] : "?", about);
+            fprintf(stderr, "pwr: controller opened: %s (%s; %s, %s)\n", SDL_GameControllerName(gcs[i]), t >= 0 && t < (int)(sizeof types / sizeof *types) ? types[t] : "?", about,
+                    SDL_GameControllerHasRumble(gcs[i]) ? "vibration" : "no vibration");
             if (!gc) pad_used(gcs[i]);   /* the first one names the buttons until another is used */
             return;
         }
@@ -2521,6 +2549,7 @@ int video_frame(void) {
     stage_set(STAGE_MAIN, "reading the screens (the bottom screen's read-back)");
     if (opt_layout == L_AUTO) auto_update(now_s(), bottom_click);
     mouse_frame(rt);
+    rumble_frame();
     {   /* touch navigation: the left stick steps or glides; the game's input comes back once nothing is held */
         float sx = 0, sy = 0;
         if (gc) { sx = pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTX) / 32767.f; sy = -pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTY) / 32767.f; }
