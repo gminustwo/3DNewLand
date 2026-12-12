@@ -4,14 +4,14 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.6")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.1.7a")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
 # Discord Rich Presence (runtime/nl/discord.cpp): the project's application on Discord's developer portal (empty: none),
-# and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). The invite is a
-# plain variable, not a cache entry, so a build folder configured before it was set (with "") still gets it.
-set(NL_DISCORD_APP_ID "" CACHE STRING "Discord application ID for Rich Presence (empty: no Rich Presence)")
+# and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). Both are plain
+# variables, not cache entries, so a build folder configured before they were set (with "") still gets them.
+set(NL_DISCORD_APP_ID "1580288426840817666")
 set(NL_DISCORD_INVITE "https://discord.gg/capWGeHNm4")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on NL_UPDATE_REPO and makes the log's gist). Empty: the
