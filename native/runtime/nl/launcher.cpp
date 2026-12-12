@@ -3124,7 +3124,7 @@ std::vector<std::string> LogLines(const std::string& text) {
     return lines;
 }
 
-// What a log says of its session: the version, how long it ran (its "exit:" line), the area last loaded
+// What a log says of its session: the version, how long it ran (its "exit:" line), where the player was last
 struct LogSummary {
     std::string version, played, area;
     bool ended = false;   // its "exit:" line is there
@@ -3138,13 +3138,8 @@ LogSummary Summarize(const std::vector<std::string>& lines) {
         } else if (line.rfind("exit: ", 0) == 0) {
             s.ended = true;
             if (const std::size_t after = line.rfind(" after "); after != std::string::npos) s.played = Trim(line.substr(after + 7));
-        } else if (line.rfind("where: packs/maps/", 0) == 0) {
-            const std::size_t start = 18, slash = line.find('/', start);
-            if (slash == std::string::npos) continue;
-            const std::string folder = line.substr(start, slash - start);
-            if (const char* area = nl_scenario_area(folder.c_str())) s.area = area;
-            else if (folder == "s020_credits") s.area = "the credits";
-            else if (folder == "s000_mainmenu" || folder == "s010_cockpit") s.area = "the main menu";
+        } else if (line.rfind("[state] place: ", 0) == 0) {   // (discord.cpp, on each change)
+            s.area = Trim(line.substr(15));
         }
     }
     return s;

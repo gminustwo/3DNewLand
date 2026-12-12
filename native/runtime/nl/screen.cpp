@@ -121,6 +121,11 @@ extern "C" int nl_scene_name(char* out, int size) {
     return static_cast<int>(scene_name.size());
 }
 
+extern "C" void nl_scene_forget(void) {
+    std::lock_guard<std::mutex> guard(scene_lock);
+    scene_name.clear();
+}
+
 // ---- the single screen (video.c) ----
 extern "C" void nl_single_layout(float ww, float wh, float top[4], float panel[4]) {
     Layout(ww, wh, top);

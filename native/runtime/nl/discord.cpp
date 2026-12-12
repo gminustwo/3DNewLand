@@ -1,16 +1,17 @@
-// Discord Rich Presence: what the player is doing, on their Discord profile ("Playing 3DNewLand: Area 4, 23 Metroids
-// left"), through the Discord app's local connection (its IPC: \\.\pipe\discord-ipc-N on Windows, the discord-ipc-N
-// socket in the runtime or temporary folder elsewhere, Flatpak's and Snap's included). No library: the protocol is a
-// frame of an opcode, a length and JSON (0 handshake, 1 a command, 2 close, 3 ping, 4 pong). Nothing goes anywhere but
-// the Discord app on this computer, and only while the player's "Discord Rich Presence" setting is on.
+// Discord Rich Presence: what the player is doing, on their Discord profile ("World 1-3, 19 Star Medals"), through the
+// Discord app's local connection (its IPC: \\.\pipe\discord-ipc-N on Windows, the discord-ipc-N socket in the runtime or
+// temporary folder elsewhere, Flatpak's and Snap's included). No library: the protocol is a frame of an opcode, a length
+// and JSON (0 handshake, 1 a command, 2 close, 3 ping, 4 pong). Nothing goes anywhere but the Discord app on this
+// computer, and only while the player's "Discord Rich Presence" setting is on.
 //   - the launcher: "In the launcher"; it lets go while the game runs (nl_discord_hold), whose own connection shows it;
-//   - the game: the area, from the map package being loaded (layered_fs.cpp's "where:" lines: packs/maps/<scenario>/),
-//     named as the game names it on its pause map (its text table's GUI_AREA_* line), and the Metroids left (the
-//     items the touch screen's bar shows), with the time since the game started.
+//   - the game: the course or the world map (ReadPlace: from the game's own data in its memory, so right after a save
+//     state too) and the file's Star Medals, with the time since the game started.
+// The place also goes to the log on each change ("[state] place: World 1-3"), Rich Presence or not, on every platform: the
+// bug reports say where a session was last (launcher.cpp Summarize).
 // A connection lost or not there (Discord closed, not installed) is looked for again every 20 s. The log says when it
 // connects, what it shows and why it stopped; never the Discord account's name. The Android app has none of it.
 #include <algorithm>
-#include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -34,10 +36,11 @@
 #endif
 #include "nl.h"
 #include "nl/overlay.h"
+#include "cpu.h"
+extern "C" {
+#include "kernel.h"
+}
 
-#ifndef NL_NATIVE_VERSION
-#define NL_NATIVE_VERSION "dev"
-#endif
 #ifndef NL_UPDATE_REPO
 #define NL_UPDATE_REPO "gminustwo/3DNewLand"
 #endif
@@ -50,74 +53,89 @@
 
 namespace {
 
-// The map folders' areas, as the game's world map groups them (its code's "s040_area4|s050_area5" and
-// "s060_area6|s065_area6b|s067_area6c"; Area04-05 ... Area10 in gui/scripts/ingamemenucomposition.lc) and as its pause
-// map names them, in the same order: Surface, Area 1 ... Area 8 (the text table's GUI_AREA_SURFACE, GUI_AREA_AREA_1 ...).
-// The folders' own numbers are the game's working ones (s090_area9 is the player's Area 7).
-struct Scenario {
-    const char* folder;
-    int area;   // 0 the Surface, 1..8
+// The worlds' courses in the game's order (its ObjectData/GameSystemDataTable.szs, CourseList.byml): eight a world, each by
+// its kind there: a number (the "Normal" ones, counted as the game counts them), C a castle, A an airship, B Bowser's
+// castle, k the last special course, m a Mystery Box, t a Toad House, p the warp pipe, - none. The ninth is World 8's
+// second part (World 8-6 and its castle), the rest are Special 1 to 8.
+constexpr const char* Worlds[] = {
+    "p12m34tC", "p12m34tA", "p12t345A", "p1m2345A", "p1234t5C", "p123m45A", "p12t345A", "p12345-B", "p--6---B",
+    "p12t34mC", "p123t45A", "p123m45A", "p123t45A", "p123m45C", "p123t45A", "p123m45C", "k123t45B",
 };
-constexpr Scenario Scenarios[] = {
-    {"s000_surface", 0}, {"s110_surfaceb", 0}, {"s010_area1", 1},  {"s020_area2", 2},  {"s025_area2b", 2},
-    {"s028_area2c", 2},  {"s030_area3", 3},    {"s033_area3b", 3}, {"s036_area3c", 3}, {"s040_area4", 4},
-    {"s050_area5", 4},   {"s060_area6", 5},    {"s065_area6b", 5}, {"s067_area6c", 5}, {"s070_area7", 6},
-    {"s090_area9", 7},   {"s100_area10", 8},
-};
-constexpr const char* AreaNames[] = {"Surface", "Area 1", "Area 2", "Area 3", "Area 4", "Area 5", "Area 6", "Area 7", "Area 8"};
+constexpr int WorldCount = static_cast<int>(std::size(Worlds));
 
-int AreaOf(const std::string& folder) {
-    for (const auto& s : Scenarios)
-        if (folder == s.folder) return s.area;
-    return -1;
+std::string WorldName(int world) {
+    return world < 9 ? "World " + std::to_string(std::min(world, 7) + 1) : "Special " + std::to_string(world - 8);
 }
 
-// "packs/maps/<scenario>/<scenario>.pkg" -> "<scenario>" (a sub-area's package, or anything else: "")
-std::string ScenarioOf(const char* path) {
-    static constexpr char Maps[] = "packs/maps/";
-    if (!path || std::strncmp(path, Maps, sizeof Maps - 1)) return {};
-    const char* folder = path + sizeof Maps - 1;
-    const char* slash = std::strchr(folder, '/');
-    if (!slash) return {};
-    const std::string name(folder, slash);
-    return std::string(slash + 1) == name + ".pkg" ? name : std::string{};
+std::string CourseName(int world, int course) {
+    const std::string name = WorldName(world);
+    switch (const char kind = Worlds[world][course]) {
+    case 'C': return name + "-Castle";
+    case 'A': return name + "-Airship";
+    case 'B': return name + "-Bowser";
+    case 'k': return name + "-Crown";
+    case 'm': return name + " Mystery Box";
+    case 't': return name + " Toad House";
+    case 'p': case '-': return "the " + name + " map";
+    default: return name + "-" + kind;
+    }
+}
+
+// ---- where the player is, from the game's memory (the USA release, revision 1, as everything that names addresses) ----
+// The game's data (its getter: 0x25BB58's first two calls): +0x8 -> +0x148 the place chosen (+0x4 the world, +0x8 the
+// course on its map, from 0), +0x20 the files (+0x4 their records, 0x60 bytes each, +0x8 the one played; a record's
+// +0x40 its Star Medals, counted again by 0x138F90), +0x24 the course (+0x20 its stage's name, +0x24 its number:
+// world x 8 + course; -1 on a world map). The two objects' virtual tables say that they are what they should be.
+struct Place {
+    std::string name;   // "World 1-3", "the World 1 map", "the title screen"; "" not known (the game still starting)
+    int medals = 0;
+};
+
+bool Valid(uint32_t address) { return address >= 0x00100000 && !(address & 3) && k_region_state(address) != 0; }
+uint32_t At(uint32_t object, uint32_t offset) { return Valid(object) && Valid(object + offset) ? rd32(object + offset) : 0; }
+
+Place ReadPlace() {
+    constexpr uint32_t System = 0x3E23C4, DataVtable = 0x3C47A8, ChosenVtable = 0x3D059C;
+    Place place;
+    const uint32_t data = At(At(At(At(At(System, 0), 0x14), 0x1C), 0x90), 0x1B0);
+    if (At(data, 0) != DataVtable) return place;
+    const uint32_t chosen = At(At(data, 8), 0x148), files = At(data, 0x20), course = At(data, 0x24);
+    if (At(chosen, 0) != ChosenVtable || !Valid(course + 0x24)) return place;
+
+    char scene[64];   // the stage read last: the opening and the ending play with the map's or the last course's data
+    nl_scene_name(scene, sizeof scene);
+    const auto is = [](const char* text, const char* start) { return !std::strncmp(text, start, std::strlen(start)); };
+    if (is(scene, "DemoOpening")) return place.name = "the opening", place;
+    if (is(scene, "DemoBeforeEnding") || is(scene, "DemoEndRoll") || is(scene, "DemoLastLetter")) return place.name = "the ending", place;
+
+    const uint32_t stage = At(course, 0x20);
+    char name[16]{};
+    if (stage >= 0x00100000 && k_region_state(stage) && k_region_state(stage + sizeof name))
+        for (std::size_t i = 0; i + 1 < sizeof name && (name[i] = static_cast<char>(rd8(stage + i))); ++i) {}
+    if (is(name, "Title")) return place.name = "the title screen", place;
+
+    const int number = static_cast<int>(At(course, 0x24)), world = static_cast<int>(At(chosen, 4));
+    if (number >= 0 && number < WorldCount * 8) place.name = CourseName(number / 8, number % 8);
+    else if (number == -1 && world >= 0 && world < WorldCount) place.name = "the " + WorldName(world) + " map";
+    else return place;
+
+    const uint32_t file = At(files, 8), records = At(files, 4);
+    if (file < 8 && Valid(records + file * 0x60 + 0x40)) place.medals = std::clamp<int>(static_cast<int16_t>(rd16(records + file * 0x60 + 0x40)), 0, 999);
+    return place;
+}
+
+// The place now, its changes in the log (the main thread)
+Place NewPlace() {
+    static std::string told;
+    Place place = ReadPlace();
+    if (!place.name.empty() && place.name != told) {
+        told = place.name;
+        std::fprintf(stderr, "[state] place: %s\n", told.c_str());
+    }
+    return place;
 }
 
 #if !defined(__ANDROID__)
-
-// The game's own names for the areas: its English text table (system/localization/us_english.txt, "BTXT": a key, then
-// its UTF-16 text, each ended by a zero), read once in the game; the launcher and a table without them keep AreaNames.
-std::string GameAreaName(int area) {
-    static std::once_flag once;
-    static std::string names[9];
-    static bool in_game = false;
-    std::call_once(once, [] {
-        size_t size = 0;
-        uint8_t* text = nl_romfs_file("system/localization/us_english.txt", &size);
-        if (!text) return;
-        in_game = true;
-        std::size_t i = 8;
-        while (i < size) {
-            const std::size_t key_end = std::find(text + i, text + size, 0) - text;
-            const std::string key(reinterpret_cast<const char*>(text + i), key_end - i);
-            std::size_t k = key_end + 1;
-            std::string value;   // UTF-16 to UTF-8 (the names are ASCII in English; the rest kept as it comes)
-            for (; k + 1 < size && (text[k] || text[k + 1]); k += 2) {
-                const unsigned c = text[k] | unsigned{text[k + 1]} << 8;
-                if (c < 0x80) value += static_cast<char>(c);
-                else if (c < 0x800) { value += static_cast<char>(0xC0 | c >> 6); value += static_cast<char>(0x80 | (c & 0x3F)); }
-                else { value += static_cast<char>(0xE0 | c >> 12); value += static_cast<char>(0x80 | (c >> 6 & 0x3F)); value += static_cast<char>(0x80 | (c & 0x3F)); }
-            }
-            i = k + 2;
-            if (key == "GUI_AREA_SURFACE") names[0] = value;
-            else if (key.size() == 15 && key.compare(0, 14, "GUI_AREA_AREA_") == 0 && key[14] >= '1' && key[14] <= '8')
-                names[key[14] - '0'] = value;
-        }
-        std::free(text);
-    });
-    if (area < 0 || area > 8) return {};
-    return in_game && !names[area].empty() ? names[area] : AreaNames[area];
-}
 
 std::string Json(const std::string& s) {
     std::string out = "\"";
@@ -155,7 +173,8 @@ struct Connection {
 
     bool Connect() {
 #ifdef _WIN32
-        for (int i = 0; i < 10; ++i) {
+        static const char* const test = std::getenv("PWR_NL_DISCORD_IPC");   // (a test's own server, by its number)
+        for (int i = test ? std::atoi(test) : 0, end = test ? i + 1 : 10; i < end; ++i) {
             wchar_t name[64];
             std::swprintf(name, 64, L"\\\\.\\pipe\\discord-ipc-%d", i);
             pipe = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -290,8 +309,7 @@ std::string Field(const std::string& json, const char* key) {
 struct Wanted {
     bool launcher = false;
     bool held = false;
-    std::string scenario;      // the map folder last loaded ("" none yet)
-    int metroids_left = -1;    // -1: not known
+    Place place;
 };
 
 std::mutex lock;
@@ -311,22 +329,16 @@ std::string Activity(const Wanted& w, std::string& said) {
     if (w.launcher) {
         details = "In the launcher";
     } else {
-        const int area = AreaOf(w.scenario);
-        if (area >= 0) {
-            details = GameAreaName(area);
-            if (w.metroids_left > 0) state = std::to_string(w.metroids_left) + (w.metroids_left == 1 ? " Metroid left" : " Metroids left");
-            else if (w.metroids_left == 0) state = "No Metroids left";
-        } else if (w.scenario == "s020_credits") {
-            details = "Watching the credits";
-        } else {
-            details = "In the main menu";   // (s000_mainmenu, s010_cockpit: the title menus' scene; before any of them)
-        }
+        details = w.place.name.empty() ? "Starting the game" : w.place.name;   // ("the World 1 map": "World 1 map")
+        if (details.rfind("the ", 0) == 0) details.erase(0, 4);
+        details[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(details[0])));
+        if (w.place.medals > 0) state = std::to_string(w.place.medals) + (w.place.medals == 1 ? " Star Medal" : " Star Medals");
     }
     said = details + (state.empty() ? "" : ", " + state);
     std::string a = "{\"details\":" + Json(details);
     if (!state.empty()) a += ",\"state\":" + Json(state);
     if (!w.launcher && start_time) a += ",\"timestamps\":{\"start\":" + std::to_string(start_time) + "}";
-    a += ",\"assets\":{\"large_image\":\"icon\",\"large_text\":" + Json("3DNewLand " NL_NATIVE_VERSION) + "}";
+    // (no picture of its own: Discord shows the application's icon)
     a += ",\"buttons\":[{\"label\":\"Get 3DNewLand\",\"url\":" + Json("https://github.com/" NL_UPDATE_REPO) + "}";
     if (*NL_DISCORD_INVITE) a += ",{\"label\":\"Join the Discord\",\"url\":" + Json(NL_DISCORD_INVITE) + "}";
     a += "]}";
@@ -461,16 +473,10 @@ void Change(const std::function<void(Wanted&)>& edit) {
 
 } // namespace
 
-extern "C" const char* nl_scenario_area(const char* scenario) {
-    const int area = AreaOf(scenario ? scenario : "");
-    return area < 0 ? nullptr : AreaNames[area];
-}
-
 #if defined(__ANDROID__)
 extern "C" void nl_discord_start(int) {}
 extern "C" void nl_discord_hold(int) {}
-extern "C" void nl_discord_scenario(const char*) {}
-extern "C" void nl_discord_tick(void) {}
+extern "C" void nl_discord_tick(void) { NewPlace(); }
 extern "C" void nl_discord_stop(void) {}
 #else
 
@@ -488,29 +494,13 @@ extern "C" void nl_discord_hold(int held) {
     Change([held](Wanted& w) { w.held = held != 0; });
 }
 
-extern "C" void nl_discord_scenario(const char* path) {
-    const std::string scenario = ScenarioOf(path);
-    if (scenario.empty()) return;
-    Change([&scenario](Wanted& w) {
-        if (w.scenario != scenario) w.metroids_left = -1;   // (read again in the new area)
-        w.scenario = scenario;
-    });
-}
-
 extern "C" void nl_discord_tick(void) {
-    {
-        std::scoped_lock hold{lock};
-        if (!started || wanted.launcher || AreaOf(wanted.scenario) < 0) return;
-    }
-    // the Metroids left, as the touch screen's bar counts them (compositor.cpp): the total less those defeated
-    const float killed = nl_game_item(0x7086BC, "ITEM_METROID_COUNT");
-    const float total = nl_game_item(0x7086C0, "ITEM_METROID_TOTAL_COUNT");
-    const int left = killed >= 0.f && total > 0.f ? std::max(0, static_cast<int>(total - killed)) : -1;
+    Place place = NewPlace();
     std::scoped_lock hold{lock};
-    if (left != wanted.metroids_left) {
-        wanted.metroids_left = left;
-        wake.notify_one();
-    }
+    if (!started || wanted.launcher) return;
+    if (place.name == wanted.place.name && place.medals == wanted.place.medals) return;
+    wanted.place = std::move(place);
+    wake.notify_one();
 }
 
 extern "C" void nl_discord_stop(void) {

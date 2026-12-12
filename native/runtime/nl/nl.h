@@ -54,12 +54,9 @@ const char *nl_settings_file(void);    /* settings.ini */
 /* ---- Discord Rich Presence (discord.cpp; the Game tab's setting). Not in the Android app. ---- */
 void nl_discord_start(int launcher);         /* the connection to the Discord app: the launcher's ("In the launcher") or the game's */
 void nl_discord_hold(int held);              /* the launcher while the game runs: its presence cleared, its connection closed */
-void nl_discord_scenario(const char *path);  /* layered_fs.cpp: a package read whole (packs/maps/<scenario>/<scenario>.pkg: the area) */
 int  nl_credits_showing(void);               /* patches.cpp: the credits are on (their update ran in the last half second) */
-void nl_discord_tick(void);                  /* main.c, every 2 s on the main thread: the Metroids left */
+void nl_discord_tick(void);                  /* main.c, every 2 s on the main thread: the course or world map, the Star Medals (and the log's "[state] place:") */
 void nl_discord_stop(void);                  /* the end: the presence cleared */
-/* The area a map folder is in, as the game's pause map names it ("s050_area5": "Area 4"), NULL for other folders */
-const char *nl_scenario_area(const char *scenario);
 /* Bug reports from the game's menu (launcher.cpp, the REPORT tab): its user folder at the start, each frame's news
    for the menu (overlay_host.cpp), and a report under way stopped when the game closes */
 void nl_report_game_start(const char *user_dir);
@@ -98,6 +95,7 @@ void nl_scene_note(const char *path);          /* a RomFS file the game read who
 int  nl_scene(void);                           /* NL_SCENE_* */
 int  nl_course_shown(void);                    /* the touch screen draws a course's HUD (reliable after a save state) */
 int  nl_scene_name(char *out, int size);       /* the stage's name ("CourseSelectW1"); its length */
+void nl_scene_forget(void);                    /* a save state loaded (state.c): the stage read last is not the one shown */
 /* pica.c: the touch screen's menu (its draws drawn again into the top screen) shows: the pad takes the menus' layout */
 int  nl_overlay_menu_shown(void);
 void nl_overlay_menu_set(int on);              /* pica.c: it was drawn into this frame's top screen */

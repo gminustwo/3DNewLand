@@ -1722,6 +1722,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 original_row();
                 DrawSaveSync(l, label_width);
             }
+#if defined(NL_NATIVE) && !defined(__ANDROID__)
+            // 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp), on and off at once
+            row("Discord Rich Presence");
+            player_changed |= OnOff("##discord", &p.discord_presence);
+            Note("Your Discord profile shows that you're playing, the course or world map you're on and your Star Medals. "
+                 "It needs the Discord app open on this computer.");
+#endif
 
             ImGui::Spacing();
             const ImVec2 button{-FLT_MIN, 0.f};

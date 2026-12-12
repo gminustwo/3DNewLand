@@ -267,6 +267,7 @@ void nl_state_quick_load(void) {
     dsp_state_load(&dsp);
     fs_state_load(&fs);
     nl_cheats_reset();
+    nl_scene_forget();
     dsp_pause(0);
     gsp_release();
     k_state_resume();
