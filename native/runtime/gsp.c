@@ -450,9 +450,14 @@ static uint32_t morton_offset(uint32_t x, uint32_t y, uint32_t width, uint32_t b
 static void memory_fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
     if (!start || end <= start) return;
     int width = (control >> 8) & 3;   /* 0: 16-bit, 1: 24-bit, 2/3: 32-bit */
-    if (width == 0) { for (uint32_t a = start; a + 2 <= end; a += 2) wr16(a, value); }
-    else if (width == 1) { for (uint32_t a = start; a + 3 <= end; a += 3) { wr8(a, value); wr8(a + 1, value >> 8); wr8(a + 2, value >> 16); } }
-    else { uint8_t *p = g_mem + start; for (uint32_t n = (end - start) / 4; n--; p += 4) memcpy(p, &value, 4); }
+    if (width != 1) {   /* 64 bytes at a time, then the rest */
+        uint8_t pat[64]; const uint32_t unit = width ? 4 : 2, w32 = width ? value : (value & 0xffff) | value << 16;
+        for (int i = 0; i < 16; i++) memcpy(pat + 4 * i, &w32, 4);
+        uint8_t *p = g_mem + start; uint32_t n = (end - start) / unit * unit;
+        for (; n >= 64; n -= 64, p += 64) memcpy(p, pat, 64);
+        memcpy(p, pat, n);
+    }
+    else { for (uint32_t a = start; a + 3 <= end; a += 3) { wr8(a, value); wr8(a + 1, value >> 8); wr8(a + 2, value >> 16); } }
 }
 
 static void display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim, uint32_t flags) {
