@@ -1192,21 +1192,38 @@ int pica_top_ui(void) {
 unsigned g_pica_ui_frame;
 static float hud_tr[4]; static unsigned hud_tr_frame = ~0u;   /* the HUD's upper-right group this frame (x0, x1, y0, y1 placed) */
 /* pica.c: the top screen's HUD timer as this frame placed it (clip units: x up the screen, y from the right), 0 when the
-   frame drew none (no HUD shown). Its height is held while it stays within a tenth of the one before (a pulse leaves the
-   touch screen's pieces their size). */
+   frame drew none (no HUD shown): the touch screen's pieces are placed and sized by it. The game zooms the timer by a fifth
+   and blinks it (a clock's time added, 100 seconds left): four frames up about 5% each, a second there, its picture gone for
+   four frames at a time, four down. The pieces keep to the timer at rest all that while, as the 3DS's touch screen does:
+   its height there is the layout's, always the same. Told by the change from the frame before (a tenth or more held back),
+   the zoom's steps were each small enough to follow, and one that ended while the timer was blinked out left the HUD large
+   for the rest of the session (#30). */
+#define HUD_TIMER_H .2423f   /* the timer's height at rest, of the 3DS's own screen (2 high) */
 int pica_top_hud_timer(float box[4]) {
-    static float held_h;
-    if (hud_tr_frame != g_pica_ui_frame || !(hud_tr[1] > hud_tr[0])) return 0;
-    {   /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
-           it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
-           middle of their view (2026-12-06, the user's clip at 2:28) */
-        extern void nl_ui_edges(float *ex, float *ey);
-        float ex = 1.f, ey = 1.f; nl_ui_edges(&ex, &ey);
-        if (hud_tr[1] < .9f * ex || hud_tr[2] > -.9f * ey) return 0;
+    extern void nl_ui_scale(float *sx, float *sy);
+    extern void nl_ui_edges(float *ex, float *ey);
+    static float rest[4], rest_view[4]; static int rest_ok, zoomed; static unsigned seen;   /* at rest; the view it was in */
+    static float other_h; static unsigned other_since;   /* a height that is not the layout's (a game mod's): its rest after 5 s */
+    float view[4] = { 1.f, 1.f, 1.f, 1.f };
+    nl_ui_scale(&view[0], &view[1]); nl_ui_edges(&view[2], &view[3]);
+    if (rest_ok && memcmp(view, rest_view, sizeof view)) rest_ok = 0;
+    /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
+       it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
+       middle of their view (2026-12-06, the user's clip at 2:28) */
+    const int here = hud_tr_frame == g_pica_ui_frame && hud_tr[1] > hud_tr[0] && hud_tr[1] >= .9f * view[2] && hud_tr[2] <= -.9f * view[3];
+    if (!here) {
+        if (!rest_ok || !zoomed || g_pica_ui_frame - seen > 15) { zoomed = 0; return 0; }   /* (blinked out: where it was) */
+    } else {
+        seen = g_pica_ui_frame;
+        const float h = (hud_tr[1] - hud_tr[0]) / view[0];
+        if (fabsf(h - other_h) > .002f) { other_h = h; other_since = g_pica_ui_frame; }
+        zoomed = fabsf(h - HUD_TIMER_H) > .01f && g_pica_ui_frame - other_since < 300;
+        if (!zoomed || !rest_ok) {
+            memcpy(rest, hud_tr, sizeof rest); memcpy(rest_view, view, sizeof rest_view); rest_ok = !zoomed;
+            if (zoomed) rest[0] = rest[1] - HUD_TIMER_H * view[0];   /* (first seen zoomed: a save state's) */
+        }
     }
-    const float h = hud_tr[1] - hud_tr[0];
-    if (!(held_h > 0.f) || fabsf(h - held_h) <= held_h * .1f) held_h = h;
-    box[1] = hud_tr[1]; box[0] = hud_tr[1] - held_h; box[2] = hud_tr[2]; box[3] = hud_tr[3];
+    memcpy(box, rest, sizeof rest);
     return 1;
 }
 typedef struct { float x0, x1, y0, y1; } UiBox;
