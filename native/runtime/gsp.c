@@ -14,6 +14,7 @@
 #include "release.h"
 #include "state.h"
 #include "nl/nl.h"
+#include <math.h>
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
@@ -271,6 +272,23 @@ static void stereo_slider(void) {
 }
 
 /* framebuffer info for one screen: apply the pending entry if the update flag is set */
+/* The top screen's framebuffers by eye, from the game's swaps (FrameBufferInfo: the left one's address, the right one's;
+   three of each, used in turn): which eye a picture sent to one of them is (pica.c pica_top_eye). The newest swap that
+   names an address decides. Written at the VBlank, read by the GX thread. */
+#define EYE_FBS 12
+static uint32_t eye_fb[EYE_FBS];   /* the address, bit 0: the right eye's */
+static void eye_fb_note(uint32_t addr, int right) {
+    static unsigned next;
+    if (addr < 0x00100000u) return;
+    for (int i = 0; i < EYE_FBS; i++)
+        if ((__atomic_load_n(&eye_fb[i], __ATOMIC_RELAXED) & ~1u) == (addr & ~1u)) { __atomic_store_n(&eye_fb[i], (addr & ~1u) | (uint32_t)right, __ATOMIC_RELAXED); return; }
+    __atomic_store_n(&eye_fb[next++ % EYE_FBS], (addr & ~1u) | (uint32_t)right, __ATOMIC_RELAXED);
+}
+int gsp_eye_of(uint32_t addr) {   /* 0 the left eye's, 1 the right one's, -1 never shown yet */
+    for (int i = 0; i < EYE_FBS; i++) { const uint32_t e = __atomic_load_n(&eye_fb[i], __ATOMIC_RELAXED); if (e && (e & ~1u) == (addr & ~1u)) return (int)(e & 1u); }
+    return -1;
+}
+
 static void take_fb_info(int screen) {
     for (int t = 0; t < nthreads; t++) {
         uint32_t base = sh() + 0x200u + 0x80u * (uint32_t)t + (screen ? 0x40u : 0u);
@@ -280,6 +298,11 @@ static void take_fb_info(int screen) {
         screens[screen].addr = rd32(e + 4); screens[screen].stride = rd32(e + 12);
         screens[screen].right = screen ? 0 : right_eye(rd32(e + 8), rd32(e + 16));
         screens[screen].format = rd32(e + 16) & 7; screens[screen].valid = 1;
+        if (!screen) {
+            const uint32_t l = rd32(e + 4), r = right_eye(rd32(e + 8), rd32(e + 16));
+            if (r && r != l) eye_fb_note(r, 1);
+            eye_fb_note(l, 0);
+        }
         wr8(base + 1, 0);
         {   /* PWR_GSP_SCREENLOG=1: each swap (the screen, its framebuffers, the format word) */
             static int sl = -1; if (sl < 0) sl = getenv("PWR_GSP_SCREENLOG") != NULL;
@@ -671,6 +694,19 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         case 0x02: wr[1] = fi_remap_va(wr[1]); wr[3] = fi_remap_va(wr[3]); wr[4] = fi_remap_va(wr[4]); wr[6] = fi_remap_va(wr[6]); break;
         }
         w = wr;
+        /* A run again never writes the game's own memory: only VRAM moves to the shadow copies, and a copy into main
+           memory (A Link Between Worlds' 128x128 RGBA4 texture, made in VRAM and transferred to 0x1402DB50 every frame)
+           was made again by each picture between, over the one the game had made and was drawing from: now and then a
+           picture drew its energy gauge without its frame, a bare bar (2026-12-09). The game's own copy stands.
+           (PWR_FI_WRITE_GAME_MEM=1: written, as before) */
+        static int wgm = -1; if (wgm < 0) wgm = getenv("PWR_FI_WRITE_GAME_MEM") != NULL;
+        const uint32_t op = wr[0] & 0xff;
+        if (!wgm && (((op == 0x00 || op == 0x03 || op == 0x04) && wr[2] < 0x1F000000u) ||
+                     (op == 0x02 && ((wr[1] && wr[1] < 0x1F000000u) || (wr[4] && wr[4] < 0x1F000000u))))) {
+            static unsigned skipped; if (!skipped++) fprintf(stderr, "fi: the pictures between leave the game's memory alone (a GX %02x to %08x not made again)\n", op, op == 0x02 ? wr[1] : wr[2]);
+            irqs[0] = irqs[1] = -1;
+            return;
+        }
     }
     g_gsp_gx_cmds++;
     GXT("start %02x %08x %x\n", w[0] & 0xff, w[1], w[2]);
@@ -720,6 +756,14 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         break;
     case 0x03: {
         { void pica_order_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim); pica_order_transfer(w[1], w[2], w[3], w[4]); }
+        if (!g_fi_replaying && (w[4] >> 16) == 400) {   /* PWR_GX_SLOW_MS=<ms>[@<s>] (a test): each of the top screen's pictures takes that
+                                                            much longer (from that run time on), as on a phone: the game falls behind and leaves
+                                                            its touch screen out of some frames */
+            static double ms = -1, from; static uint64_t t0;
+            if (ms < 0) { const char *e = getenv("PWR_GX_SLOW_MS"), *a = e ? strchr(e, '@') : NULL; ms = e ? atof(e) : 0; from = a ? atof(a + 1) : 0; t0 = gxs_now(); }
+            if (ms > 0 && (double)(gxs_now() - t0) / 1e9 >= from) { const struct timespec ts = { (time_t)(ms / 1e3), (long)(fmod(ms, 1e3) * 1e6) }; nanosleep(&ts, NULL); }
+        }
+        if (!g_fi_replaying) { void pica_top_eye(uint32_t out, uint32_t out_dim); pica_top_eye(w[2], w[4]); }   /* which eye's it is (pica.c) */
         { void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim); pica_overlay_transfer(w[1], w[3], w[4]); }   /* the touch screen's menu on the top screen (pica.c) */
         uint32_t in_end = w[1] + (w[3] & 0xffff) * (w[3] >> 16) * 4, out_end = w[2] + (w[4] & 0xffff) * (w[4] >> 16) * 4;
         pica_vk_gx_reads(w[1], in_end);
@@ -735,9 +779,19 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         extern int video_bottom_shown(void);
         if (!gpu_scan && (w[4] & 0xffff) == 240 && (w[4] >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
         if (!gpu_scan) {
+            extern uint64_t prof_ns(void);
+            static int tl = -1; if (tl < 0) tl = getenv("PWR_GX_XFERLOG") != NULL;   /* PWR_GX_XFERLOG=1 (a test): each distinct transfer made by the CPU, once */
+            const uint64_t x0 = tl ? prof_ns() : 0;
             pica_vk_sync_range(w[1], in_end); pica_vk_sync_range(w[2], out_end);
             display_transfer(w[1], w[2], w[3], w[4], w[5]);
             rt_mem_written(w[2], out_end);
+            if (tl) {
+                static uint32_t seen[32][3]; static int ns; int known = 0;
+                for (int i = 0; i < ns; i++) known |= seen[i][0] == w[1] && seen[i][1] == w[2] && seen[i][2] == w[4];
+                if (!known && ns < 32) { seen[ns][0] = w[1]; seen[ns][1] = w[2]; seen[ns][2] = w[4]; ns++;
+                    fprintf(stderr, "gx: DisplayTransfer by the CPU %08x -> %08x in %ux%u out %ux%u flags %08x: %.2f ms\n", w[1], w[2], w[3] & 0xffff, w[3] >> 16,
+                            w[4] & 0xffff, w[4] >> 16, w[5], (prof_ns() - x0) / 1e6); }
+            }
         }
         irq = GSP_IRQ_PPF;
         break;
@@ -785,7 +839,8 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
     k_ev(0x11, w[0] & 0xff, 0);
     irqs[0] = irq; irqs[1] = irq2;
     if (!g_fi_replaying && (w[0] & 0xff) == 0x03) {
-        fi_note_transfer(w[4]);
+        extern int g_pica_top_eye;
+        fi_note_transfer(w[4], g_pica_top_eye);
         { void pica_eye_transfer(uint32_t out_dim); pica_eye_transfer(w[4]); }   /* the right eye left out (pica.c) */
     }
 }

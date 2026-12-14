@@ -40,6 +40,11 @@ void PlayerSettings::Load(const std::string& path) {
     flag("show_counters", show_counters);
     flag("show_abilities", show_abilities);
     flag("hud_within_16_9", hud_within_16_9);
+    flag("show_hud", show_hud);
+    for (std::size_t i = 0; i < hud_place.size(); i++) {   // (#19: the HUD tab's grid)
+        const int v = static_cast<int>(file.Number("General", HudKeys[i], hud_place[i]));
+        if (v >= Presentation::HudHidden && v < Presentation::HudPlaces) hud_place[i] = v;
+    }
     number("panel_scale", panel_scale);
     flag("fit_pause", fit_pause);
     number("menu_backdrop", menu_backdrop);
@@ -79,6 +84,7 @@ void PlayerSettings::Load(const std::string& path) {
     flag("infinite_energy", infinite_energy);
     flag("stop_timer", stop_timer);
     flag("infinite_lives", infinite_lives);
+    flag("invincible", invincible);
     flag("infinite_missiles", infinite_missiles);
     flag("infinite_aeion", infinite_aeion);
     damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices,
@@ -124,6 +130,8 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("show_counters", show_counters);
     flag("show_abilities", show_abilities);
     flag("hud_within_16_9", hud_within_16_9);
+    flag("show_hud", show_hud);
+    for (std::size_t i = 0; i < hud_place.size(); i++) number(HudKeys[i], hud_place[i]);
     number("panel_scale", panel_scale);
     flag("fit_pause", fit_pause);
     number("menu_backdrop", menu_backdrop);
@@ -154,6 +162,7 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("infinite_energy", infinite_energy);
     flag("stop_timer", stop_timer);
     flag("infinite_lives", infinite_lives);
+    flag("invincible", invincible);
     flag("infinite_missiles", infinite_missiles);
     flag("infinite_aeion", infinite_aeion);
     number("damage_taken", damage_taken);

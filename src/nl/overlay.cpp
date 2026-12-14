@@ -336,6 +336,133 @@ void Note(const char* text) {
     ImGui::PopStyleColor();
 }
 
+/// The HUD tab's grid (#19; from A Link Between Screens, where the user had it made): the view in small, with its corners
+/// and the middles of its top and bottom edges, each holding the HUD's pieces placed there, a button each, and a Hidden
+/// tray under it. A piece is picked up (its button), then put down where it goes (any place; the tray leaves it out);
+/// pieces in one place stack from its edge in HudPiece order. With a pad: the D-pad moves between them, A picks up and
+/// puts down. Returns whether a place changed.
+bool HudGrid(std::array<int, 6>& place) {
+    static constexpr std::array<const char*, 6> names{"Coins", "Stored item", "Time", "Course", "Star Medals", "Lives"};
+    constexpr int pieces = static_cast<int>(names.size());
+    static int moving = -1;      // the piece picked up (-1: none)
+    static int focus_next = -9;  // the button to focus as the grid next draws: a place (0-5), the tray (-1), a piece (10 + i)
+    static int drawn = -1;       // the frame it last drew: a piece still picked up as the tab was left is put back
+    if (drawn != ImGui::GetFrameCount() - 1) moving = -1, focus_next = -9;
+    drawn = ImGui::GetFrameCount();
+    bool changed = false;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float font = ImGui::GetFontSize();
+    const float w = std::min(ImGui::GetContentRegionAvail().x, font * 40.f), h = std::round(w * 9.f / 16.f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const auto accent = [](float alpha) {
+        ImVec4 c = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
+        c.w = alpha;
+        return ImGui::GetColorU32(c);
+    };
+    const ImU32 lit_line = ImGui::GetColorU32(ImGuiCol_Text);
+    // the view: a dark field in a frame, "The view" faint in its middle
+    draw->AddRectFilled(at, {at.x + w, at.y + h}, ImGui::GetColorU32(ImGuiCol_FrameBg), 6.f);
+    draw->AddRect(at, {at.x + w, at.y + h}, accent(.6f), 6.f, 0, 2.f);
+    {
+        const char* text = moving >= 0 ? "Where does it go?" : "The view";
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        draw->AddText({at.x + (w - size.x) * .5f, at.y + (h - size.y) * .5f},
+                      ImGui::GetColorU32(moving >= 0 ? ImGuiCol_Text : ImGuiCol_TextDisabled), text);
+    }
+    const float pad = std::round(font * .45f), cw = (w - pad * 4.f) / 3.f, ch = std::round(h * .42f);
+    const float gap = std::round(font * .2f), chip_h = std::min(ImGui::GetFrameHeight(), (ch - 7.f * gap) / 6.f);
+    const auto cell = [&](int c) {
+        const ImVec2 a{at.x + pad + static_cast<float>(c % 3) * (cw + pad), c < 3 ? at.y + pad : at.y + h - pad - ch};
+        return ImRect(a, {a.x + cw, a.y + ch});
+    };
+    // a piece's button (or, while one is picked up, its label in a frame) in its place, the stack's next slot
+    const auto chip = [&](int piece, ImVec2 pos, float width, bool button) {
+        const ImVec2 size{width, chip_h};
+        if (button) {
+            ImGui::SetCursorScreenPos(pos);
+            ImGui::PushID(100 + piece);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x * .5f, 0.f});
+            const bool hit = ImGui::Button(names[static_cast<std::size_t>(piece)], size);
+            ImGui::PopStyleVar();
+            // (the focus moved on to the button that now does what comes next: FocusItem, the one just drawn;
+            // SetKeyboardFocusHere tabs to the next tab stop, which a place, an InvisibleButton, is not)
+            if (focus_next == 10 + piece) { ImGui::FocusItem(); focus_next = -9; }
+            if (hit) {
+                moving = piece;
+                focus_next = place[static_cast<std::size_t>(piece)];
+            }
+            ImGui::PopID();
+            return;
+        }
+        draw->AddRectFilled(pos, {pos.x + size.x, pos.y + size.y}, ImGui::GetColorU32(piece == moving ? ImGuiCol_ButtonActive : ImGuiCol_Button), 2.f);
+        const char* text = names[static_cast<std::size_t>(piece)];
+        const ImVec2 ts = ImGui::CalcTextSize(text);
+        ImGui::PushClipRect(pos, {pos.x + size.x, pos.y + size.y}, true);
+        draw->AddText({pos.x + std::max(4.f, (size.x - ts.x) * .5f), pos.y + (size.y - ts.y) * .5f}, ImGui::GetColorU32(ImGuiCol_Text), text);
+        ImGui::PopClipRect();
+    };
+    // a place (or the tray, -1) while a piece is picked up: a button that puts it there
+    const auto target = [&](int to, const ImRect& r) {
+        ImGui::SetCursorScreenPos(r.Min);
+        ImGui::PushID(200 + to);
+        const bool hit = ImGui::InvisibleButton("place", r.GetSize(), ImGuiButtonFlags_EnableNav);
+        if (focus_next == to) { ImGui::FocusItem(); focus_next = -9; }
+        if (hit) {
+            changed |= place[static_cast<std::size_t>(moving)] != to;
+            place[static_cast<std::size_t>(moving)] = to;
+            focus_next = 10 + moving;
+            moving = -1;
+        }
+        const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        ImGui::PopID();
+        draw->AddRectFilled(r.Min, r.Max, accent(lit ? .30f : .08f), 4.f);
+        draw->AddRect(r.Min, r.Max, lit ? lit_line : accent(.6f), 4.f, 0, lit ? 3.f : 1.5f);
+    };
+    for (int c = 0; c < 6; c++) {
+        const ImRect r = cell(c);
+        const bool picked = moving >= 0;
+        if (picked) target(c, r);
+        else draw->AddRect(r.Min, r.Max, accent(.22f), 4.f, 0, 1.f);
+        // its pieces, stacked from the view's edge (the top's down, the bottom's up)
+        int k = 0;
+        for (int i = 0; i < pieces; i++) {
+            if (place[static_cast<std::size_t>(i)] != c) continue;
+            const float y = c < 3 ? r.Min.y + gap + static_cast<float>(k) * (chip_h + gap)
+                                  : r.Max.y - gap - chip_h - static_cast<float>(k) * (chip_h + gap);
+            chip(i, {r.Min.x + gap, y}, cw - 2.f * gap, !picked && moving < 0);
+            k++;
+        }
+    }
+    // the tray: the pieces left out
+    const float tray_y = at.y + h + pad, tray_h = std::max(chip_h, font) + 2.f * gap;
+    const ImRect tray({at.x, tray_y}, {at.x + w, tray_y + tray_h});
+    {
+        const char* label = "Hidden:";
+        const ImVec2 ls = ImGui::CalcTextSize(label);
+        draw->AddText({tray.Min.x + pad, tray.Min.y + (tray_h - ls.y) * .5f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
+        float x = tray.Min.x + pad * 2.f + ls.x;
+        const float tw = (tray.Max.x - x - gap * static_cast<float>(pieces + 1)) / static_cast<float>(pieces);
+        const bool picked = moving >= 0;
+        if (picked) target(-1, {{x, tray.Min.y}, tray.Max});
+        else draw->AddRect({x, tray.Min.y}, tray.Max, accent(.22f), 4.f, 0, 1.f);
+        bool any = false;
+        for (int i = 0; i < pieces; i++) {
+            if (place[static_cast<std::size_t>(i)] != -1) continue;
+            chip(i, {x + gap, tray.Min.y + gap}, tw, !picked && moving < 0);
+            x += tw + gap;
+            any = true;
+        }
+        if (!any && moving < 0) {
+            const char* none = "(none)";
+            draw->AddText({x + gap * 2.f, tray.Min.y + (tray_h - ImGui::CalcTextSize(none).y) * .5f},
+                          ImGui::GetColorU32(ImGuiCol_TextDisabled), none);
+        }
+    }
+    ImGui::SetCursorScreenPos({at.x, tray.Max.y + ImGui::GetStyle().ItemSpacing.y});
+    ImGui::Dummy({w, 0.f});
+    return changed;
+}
+
 /// The height Note(text) takes, spacing included.
 float NoteHeight(const char* text) {
     return ImGui::CalcTextSize(text, nullptr, false, ImGui::GetContentRegionAvail().x).y +
@@ -418,6 +545,11 @@ void PlayerSettings::Load(const QString& path) {
     show_counters = file.value(QStringLiteral("show_counters"), show_counters).toBool();
     show_abilities = file.value(QStringLiteral("show_abilities"), show_abilities).toBool();
     hud_within_16_9 = file.value(QStringLiteral("hud_within_16_9"), hud_within_16_9).toBool();
+    show_hud = file.value(QStringLiteral("show_hud"), show_hud).toBool();
+    for (std::size_t i = 0; i < hud_place.size(); i++) {
+        const int v = file.value(QString::fromLatin1(HudKeys[i]), hud_place[i]).toInt();
+        if (v >= Presentation::HudHidden && v < Presentation::HudPlaces) hud_place[i] = v;
+    }
     panel_scale = file.value(QStringLiteral("panel_scale"), panel_scale).toFloat();
     fit_pause = file.value(QStringLiteral("fit_pause"), fit_pause).toBool();
     menu_backdrop = file.value(QStringLiteral("menu_backdrop"), menu_backdrop).toFloat();
@@ -454,6 +586,7 @@ void PlayerSettings::Load(const QString& path) {
     infinite_energy = file.value(QStringLiteral("infinite_energy"), infinite_energy).toBool();
     stop_timer = file.value(QStringLiteral("stop_timer"), stop_timer).toBool();
     infinite_lives = file.value(QStringLiteral("infinite_lives"), infinite_lives).toBool();
+    invincible = file.value(QStringLiteral("invincible"), invincible).toBool();
     infinite_missiles = file.value(QStringLiteral("infinite_missiles"), infinite_missiles).toBool();
     infinite_aeion = file.value(QStringLiteral("infinite_aeion"), infinite_aeion).toBool();
 }
@@ -472,6 +605,8 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("show_counters"), show_counters);
     file.setValue(QStringLiteral("show_abilities"), show_abilities);
     file.setValue(QStringLiteral("hud_within_16_9"), hud_within_16_9);
+    file.setValue(QStringLiteral("show_hud"), show_hud);
+    for (std::size_t i = 0; i < hud_place.size(); i++) file.setValue(QString::fromLatin1(HudKeys[i]), hud_place[i]);
     file.setValue(QStringLiteral("panel_scale"), panel_scale);
     file.setValue(QStringLiteral("fit_pause"), fit_pause);
     file.setValue(QStringLiteral("menu_backdrop"), menu_backdrop);
@@ -502,6 +637,7 @@ void PlayerSettings::Save(const QString& path) const {
     file.setValue(QStringLiteral("infinite_energy"), infinite_energy);
     file.setValue(QStringLiteral("stop_timer"), stop_timer);
     file.setValue(QStringLiteral("infinite_lives"), infinite_lives);
+    file.setValue(QStringLiteral("invincible"), invincible);
     file.setValue(QStringLiteral("infinite_missiles"), infinite_missiles);
     file.setValue(QStringLiteral("infinite_aeion"), infinite_aeion);
 }
@@ -539,6 +675,8 @@ void PlayerSettings::Publish() const {
     P::show_counters = s.show_counters;
     P::show_abilities = s.show_abilities;
     P::hud_within_16_9 = s.hud_within_16_9;
+    P::show_hud = s.show_hud;
+    for (std::size_t i = 0; i < s.hud_place.size(); i++) P::hud_place[i] = s.hud_place[i];
     P::panel_scale = s.panel_scale;
     P::fit_pause = s.fit_pause;
     P::menu_backdrop = s.menu_backdrop;
@@ -567,7 +705,8 @@ void PlayerSettings::Publish() const {
                       (s.infinite_missiles ? Cheats::InfiniteMissiles : 0u) |
                       (s.infinite_aeion ? Cheats::InfiniteAeion : 0u) |
                       (s.stop_timer ? Cheats::StopTimer : 0u) |
-                      (s.infinite_lives ? Cheats::InfiniteLives : 0u);
+                      (s.infinite_lives ? Cheats::InfiniteLives : 0u) |
+                      (s.invincible ? Cheats::Invincible : 0u);
     Cheats::damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices, s.damage_taken);
     Cheats::damage_dealt = Cheats::DamageChoice(Cheats::DamageDealtChoices, s.damage_dealt);
 }
@@ -2148,10 +2287,25 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             original_note("The HUD and the menus are the game's own, on the touch screen: these rows are for the single "
                           "screen, and wait until it's off.");
             ImGui::BeginDisabled(original);
+            // (#19) each piece of a course's HUD hidden or moved, as A Link Between Screens' HUD tab: all of them here
+            row("Show the HUD");
+            player_changed |= OnOff("##showhud", &p.show_hud);
+            if (!original) default_focus();
+            Note("The coins, the stored item, the time, the course's number, the Star Medals and the lives in a course. Off: "
+                 "the picture alone. The world map and the menus keep theirs.");
+            ImGui::BeginDisabled(!p.show_hud);
+            Section("WHERE THE HUD GOES");
+            player_changed |= HudGrid(p.hud_place);
+            Note("Pick a piece, then the place it goes; Hidden leaves it out. Pieces in one place stack from the edge. The "
+                 "stored item still drops with its button while it's hidden, and the time still runs.");
+            if (ImGui::Button("Default places##hudplaces")) {
+                p.hud_place = PlayerSettings{}.hud_place;
+                player_changed = true;
+            }
+            ImGui::EndDisabled();
             if (e.ultrawide_option) {
                 row("HUD within 16:9");
                 player_changed |= OnOff("##hud169", &p.hud_within_16_9);
-                if (!original) default_focus();
                 Note("In a view wider than 16:9 (21:9, 32:9), the coins, the time and the rest of the game's HUD keep to "
                      "the edges of its middle 16:9 instead of the window's. Off by default.");
             }
@@ -2205,9 +2359,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("Cheats", 6)) {
+            row("Invincible");
+            player_changed |= OnOff("##invincible", &p.invincible);
+            default_focus();
+            Note("Enemies, spikes and other hits don't hurt Mario: he keeps his suit and his life. Falling into a pit, "
+                 "lava or poison still costs a life (Infinite lives keeps the count).");
             row("Infinite lives");
             player_changed |= OnOff("##lives", &p.infinite_lives);
-            default_focus();
             Note("Mario loses no life when he falls, is hit or runs out of time: the count stays where it is.");
             row("Stop the timer");
             player_changed |= OnOff("##stoptimer", &p.stop_timer);

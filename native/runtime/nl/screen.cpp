@@ -259,6 +259,23 @@ extern "C" void nl_ui_edges(float* ex, float* ey) {
     if (P::hud_within_16_9.load(std::memory_order_relaxed) && aspect > P::WideAspect) *ey = P::WideAspect / aspect;
 }
 
+// The HUD tab's places (#19): where a piece of a course's HUD goes (P::HudPiece; a P::HudPlace, -1 left out) and how many
+// pieces are in the same place nearer its edge (pica.c hud_replay: the touch screen's; pica_sw.c: the coins and the time).
+extern "C" int nl_hud_place(int piece, int* stack) {
+    *stack = 0;
+    if (piece < 0 || piece >= P::HudPieces || !P::show_hud.load(std::memory_order_relaxed)) return P::HudHidden;
+    const int place = P::hud_place[piece].load(std::memory_order_relaxed);
+    if (place < 0 || place >= P::HudPlaces) return P::HudHidden;
+    for (int i = 0; i < piece; i++) *stack += P::hud_place[i].load(std::memory_order_relaxed) == place;
+    return place;
+}
+// Whether the top screen shows a course now (paused or not, its HUD not shown yet or no more): where the coins and the time
+// are the HUD's pieces. A world map's corners hold other things.
+extern "C" int nl_hud_in_course(void) {
+    if (P::original.load(std::memory_order_relaxed)) return 0;
+    return nl_course_shown() || (scene_kind.load(std::memory_order_relaxed) == NL_SCENE_COURSE && !MapFrame());
+}
+
 // pica.c: the touch screen's frame, told by its textures' keys (kept for nl_overlay_wanted; nl_overlay_textures)
 namespace { std::mutex keys_lock; uint32_t frame_keys[64]; int frame_key_count; }
 extern "C" void nl_overlay_textures(const uint32_t* keys, int count) {
@@ -781,6 +798,11 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
 //   +0x3e (16 bits; 0x138c7c adds). On its entry the record gets a life more, which the decrement then takes back. The
 //   record: the game's root (*0x28e68c's word, then +0x14, +0x1c, +0x90: 0x28e680, 0x28e670), +0x1b0, +0x20 (0x2913c4):
 //   P, and P+4's records, 96 bytes each, the one P+8 names (0x25bb48).
+// - Invincible (Cheats::Invincible, #28): each frame 0x18fa50 looks whether Mario is to be hurt: two flags in the words at
+//   *(r0+4), bit 0 of the first or bit 4 of the second, set by what touched him that frame (an enemy, spikes) and cleared
+//   by the game each frame. On its entry both are cleared: no hurt begins, no suit is lost, small Mario does not die of
+//   one. A fall, lava and poison are not its doing: they still take a life (tried: a Goomba, S8-1's spiked blocks, a
+//   pit, W1-Castle's lava).
 namespace {
 uint32_t Deref(uint32_t a) { return a >= 0x00100000u && a < 0x20000000u ? rd32(a) : 0; }
 uint32_t PlayerRecord() {
@@ -827,6 +849,28 @@ extern "C" void nl_sm3dl_cheats_install(void) {
             }
             if (static_cast<int32_t>(rd32(timer)) < static_cast<int32_t>(full)) wr32(timer, full);
         });
+    }
+    {   // push {r4, lr}; mov r4, r0; ...; ldr r0, [r4, #4]; mov r1, #0 (the first flag); ...; mov r1, #4 (the second)
+        constexpr uint32_t Hurt = 0x18fa50;
+        if (rd32(Hurt) != 0xE92D4010u || rd32(Hurt + 4) != 0xE1A04000u || rd32(Hurt + 0x18) != 0xE5940004u ||
+            rd32(Hurt + 0x1C) != 0xE3A01000u || rd32(Hurt + 0x30) != 0xE3A01004u) {
+            std::fprintf(stderr, "[cheats] the damage code is not where it was expected: Invincible is off\n");
+        } else {
+            rt_add_call_hook(Hurt, [](CPU* c) {
+                if (!(NL::Cheats::enabled.load(std::memory_order_relaxed) & NL::Cheats::Invincible)) return;
+                const uint32_t flags = Deref(c->r[0] + 4);
+                if (!flags) return;
+                const uint32_t first = rd32(flags), second = rd32(flags + 4);
+                if (!((first & 1u) | (second & 0x10u))) return;
+                wr32(flags, first & ~1u);
+                wr32(flags + 4, second & ~0x10u);
+                static int told;
+                if (told < 5) {
+                    told++;
+                    std::fprintf(stderr, "[cheats] a hit kept from Mario (%s)\n", (first & 1u) ? "touched" : "the second flag");
+                }
+            });
+        }
     }
     // push {r4, lr}; ...; ldrsh r1, [r0, #0x3e]; the root's code: ldr r0, [pc, #4]; ldr r0, [r0]; ldr r0, [r0, #0x14]
     if (rd32(TakeLife) != 0xE92D4010u || rd32(TakeLife + 0x14) != 0xE1D013FEu || rd32(0x28e680) != 0xE59F0004u ||

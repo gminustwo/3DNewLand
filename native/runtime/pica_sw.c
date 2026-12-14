@@ -1192,22 +1192,93 @@ int pica_top_ui(void) {
 unsigned g_pica_ui_frame;
 static float hud_tr[4]; static unsigned hud_tr_frame = ~0u;   /* the HUD's upper-right group this frame (x0, x1, y0, y1 placed) */
 /* pica.c: the top screen's HUD timer as this frame placed it (clip units: x up the screen, y from the right), 0 when the
-   frame drew none (no HUD shown). Its height is held while it stays within a tenth of the one before (a pulse leaves the
-   touch screen's pieces their size). */
+   frame drew none (no HUD shown): the touch screen's pieces are placed and sized by it. The game zooms the timer by a fifth
+   and blinks it (a clock's time added, 100 seconds left): four frames up about 5% each, a second there, its picture gone for
+   four frames at a time, four down. The pieces keep to the timer at rest all that while, as the 3DS's touch screen does:
+   its height there is the layout's, always the same. Told by the change from the frame before (a tenth or more held back),
+   the zoom's steps were each small enough to follow, and one that ended while the timer was blinked out left the HUD large
+   for the rest of the session (#30). */
+#define HUD_TIMER_H .2423f   /* the timer's height at rest, of the 3DS's own screen (2 high) */
 int pica_top_hud_timer(float box[4]) {
-    static float held_h;
-    if (hud_tr_frame != g_pica_ui_frame || !(hud_tr[1] > hud_tr[0])) return 0;
-    {   /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
-           it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
-           middle of their view (2026-12-06, the user's clip at 2:28) */
-        extern void nl_ui_edges(float *ex, float *ey);
-        float ex = 1.f, ey = 1.f; nl_ui_edges(&ex, &ey);
-        if (hud_tr[1] < .9f * ex || hud_tr[2] > -.9f * ey) return 0;
+    extern void nl_ui_scale(float *sx, float *sy);
+    extern void nl_ui_edges(float *ex, float *ey);
+    static float rest[4], rest_view[4]; static int rest_ok, zoomed; static unsigned seen;   /* at rest; the view it was in */
+    static float other_h; static unsigned other_since;   /* a height that is not the layout's (a game mod's): its rest after 5 s */
+    float view[4] = { 1.f, 1.f, 1.f, 1.f };
+    nl_ui_scale(&view[0], &view[1]); nl_ui_edges(&view[2], &view[3]);
+    if (rest_ok && memcmp(view, rest_view, sizeof view)) rest_ok = 0;
+    /* the timer rests in the HUD's upper right corner (x 0.98 and y -0.99 of its edges); anything else up there is not
+       it: the binoculars' "Goal" sign, with the timer gone, had the touch screen's HUD placed by it, across the
+       middle of their view (2026-12-06, the user's clip at 2:28) */
+    const int here = hud_tr_frame == g_pica_ui_frame && hud_tr[1] > hud_tr[0] && hud_tr[1] >= .9f * view[2] && hud_tr[2] <= -.9f * view[3];
+    if (!here) {
+        if (!rest_ok || !zoomed || g_pica_ui_frame - seen > 15) { zoomed = 0; return 0; }   /* (blinked out: where it was) */
+    } else {
+        seen = g_pica_ui_frame;
+        const float h = (hud_tr[1] - hud_tr[0]) / view[0];
+        if (fabsf(h - other_h) > .002f) { other_h = h; other_since = g_pica_ui_frame; }
+        zoomed = fabsf(h - HUD_TIMER_H) > .01f && g_pica_ui_frame - other_since < 300;
+        if (!zoomed || !rest_ok) {
+            memcpy(rest, hud_tr, sizeof rest); memcpy(rest_view, view, sizeof rest_view); rest_ok = !zoomed;
+            if (zoomed) rest[0] = rest[1] - HUD_TIMER_H * view[0];   /* (first seen zoomed: a save state's) */
+        }
     }
-    const float h = hud_tr[1] - hud_tr[0];
-    if (!(held_h > 0.f) || fabsf(h - held_h) <= held_h * .1f) held_h = h;
-    box[1] = hud_tr[1]; box[0] = hud_tr[1] - held_h; box[2] = hud_tr[2]; box[3] = hud_tr[3];
+    memcpy(box, rest, sizeof rest);
     return 1;
+}
+/* Where a piece of the HUD goes (the HUD tab, #19): its box's lower right corner (clip units: x up the screen, y from the
+   right) in that place (presentation.h HudPlace: the top's left, middle and right, then the bottom's), stack pieces from
+   the edge; top and side: how far the HUD's pieces reach up and to the sides. */
+void pica_hud_spot(int place, int stack, float top, float side, float w, float h, float *x0, float *y0) {
+    const float step = (h + .012f) * (float)stack;
+    *x0 = place < 3 ? top - h - step : step - top;
+    *y0 = place % 3 == 0 ? side - w : place % 3 == 1 ? -w * .5f : -side;
+}
+/* The top screen's own pieces of a course's HUD, the coins (upper left) and the time (upper right), moved or left out as
+   the HUD tab says. 1: the draw is left out; else its offset is added to. Both are as tall and reach as far up (the 3DS's
+   clip units: HUD_TIMER_H, .9836); the time slides there from the middle of the screen as a course starts, and goes to
+   its own place on the way. Told by the corner they are in; once a piece has come to rest in it, only what is within its
+   own box there is it: the "10" of a clock drifts through the time's corner (S8-1), and the two were moved as one. */
+typedef struct { float x0, x1, y0, y1; unsigned frame; } HudCorner;
+static HudCorner hud_now[2], hud_last[2];
+static int hud_piece_move(float x0, float x1, float y0, float y1, float cx, float cy, float sx, float sy, float ex, float ey, float *mox, float *moy) {
+    extern int nl_hud_in_course(void), nl_hud_place(int piece, int *stack);
+    extern int g_fi_replaying;
+    if (!(cx > 1.f / 3) || !(fabsf(cy) > 1.f / 3)) return 0;
+    const int time = cy < 0.f;
+    static unsigned asked = ~0u; static int course;
+    if (asked != g_pica_ui_frame) { asked = g_pica_ui_frame; course = nl_hud_in_course(); }
+    if (!course) return 0;
+    HudCorner *n = &hud_now[time], *l = &hud_last[time];
+    static int rests[2];   /* it has come to rest there (until it is gone for a second: blinked, it is not) */
+    if (!g_fi_replaying && n->frame != g_pica_ui_frame) {
+        if (n->x1 > n->x0) *l = *n;   /* (its box in the last frame that had it) */
+        if (g_pica_ui_frame - l->frame > 30) rests[time] = 0;
+        else if (fabsf(l->x1 - l->x0 - HUD_TIMER_H) < .01f && l->x1 > .94f) rests[time] = 1;
+        *n = (HudCorner){ 1e9f, -1e9f, 1e9f, -1e9f, g_pica_ui_frame };
+    }
+    if (rests[time] && (x0 < .66f || (time ? y1 > -.44f : y0 < .5f))) return 0;   /* (zoomed, the time is .69 up, -.50 across) */
+    const int known = l->x1 > l->x0 && g_pica_ui_frame - l->frame <= (rests[time] ? 30u : 2u);
+    const float mid = known ? (l->x0 + l->x1) * .5f : (x0 + x1) * .5f, out = known ? fabsf(l->y0 + l->y1) * .5f : fabsf(cy);
+    float there = fminf((mid - 1.f / 3) / (.80f - 1.f / 3), (out - 1.f / 3) / (.70f - 1.f / 3));   /* 1 in its corner */
+    there = rests[time] || (!known && x1 > .9f) ? 1.f : there < 0.f ? 0.f : there > 1.f ? 1.f : there;
+    if (!g_fi_replaying) { if (x0 < n->x0) n->x0 = x0; if (x1 > n->x1) n->x1 = x1; if (y0 < n->y0) n->y0 = y0; if (y1 > n->y1) n->y1 = y1; }
+    int stack; const int place = nl_hud_place(time ? 2 : 0, &stack);
+    if (place == (time ? 2 : 0) && !stack) return 0;   /* where the game has it */
+    if (place < 0) return there > .3f;
+    const float h = HUD_TIMER_H * sx, top = .9836f * sx + ex - sx, side = .9863f * sy + ey - sy;
+    const float own_w = known ? l->y1 - l->y0 : .392f, w = (time ? .411f : own_w < .345f ? .302f : .392f) * sy;   /* (the coins: one digit or two) */
+    const float at_y = time ? -side : .972f * sy + ey - sy - w;   /* its lower right corner where the game has it */
+    float tx, ty; pica_hud_spot(place, stack, top, side, w, h, &tx, &ty);
+    if (time && known && there == 1.f) {   /* zoomed (pica_top_hud_timer), it grows down and to the left: from its place's own edges */
+        const float z = (l->x1 - l->x0) / HUD_TIMER_H;
+        if (z > 1.01f && z < 1.3f) {
+            if (place >= 3) tx += h * (z - 1.f);
+            if (place % 3 == 0) ty -= w * (z - 1.f); else if (place % 3 == 1) ty -= w * (z - 1.f) * .5f;
+        }
+    }
+    *mox += (tx - (top - h)) * there; *moy += (ty - at_y) * there;
+    return 0;
 }
 typedef struct { float x0, x1, y0, y1; } UiBox;
 #define UI_BOXES 256
@@ -1515,6 +1586,7 @@ int pica_top_ui_scale(const Vtx *shaded, const uint32_t *slots, uint32_t count, 
             if (py0 < hud_tr[2]) hud_tr[2] = py0; if (py1 > hud_tr[3]) hud_tr[3] = py1;
         }
     }
+    if (hud_piece_move(x0, x1, y0, y1, cx, cy, sx, sy, ex, ey, mox, moy)) return 3;   /* (measured first: the rest of the HUD goes by it) */
     if (told) { extern uint32_t g_pica_list_va; extern uint64_t pica_vsgen_key(void); extern uint32_t pica_tex_key(void);
                 fprintf(stderr, "uidbg: box x %.3f..%.3f y %.3f..%.3f w %.1f..%.1f scale %.3f %.3f edges %.3f %.3f -> off %.3f %.3f (%u vertices, tex %08x key %08x dim %08x fmt %u, frame %u, list %08x, shader %016llx, blend %08x, world aspect %.3f)\n",
                         x0, x1, y0, y1, w0, w1, sx, sy, ex, ey, *mox, *moy, count, R(0x085) << 3, pica_tex_key(), R(0x082), R(0x08E) & 15, g_pica_ui_frame, g_pica_list_va, (unsigned long long)pica_vsgen_key(), R(0x101), pica_world_aspect());

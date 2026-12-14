@@ -26,6 +26,9 @@ struct ImGuiContext;
 
 namespace NL {
 
+/// settings.ini's names for the HUD's pieces (PlayerSettings::hud_place)
+inline constexpr std::array<const char*, 6> HudKeys{"hud_coins", "hud_item", "hud_time", "hud_course", "hud_medals", "hud_lives"};
+
 /// Options of the single-screen presentation, saved in user/nl/settings.ini.
 struct PlayerSettings {
     bool widescreen = true;
@@ -43,6 +46,10 @@ struct PlayerSettings {
     bool show_counters = true;
     bool show_abilities = true;
     bool hud_within_16_9 = false; ///< Ultrawide: the HUD at the corners of the view's middle 16:9
+    bool show_hud = true; ///< 3DNewLand: a course's HUD (#19); off: all of it left out
+    /// 3DNewLand: where a course's HUD pieces go (the HUD tab's grid): HudPiece order (the coins, the stored item, the time,
+    /// the course, the Star Medals, the lives), a HudPlace each (-1 hidden); the game's own places by default
+    std::array<int, 6> hud_place{0, 1, 2, 3, 4, 5};
     float panel_scale = 1.f;
     bool fit_pause = true;  ///< The pause screen laid out over the whole window, its pieces keeping their shape
     float menu_backdrop = .5f; ///< How dark the game behind the touch-screen menus is (nl_overlay_place)
@@ -78,6 +85,7 @@ struct PlayerSettings {
     bool infinite_aeion = false;
     bool stop_timer = false;   ///< 3DNewLand: a course's timer stands still (Cheats::StopTimer)
     bool infinite_lives = false;   ///< 3DNewLand: no life is lost (Cheats::InfiniteLives)
+    bool invincible = false;   ///< 3DNewLand: Mario is not hurt (Cheats::Invincible; #28)
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
     int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
