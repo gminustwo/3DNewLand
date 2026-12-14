@@ -771,8 +771,12 @@ static int hud_replay(void) {
             if (!(s[1] > s[0]) || !(s[3] > s[2]) || !(h > 0.f)) continue;
             const float sx = h / (s[1] - s[0]), sy = sx * uy / ux;
             const float wy = (s[3] - s[2]) * 160.f * sy / 200.f;   /* its width in the top screen's clip units */
-            const float dx0 = g == HUD_RING ? tb[1] - h : -tb[1];
-            const float dy0 = g == HUD_NAME ? -tb[2] - wy : g == HUD_LIVES ? tb[2] : -wy * .5f;
+            static const int piece[HUD_GROUPS] = { 1, 3, 4, 5 };   /* (presentation.h HudPiece: the item, the course, the medals, the lives) */
+            extern int nl_hud_place(int piece, int *stack);
+            extern void pica_hud_spot(int place, int stack, float top, float side, float w, float h, float *x0, float *y0);
+            int stack; const int place = nl_hud_place(piece[g], &stack);
+            if (place < 0) continue;   /* hidden (the HUD tab, #19) */
+            float dx0, dy0; pica_hud_spot(place, stack, tb[1], -tb[2], wy, h, &dx0, &dy0);
             hud_place[g][0] = sx; hud_place[g][1] = sy;
             hud_place[g][2] = (dx0 + 1.f) * 120.f - (s[0] + 1.f) * 120.f * sx;
             hud_place[g][3] = (dy0 + 1.f) * 200.f - (s[2] + 1.f) * 160.f * sy;

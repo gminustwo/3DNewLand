@@ -140,10 +140,13 @@ The settings menu (F1, Back + Start) has these tabs:
   frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for slower
   computers, power-saving waits, drawing only the 3DS's view, the texture packs' size and the
   graphics API (Vulkan or OpenGL).
-- **HUD**: the HUD within the middle 16:9 on ultrawide screens; the size of the touch-screen
-  menus drawn over the game and how much the game behind them is darkened. In a course, the
-  touch screen's HUD is drawn on the top screen too, by the game itself: the stocked item's
-  ring at the top, the course's number, the medals and the lives along the bottom.
+- **HUD**: the HUD in courses shown or hidden; where its pieces go, on a small picture of the
+  view: the coins, the stored item, the time, the course's number, the Star Medals and the lives,
+  each in a corner, in the middle of the top or bottom edge, or hidden (pieces in one place stack
+  from the edge); the HUD within the middle 16:9 on ultrawide screens; the size of the
+  touch-screen menus drawn over the game and how much the game behind them is darkened. The
+  item, the course, the medals and the lives are the touch screen's, drawn on the one screen by
+  the game itself.
 - **CHEATS**: Invincible (enemies and spikes don't hurt Mario; a pit, lava or poison still costs
   a life), Infinite lives (no life is lost) and Stop the timer (a course's timer stays at its
   full time and never runs down).

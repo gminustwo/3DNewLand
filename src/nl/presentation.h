@@ -90,6 +90,14 @@ inline std::atomic<bool> show_counters{true};
 inline std::atomic<bool> show_abilities{true};
 /// On a view wider than 16:9 (ultrawide), the HUD's corners are those of its middle 16:9.
 inline std::atomic<bool> hud_within_16_9{false};
+/// 3DNewLand (#19): a course's HUD shown, and where each of its pieces goes (the HUD tab's grid): HudPiece order, a
+/// HudPlace each, six places of the view or left out. Pieces in one place stack from its edge in HudPiece order. The coins
+/// and the time are the top screen's own (pica_sw.c), the rest the touch screen's (pica.c hud_replay).
+inline std::atomic<bool> show_hud{true};
+enum HudPiece : int { HudCoins, HudItem, HudTime, HudCourse, HudMedals, HudLives, HudPieces };
+enum HudPlace : int { HudHidden = -1, HudTopLeft, HudTopMiddle, HudTopRight, HudBottomLeft, HudBottomMiddle, HudBottomRight,
+                      HudPlaces };
+inline std::atomic<int> hud_place[HudPieces] = {HudTopLeft, HudTopMiddle, HudTopRight, HudBottomLeft, HudBottomMiddle, HudBottomRight};
 
 /// Height of the bottom-screen panel (pause menu, file select...) relative to the game view.
 inline std::atomic<float> panel_scale{1.f};

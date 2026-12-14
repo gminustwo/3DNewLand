@@ -259,6 +259,23 @@ extern "C" void nl_ui_edges(float* ex, float* ey) {
     if (P::hud_within_16_9.load(std::memory_order_relaxed) && aspect > P::WideAspect) *ey = P::WideAspect / aspect;
 }
 
+// The HUD tab's places (#19): where a piece of a course's HUD goes (P::HudPiece; a P::HudPlace, -1 left out) and how many
+// pieces are in the same place nearer its edge (pica.c hud_replay: the touch screen's; pica_sw.c: the coins and the time).
+extern "C" int nl_hud_place(int piece, int* stack) {
+    *stack = 0;
+    if (piece < 0 || piece >= P::HudPieces || !P::show_hud.load(std::memory_order_relaxed)) return P::HudHidden;
+    const int place = P::hud_place[piece].load(std::memory_order_relaxed);
+    if (place < 0 || place >= P::HudPlaces) return P::HudHidden;
+    for (int i = 0; i < piece; i++) *stack += P::hud_place[i].load(std::memory_order_relaxed) == place;
+    return place;
+}
+// Whether the top screen shows a course now (paused or not, its HUD not shown yet or no more): where the coins and the time
+// are the HUD's pieces. A world map's corners hold other things.
+extern "C" int nl_hud_in_course(void) {
+    if (P::original.load(std::memory_order_relaxed)) return 0;
+    return nl_course_shown() || (scene_kind.load(std::memory_order_relaxed) == NL_SCENE_COURSE && !MapFrame());
+}
+
 // pica.c: the touch screen's frame, told by its textures' keys (kept for nl_overlay_wanted; nl_overlay_textures)
 namespace { std::mutex keys_lock; uint32_t frame_keys[64]; int frame_key_count; }
 extern "C" void nl_overlay_textures(const uint32_t* keys, int count) {
