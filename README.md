@@ -128,7 +128,9 @@ picks.
 
 The settings menu (F1, Back + Start) has these tabs:
 
-- **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the
+- **GAME**: volume, 3DS mode (from the next start), **Discord Rich Presence** (on: with the Discord
+  app open on the same computer, your profile shows the course or world map you're on and your
+  Star Medals; not in the Android app), quick save and load, restart, quit. In the
   launcher: the game file, the native code, the language (English, French, Spanish), saves
   import, updates, **Join the Discord** (chat and news; bugs still go to GitHub Issues) and
   **Buy Me a Coffee** (support the project). The game's menu has the Discord button too.
