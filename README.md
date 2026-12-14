@@ -40,8 +40,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   and when Mario loses a life. On by default, with a strength setting (CONTROLS tab).
 - A launcher, a settings menu styled for the game (F1, or Back + Start on a controller),
   controller rebinding, save states (Select + R to save, Select + L to load: Back + RB and
-  Back + LB on an Xbox pad), fast-forward (held), cheats (infinite lives, stop the timer), a
-  log of every play session, in-game updates.
+  Back + LB on an Xbox pad), fast-forward (held), cheats (invincible, infinite lives, stop
+  the timer), a log of every play session, in-game updates.
 
 ## Play
 
@@ -144,8 +144,9 @@ The settings menu (F1, Back + Start) has these tabs:
   menus drawn over the game and how much the game behind them is darkened. In a course, the
   touch screen's HUD is drawn on the top screen too, by the game itself: the stocked item's
   ring at the top, the course's number, the medals and the lives along the bottom.
-- **CHEATS**: Infinite lives (no life is lost) and Stop the timer (a course's timer stays at
-  its full time and never runs down).
+- **CHEATS**: Invincible (enemies and spikes don't hurt Mario; a pit, lava or poison still costs
+  a life), Infinite lives (no life is lost) and Stop the timer (a course's timer stays at its
+  full time and never runs down).
 - **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that
   downloads Henriko Magnifico's SM3DL 4K pack (175 MB) into that folder, and the dumping of the
   game's textures.
