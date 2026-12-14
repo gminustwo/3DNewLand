@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.7b")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.1.7c")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -211,6 +211,8 @@ if (ANDROID)
     target_link_libraries(3dnewland PRIVATE android log)
     # The guest's floating point as the 3DS computes it: no fused multiply-adds (AArch64 compilers fuse by default)
     target_compile_options(3dnewland PRIVATE -ffp-contract=off)
+    # its own functions and variables without a table lookup for each use (the game's library still finds them)
+    target_link_options(3dnewland PRIVATE "LINKER:-Bsymbolic")
 else()
     add_executable(3dnewland ${NL_NATIVE_SOURCES})
     # The open-source 3DS system data (externals/open_source_archives: the Mii data, the bad word list, the system font)
