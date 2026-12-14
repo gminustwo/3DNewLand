@@ -933,7 +933,10 @@ static void *gx_worker(void *arg) {
 /* under G, gx_busy clear: TriggerCmdReqQueue with only small commands queued, which the game waits for (PWR_GX_SYNC_MAX),
    runs them itself, in order, instead of waking the worker and waiting to be woken in turn: most of the game's ~30 GX
    commands a frame are small and run one at a time (each waits for the one before), and with the PC lightly loaded
-   (60 FPS) the two wake-ups took 0.15-0.35 ms each, more than the commands. PWR_GX_NO_INLINE=1: the worker. */
+   (60 FPS) the two wake-ups took 0.15-0.35 ms each, more than the commands. Not with 4 processor threads or fewer: there the commands take
+   most of a frame, which the game can use meanwhile (a Cortex-A57 at 1.6 GHz: 3DNewLand 26 -> 30 FPS, A Link Between
+   Screens 33 -> 42). PWR_GX_NO_INLINE=1: the worker. */
+int k_cpu_threads(void);
 static void gx_inline(void) {
     gx_busy = 1;
     uint32_t w[8];
@@ -1030,7 +1033,7 @@ void gsp_handle(KThread *t, uint32_t *cmd, KObject *s) {
                 }
             }
             /* (not with OpenGL: its renderer's context is the GX worker's alone, pica_gl.c) */
-            static int inl = -1; if (inl < 0) inl = getenv("PWR_GX_NO_INLINE") == NULL && !video_gl();
+            static int inl = -1; if (inl < 0) inl = getenv("PWR_GX_NO_INLINE") == NULL && !video_gl() && k_cpu_threads() > 4;
             int here = inl && sync_max && nq && big <= sync_max && !gx_busy;
             if (!here) { gx_pending = 1; pthread_cond_signal(&gx_wake); }
             else gxl_trig = 0;
