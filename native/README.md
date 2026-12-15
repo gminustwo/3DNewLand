@@ -412,7 +412,9 @@ tests). Tested on Windows with an RTX 5090 at 1x-10x internal resolution (4K = 9
   installation's `native-save/savedata`. The game's title folder comes first, then saves in use before a launcher's
   `save-backups`, then the newest; the saves here are never offered. Once confirmed, the folder is copied beside the
   saves, the current ones are copied to `user/nl/save-backups/<date-time>/savedata`, and the copy takes their place
-  (a failure leaves them as they were). Azahar's `00000001.metadata` is not needed. Open saves folder shows
+  (a failure leaves them as they were). An emulator's `00000001.metadata` (the save's format, beside the folder)
+  becomes `savedata/.format`; saves without one get the game's own format from `fs.c` when the game first asks (#31:
+  without it the game took them as never formatted and started a new save over them). Open saves folder shows
   `user/native-save/savedata`.
 - Code the module lacks (reached only through pointers computed at run time): `interp_full.c` interprets it (ARMv6K
   ARM and Thumb, VFPv2) until the module's code is reached, where the emulator build uses its JIT. Each such address
