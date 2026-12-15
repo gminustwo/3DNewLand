@@ -183,7 +183,7 @@ with it on).
 ## Reporting a problem
 
 Open an issue on the [Issues](https://github.com/gminustwo/3DNewLand/issues/new/choose) page
-and pick **Bug report** (or **Feature request** for an idea): the form asks for what helps.
+and pick **Bug report**: the form asks for what helps.
 Please check the open issues first, and report one problem per issue. The REPORT tab of the
 settings lists your session logs by date and time and opens the form. What to have at hand:
 
@@ -212,7 +212,10 @@ settings lists your session logs by date and time and opens the form. What to ha
   graphics card.
 - **A screenshot or a short video** for anything you can see.
 
-Please report problems and ideas on Issues only.
+Ideas and feature requests go on
+[Discussions > Feature Requests](https://github.com/gminustwo/3DNewLand/discussions/categories/feature-requests)
+instead, where others can upvote them; if someone asked already, upvote theirs. Please report
+problems on Issues only, and ideas on Feature Requests only.
 
 ## How it works
 
