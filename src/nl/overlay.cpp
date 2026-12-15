@@ -29,6 +29,9 @@
 #include "nl/presentation.h"
 
 extern "C" void nl_touchpad_draw(float w, float h);   // (#1) the touch controls (native/runtime/nl/touch_controls.cpp)
+#ifdef NL_NATIVE
+extern "C" int pica_vk_preload_progress(int* done, int* total);   // (#32) native/runtime/pica_vk.c
+#endif
 
 namespace NL {
 namespace {
@@ -1067,6 +1070,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     ImGui::NewFrame();
     const bool launching = launcher_active.load();   // the launcher: no game behind the menu
     if (!launching) {
+        DrawPreload(scale, static_cast<float>(width), static_cast<float>(height));
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
     }
     if (!show) {
@@ -1087,6 +1091,44 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     was_visible = show;
     typing.store(show && ImGui::GetIO().WantTextInput);
     ImGui::Render();
+}
+
+// 3DNewLand (#32): the pipelines of earlier sessions being built at the start, with a bar. A build whose shaders changed
+// builds them all again once (17 s on a GTX 650, over a minute on a Mali-G52 phone), and the screen stayed black
+// meanwhile: it looked like a hang. Shown once it has taken a second (it is a tenth of one with the driver's cache).
+void Overlay::DrawPreload(float scale, float width, float height) {
+#ifdef NL_NATIVE
+    static double seen = -1.0;
+    int done = 0, total = 0;
+    if (!pica_vk_preload_progress(&done, &total) || total <= 0) {
+        seen = -1.0;
+        return;
+    }
+    if (seen < 0.0) seen = Now();
+    if (Now() - seen < 1.0) return;
+    char line[96];
+    std::snprintf(line, sizeof line, "Preparing the graphics: %d of %d", std::min(done, total), total);
+    const char* note = "Once after an update or a new graphics driver";
+    auto* font = ImGui::GetFont();
+    const float size = 24.f * scale, small = 18.f * scale, pad = 14.f * scale;
+    const ImVec2 a = font->CalcTextSizeA(size, FLT_MAX, 0.f, line);
+    const ImVec2 b = font->CalcTextSizeA(small, FLT_MAX, 0.f, note);
+    const float box_w = std::max(a.x, b.x) + 2.f * pad, bar_h = 8.f * scale;
+    const float box_h = a.y + b.y + bar_h + 3.f * pad;
+    const float x = (width - box_w) * .5f, y = height - box_h - 40.f * scale;
+    auto* draw = ImGui::GetForegroundDrawList();
+    draw->AddRectFilled({x, y}, {x + box_w, y + box_h}, IM_COL32(30, 17, 10, 215), 6.f * scale);
+    draw->AddText(font, size, {x + pad, y + pad}, IM_COL32(255, 247, 230, 255), line);
+    const float bar_y = y + pad + a.y + pad * .6f, bar_w = box_w - 2.f * pad;
+    draw->AddRectFilled({x + pad, bar_y}, {x + pad + bar_w, bar_y + bar_h}, IM_COL32(80, 55, 35, 255), bar_h * .5f);
+    draw->AddRectFilled({x + pad, bar_y}, {x + pad + bar_w * std::min(1.f, static_cast<float>(done) / total), bar_y + bar_h},
+                        IM_COL32(255, 204, 0, 255), bar_h * .5f);
+    draw->AddText(font, small, {x + pad, bar_y + bar_h + pad * .6f}, IM_COL32(230, 210, 180, 230), note);
+#else
+    (void)scale;
+    (void)width;
+    (void)height;
+#endif
 }
 
 void Overlay::DrawHint(float scale, float width, float height) {

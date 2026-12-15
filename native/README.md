@@ -425,10 +425,15 @@ tests). Tested on Windows with an RTX 5090 at 1x-10x internal resolution (4K = 9
   the little set-up lists the game builds in a scratch buffer had been rewritten: the bottom screen drew into the wrong
   target or not at all, and the file select flashed black or shifted in about one frame of four.
 - Shaders preloaded (`pica_vk.c`, the emulator build's shader seed): `pwr_shaders.bin` keeps every generated vertex
-  shader (key and SPIR-V) and pipeline key the game has used, and at start-up they are all built again on four threads
-  (with `pwr_pipelines.bin`, the driver's cache, about 15 ms), so an effect seen in an earlier session no longer waits
-  for its shaders. A file from another build of the shader generators is dropped and written again;
-  `--preload-shaders=off` (the launcher's "Preload shaders") leaves it alone.
+  shader (key and SPIR-V) and pipeline key the game has used, and at start-up they are all built again on 4 to 8
+  threads (the processor's threads less one; `PWR_VK_PRELOAD_THREADS=<n>`) (with `pwr_pipelines.bin`, the driver's
+  cache, about 15 ms), so an effect seen in an earlier session no longer waits for its shaders. A file from another
+  build of the shader generators is dropped and written again; `--preload-shaders=off` (the launcher's "Preload
+  shaders") leaves it alone. A build whose shaders changed misses the driver's cache once and compiles them all (#32:
+  17 s on a GTX 650, over a minute on a Mali-G52 phone, with only black on the screen): a box at the bottom shows how
+  far it is once it has taken a second (`overlay.cpp` DrawPreload), the log says so every 10 s, and the driver's cache
+  is saved as often, so closing the program meanwhile keeps what was built. `PWR_VK_PRELOAD_DELAY=<ms>` (a test) slows
+  each pipeline by that much, to see it on a PC.
 
 **The internal resolution** (1x-10x; 9x = 2160p/4K) reaches the screen: the game renders its scene into a 240x400
 target and TextureCopies it into a 256x512 texture its final composite samples. `pica_vk_texture_copy` makes that copy

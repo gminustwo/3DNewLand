@@ -1320,8 +1320,8 @@ static void *pipe_worker(void *arg) {
 
 /* ---------------- the shader seed: shaders built at boot ----------------
    pwr_shaders.bin (beside pwr_pipelines.bin) lists every generated vertex shader (its key and SPIR-V) and every pipeline
-   (its key, the vertex shader named by kind and key) the game has used. At start-up they are all built again (four
-   threads, the pipeline cache making most of them quick), so an effect seen before no longer waits for its shaders the
+   (its key, the vertex shader named by kind and key) the game has used. At start-up they are all built again (4 to 8
+   threads: preload_threads; the pipeline cache making most of them quick), so an effect seen before no longer waits for its shaders the
    first time it appears in a session. The pipelines are written most recently used first, at most SEED_KEEP of them;
    the ones this run did not use keep their order from the file, so an effect no longer seen (or a key an older build
    made) falls off the end in time. The file names the vertex shader generator that wrote it (seed_stamp); another
@@ -1439,14 +1439,58 @@ void pica_vk_saves_wait(void) {
 }
 
 static int *preload_idx; static int preload_n; static atomic_int preload_next;   /* the pipes registered by seed_load */
+/* (#32) its progress: built of all, for the screen (pica_vk_preload_progress) and the log. A build whose shaders changed
+   compiles every saved pipeline again once, on the GX thread's wait: 17 s on a GTX 650, over a minute on a Mali-G52 phone,
+   where the game showed only black meanwhile, and closing it then lost what was done (the cache was saved only after). */
+static atomic_int preload_done, preload_total;
+static pthread_mutex_t preload_lock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t preload_cond = PTHREAD_COND_INITIALIZER;
 static void *preload_worker(void *arg) {
     (void)arg;
+    const char *slow = getenv("PWR_VK_PRELOAD_DELAY");   /* (a test: <ms> more for each pipeline, a phone's preload on a PC) */
+    const long delay_ms = slow ? atol(slow) : 0;
     for (int i; (i = atomic_fetch_add(&preload_next, 1)) < preload_n;) {
         Pipe *e = &pipes[preload_idx[i]];
+        if (delay_ms > 0) { struct timespec d = { delay_ms / 1000, (delay_ms % 1000) * 1000000L }; nanosleep(&d, NULL); }
         e->p = make_pipeline(&e->k);
         atomic_store_explicit(&e->ready, 1, memory_order_release);
+        pthread_mutex_lock(&preload_lock); atomic_fetch_add(&preload_done, 1); pthread_cond_signal(&preload_cond); pthread_mutex_unlock(&preload_lock);
     }
     return NULL;
+}
+/* the preload's progress while it runs (0 when none runs): pipelines built, and of how many */
+int pica_vk_preload_progress(int *done, int *total) {
+    const int t = atomic_load(&preload_total);
+    if (done) *done = atomic_load(&preload_done);
+    if (total) *total = t;
+    return t > 0;
+}
+/* its threads: the processor's threads less one, 4 to 8 (nothing else runs while the game waits for them; a phone's
+   2 + 6 cores: 7). PWR_VK_PRELOAD_THREADS=<n> sets the number (A/B). */
+static int preload_threads(void) {
+    const char *e = getenv("PWR_VK_PRELOAD_THREADS");
+    if (e && atoi(e) > 0) return atoi(e) > 16 ? 16 : atoi(e);
+    const int n = k_cpu_threads() - 1;
+    return n < 4 ? 4 : n > 8 ? 8 : n;
+}
+/* the wait for them: a line in the log every 10 s, and the driver's cache saved as often (on the saver thread), so what
+   was compiled is kept if the program is closed before the end */
+static void preload_wait(double t0) {
+    double last = now_ms();
+    pthread_mutex_lock(&preload_lock);
+    while (atomic_load(&preload_done) < preload_n) {
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 250000000L; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&preload_cond, &preload_lock, &ts);
+        const double t = now_ms();
+        if (t - last < 10000.0) continue;
+        last = t;
+        const int done = atomic_load(&preload_done);
+        pthread_mutex_unlock(&preload_lock);
+        fprintf(stderr, "pica_vk: preloading: %d of %d pipelines built after %.0f s\n", done, preload_n, (t - t0) / 1000.0);
+        if (done > 0) saves_start(0, 1);
+        pthread_mutex_lock(&preload_lock);
+    }
+    pthread_mutex_unlock(&preload_lock);
 }
 
 static void seed_load(void) {
@@ -1494,10 +1538,14 @@ static void seed_load(void) {
         preload_idx[preload_n++] = (int)(e - pipes);
     }
     fclose(f);
-    pthread_t th[4]; int nt = preload_n > 64 ? 4 : preload_n > 0 ? 1 : 0;
-    atomic_store(&preload_next, 0);
-    for (int i = 0; i < nt; i++) pthread_create(&th[i], NULL, preload_worker, NULL);
-    for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+    pthread_t th[16]; const int nt = preload_n > 64 ? preload_threads() : preload_n > 0 ? 1 : 0; int started = 0;
+    atomic_store(&preload_next, 0); atomic_store(&preload_done, 0); atomic_store(&preload_total, preload_n);
+    if (preload_n > 64) fprintf(stderr, "pica_vk: preloading %u vertex shaders and %d pipelines on %d thread%s\n", vs_ok, preload_n, nt, nt == 1 ? "" : "s");
+    for (int i = 0; i < nt; i++) started += !pthread_create(&th[started], NULL, preload_worker, NULL);
+    if (!started) preload_worker(NULL);
+    GX_WAIT("building the pipelines of earlier sessions (the preload)", preload_wait(t0));
+    for (int i = 0; i < started; i++) pthread_join(th[i], NULL);
+    atomic_store(&preload_total, 0);
     free(preload_idx); preload_idx = NULL;
     fprintf(stderr, "pica_vk: preloaded %u vertex shaders and %d pipelines in %.0f ms\n", vs_ok, preload_n, now_ms() - t0);
 }
