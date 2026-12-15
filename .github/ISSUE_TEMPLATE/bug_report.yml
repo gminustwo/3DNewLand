@@ -8,6 +8,7 @@ body:
         Thanks for reporting! A few details make a problem much quicker to find and fix. One problem per issue, please.
         **Attach the session log of the play session where the problem happened**: a bug report can't be sent without it. "Session log" below says where it is.
         The **REPORT** tab (in the launcher, or the game's menu: F1 or Back + Start) lists your session logs by date and time and opens this form.
+        Ideas and feature requests go on [Discussions > Feature Requests](https://github.com/gminustwo/3DNewLand/discussions/categories/feature-requests) instead.
 
   - type: input
     id: version
