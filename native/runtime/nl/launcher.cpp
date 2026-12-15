@@ -1629,7 +1629,7 @@ void OpenFolder(const fs::path& dir) {
 // Super Mario 3D Land keeps its files in one save archive: GameData.bin (its three files and the game's own settings),
 // the game's own file, kept as it is everywhere: Azahar, Citra and Lime3DS in
 // sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/00054000/data/00000001/ (beside a 00000001.metadata, the archive's
-// format, which is not needed here), Checkpoint and JKSM in their backups' folders, and the game here in
+// format, which becomes the .format here: ImportSaves), Checkpoint and JKSM in their backups' folders, and the game here in
 // <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
 // holding GameData.bin, 12 folders deep at most (a worker thread), and offers the first: this game's title folder
 // first, then an installation's saves before its save-backups, then the newest; when there are none there, the user
@@ -1790,6 +1790,22 @@ std::string ImportSaves(const fs::path& from, fs::path& backup) {
         const std::string why = e.message();
         fs::remove_all(staging, e);
         return "Could not copy the saves (" + why + ").";
+    }
+    // (#31) the save's format (.format: fs.c's GetFormatInfo; without it the game took the save as never formatted and
+    // started a new one over it): an emulator keeps it beside the save's folder, as <folder>.metadata (Citra's
+    // ArchiveFormatInfo: total size, folders, files, duplicate data, 16 bytes, as .format has them). A backup without one
+    // gets the game's own from fs.c when the game first asks.
+    if (std::error_code f; !fs::exists(staging / ".format", f)) {
+        fs::path metadata = from.has_filename() ? from : from.parent_path();   // (a path that ends with a separator)
+        metadata += ".metadata";
+        std::error_code m;
+        if (fs::is_regular_file(metadata, m) && fs::file_size(metadata, m) == 16) {
+            fs::copy_file(metadata, staging / ".format", m);
+            std::fprintf(stderr, "launcher: saves: their format from %s%s\n", Utf8(metadata.filename()).c_str(),
+                         m ? " could not be copied: the game gives them its own" : "");
+        } else {
+            std::fprintf(stderr, "launcher: saves: no format with them: the game gives them its own\n");
+        }
     }
     bool current = false;   // saves here (the folder may be there, empty)
     if (fs::is_directory(target, e)) current = fs::directory_iterator(target, e) != fs::directory_iterator();

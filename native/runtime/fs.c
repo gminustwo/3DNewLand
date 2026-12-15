@@ -48,6 +48,28 @@ typedef struct { DIR *d; char path[1200]; } FsDir;
 
 static const char *save_root(void) { const char *s = getenv("PWR_SAVE_DIR"); return s ? s : "save"; }
 
+/* (#31) Save data with files in it but no .format (`format`: its path) was brought in without one: a 3DS emulator keeps
+   it beside the save's folder (00000001.metadata), a Checkpoint or JKSM backup has none, and a GameData.bin can be
+   copied in by hand. GetFormatInfo would call it never formatted, and the game would format it, starting a new save in
+   place of the one brought in. It gets the format the game gives its save data instead (Super Mario 3D Land's
+   FormatSaveData: 512 blocks, no folders, 1 file, duplicate data; written as FormatSaveData writes it below). */
+static void save_format_missing(const char *format) {
+    char dir[1100]; snprintf(dir, sizeof dir, "%s/savedata", save_root());
+    DIR *d = opendir(dir); struct dirent *e; int files = 0;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char q[1400]; struct stat st; snprintf(q, sizeof q, "%s/%s", dir, e->d_name);
+        if (!stat(q, &st) && S_ISREG(st.st_mode)) files++;
+    }
+    if (d) closedir(d);
+    if (!files) return;   /* (none: a first start, which the game formats itself) */
+    static const uint32_t info[4] = { 512 * 0x200u, 0, 1, 1 };
+    recomp_saves_write_begin();
+    FILE *f = fopen(format, "wb"); if (f) { fwrite(info, sizeof info, 1, f); fclose(f); }
+    recomp_saves_write_end();
+    fprintf(stderr, "svc: fs: the save data had no format (brought in without it): given the game's own, so it is kept\n");
+}
+
 static void mkdirs(const char *p) {
     char tmp[1200]; snprintf(tmp, sizeof tmp, "%s", p);
     for (char *q = tmp + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(tmp, 0755); *q = '/'; }
@@ -217,6 +239,8 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
                        FormatSaveData left them (savedata/.format), else "not formatted" and the game formats it */
         char p[1100]; uint32_t info[4] = {0}; FILE *f;
         snprintf(p, sizeof p, "%s/savedata/.format", save_root());
+        if (cmd[1] == 4 && !(f = fopen(p, "rb"))) save_format_missing(p);
+        else if (cmd[1] == 4) fclose(f);
         if (cmd[1] != 4 || !(f = fopen(p, "rb"))) { cmd[0] = HDR(0x845, 1, 0); cmd[1] = RES_NOT_FORMATTED; return; }
         const size_t got = fread(info, sizeof info, 1, f); fclose(f);
         cmd[0] = HDR(0x845, 5, 0); cmd[1] = got ? RES_OK : RES_NOT_FORMATTED;
