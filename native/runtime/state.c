@@ -10,6 +10,7 @@
  * tag, a 64-bit size and its data. The game's code (.text) is not in it: it is the dump's, and its words the frame
  * rate and the extras patch follow the current settings. */
 #include "state.h"
+#include "step.h"
 #include "gpu.h"
 #include "runtime.h"
 #include "nl/nl.h"
@@ -95,6 +96,13 @@ static int memory_ranges(Range *out, int max) {
     n = add_range(out, n, max, VA_CONFIG, VA_TLS + 0x200u * 32u);
     n = add_range(out, n, max, 0x10000000u, 0x10400000u);   /* shared memory blocks mapped above the stack */
 #endif
+    return n;
+}
+
+int state_ranges(uint32_t *addr, uint32_t *size, int max) {   /* (step.c's test hashes) */
+    static Range rs[8192];
+    const int n = memory_ranges(rs, max < 8192 ? max : 8192);
+    for (int i = 0; i < n; i++) { addr[i] = rs[i].addr; size[i] = rs[i].size; }
     return n;
 }
 
@@ -258,6 +266,7 @@ void nl_state_quick_load(void) {
     if (gsp_quiesce(2000)) fprintf(stderr, "state: the GX worker did not finish in time; loading anyway\n");
     dsp_pause(1);
     int bad = memory_load(&mem);
+    if (getenv("PWR_STEP")) k_step_want(1);   /* (a test) */
     k_state_load_objects(&objs);
     bad |= k_state_load(&kern);
     services_state_load(&serv);

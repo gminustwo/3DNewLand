@@ -50,6 +50,12 @@ void input_set_right_stick_dpad(int on);        /* the Aeion abilities (D-pad) o
 int input_right_stick_dpad(void);
 void input_touch(int down, int x, int y);       /* bottom-screen pixel coordinates */
 void input_mouse(int fire, int aim, float x, float y);   /* the mouse in play: Shoot, and Free Aim toward (x, y) (unit, y up) */
+/* one VBlank's input as the game's HID has it: the buttons, the circle pad, a touch */
+typedef struct { uint32_t buttons; int16_t x, y; uint16_t tx, ty; uint32_t touch; } PadFrame;
+void input_sample(PadFrame *out);               /* what this computer's player holds now */
+void input_commit(const PadFrame *in);          /* given to the game */
+void input_second_sample(PadFrame *out);        /* the second player's controller */
+void input_restart(void);                       /* step mode begins: no button was held */
 void input_update(void);                        /* once per VBlank */
 void input_release_all(void);                 /* settings overlay opened: nothing stays held in the game */
 int input_stick_active(void);                   /* circle pad deflected (keys or gamepad): flying, for the auto screen layout */

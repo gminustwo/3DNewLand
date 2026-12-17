@@ -190,7 +190,7 @@ set(NL_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
-  runtime/log.c runtime/release.c runtime/soc.c
+  runtime/log.c runtime/release.c runtime/soc.c runtime/step.c
   runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/rumble.cpp runtime/nl/touch_controls.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
