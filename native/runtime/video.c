@@ -34,6 +34,7 @@
 #endif
 #include "nl/overlay_host.h"
 #include "vk_push.h"
+#include "vk_compile.h"
 #include "vk_rp.h"
 #include "vk_wait.h"
 #include "vk_diag.h"
@@ -94,6 +95,10 @@ static PFN_vkExportMetalObjectsEXT export_metal;
 int g_vk_attachment_none;   /* pica_vk.c: VK_ATTACHMENT_LOAD_OP_NONE and STORE_OP_NONE can be used (VK_KHR/EXT_load_store_op_none) */
 int g_vk_driver_id;         /* pica_vk.c: the device's VkDriverId (0: not known) */
 uint32_t g_vk_driver_version;   /* pica_vk.c: the device's driverVersion (Mesa's: VK_MAKE_VERSION of its release) */
+int g_vk_huawei, g_vk_serial_compile;   /* vk_compile.h (#14) */
+static pthread_mutex_t vk_compile_mutex = PTHREAD_MUTEX_INITIALIZER;
+void vk_compile_lock(void) { if (g_vk_serial_compile) pthread_mutex_lock(&vk_compile_mutex); }
+void vk_compile_unlock(void) { if (g_vk_serial_compile) pthread_mutex_unlock(&vk_compile_mutex); }
 static VkImageView sc_views[MAX_IMAGES];
 static VkDeviceMemory stage_mem;
 static VkBuffer stage;
@@ -424,7 +429,7 @@ static const uint32_t present_vert[] =
 
 static VkShaderModule shader(const uint32_t *code, size_t size) {
     VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code };
-    VkShaderModule m = VK_NULL_HANDLE; vkCreateShaderModule(dev, &ci, NULL, &m); return m;
+    VkShaderModule m = VK_NULL_HANDLE; vk_compile_lock(); vkCreateShaderModule(dev, &ci, NULL, &m); vk_compile_unlock(); return m;
 }
 
 /* the Vulkan 1.1 mode's render pass into one color image of this format (vk_rp.h): the presenter's passes keep their
@@ -476,7 +481,9 @@ static VkPipeline make_pipe_ex(const uint32_t *vs, size_t vs_size, const uint32_
             .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
             .pColorBlendState = &cb, .pDynamicState = &dy, .layout = layout };
         if (g_vk_rp) { gci.pNext = NULL; gci.renderPass = pass_for(fmt, VK_ATTACHMENT_LOAD_OP_DONT_CARE); }   /* the 1.1 mode (vk_rp.h) */
+        vk_compile_lock();
         if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gci, NULL, &p)) p = VK_NULL_HANDLE;
+        vk_compile_unlock();
     }
     if (vm) vkDestroyShaderModule(dev, vm, NULL);
     if (fm) vkDestroyShaderModule(dev, fm, NULL);
@@ -1152,6 +1159,22 @@ static int vk_open(int win_w, int win_h, int probe) {
     }
     if (!g_vk_driver_id && pp.vendorID == 0x13B5) g_vk_driver_id = VK_DRIVER_ID_ARM_PROPRIETARY;
     if (!g_vk_driver_id && pp.vendorID == 0x5143) g_vk_driver_id = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+    {   /* Huawei's own GPUs (Maleoon; Huawei's vendor ID, or the name): their driver's compiler is called one call at a
+           time (vk_compile.h, #14). Before any compile thread starts, and the same device each time this runs. */
+        static const char maleoon[] = "maleoon";
+        int named = 0;
+        for (const char *s = pp.deviceName; *s && !named; s++) {
+            size_t i = 0;
+            while (maleoon[i] && s[i] && tolower((unsigned char)s[i]) == maleoon[i]) i++;
+            named = !maleoon[i];
+        }
+        g_vk_huawei = pp.vendorID == 0x19E5 || named;
+        const char *e = getenv("PWR_VK_SERIAL_COMPILE");
+        g_vk_serial_compile = e ? atoi(e) != 0 : g_vk_huawei;
+        if (g_vk_serial_compile)
+            fprintf(stderr, "video: the GPU driver's shader compiler is called one call at a time%s\n",
+                    e ? " (PWR_VK_SERIAL_COMPILE=1)" : " (Huawei's driver, #14; PWR_VK_SERIAL_COMPILE=0 turns it off)");
+    }
     float prio = 1;
     VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qfam, .queueCount = 1, .pQueuePriorities = &prio };
     /* the hardware PICA renderer (pica_vk.c) and the GPU presenter need Vulkan 1.3 dynamic rendering + extended dynamic state and push descriptors */
