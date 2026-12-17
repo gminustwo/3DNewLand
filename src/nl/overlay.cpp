@@ -22,6 +22,7 @@
 #endif
 #include "common/logging/log.h"
 #include "dump.h"   // (native/runtime: the game file's release)
+#include "vk_compile.h"   // (native/runtime: Huawei's driver)
 #include "nl/button_glyphs.h"
 #include "nl/cheats.h"
 #include "nl/frame_rate.h"
@@ -923,7 +924,10 @@ void Overlay::Init(const OverlayHook::VulkanContext& vulkan) {
     info.ImageCount = std::max(3u, vulkan.image_count + 1);
     info.DescriptorPoolSize = 8;
     info.CheckVkResultFn = CheckResult;
-    if (!ImGui_ImplVulkan_Init(&info)) {
+    vk_compile_lock();   // its pipeline: with Huawei's driver, not while the game's compile (vk_compile.h, #14)
+    const bool initialized = ImGui_ImplVulkan_Init(&info);
+    vk_compile_unlock();
+    if (!initialized) {
         LOG_ERROR(Frontend, "Settings overlay: initialization failed");
         return;
     }

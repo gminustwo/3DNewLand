@@ -28,6 +28,7 @@
 #include "nl/nl.h"
 #include <vulkan/vulkan.h>
 #include "vk_push.h"
+#include "vk_compile.h"
 #include "vk_rp.h"
 #include "vk_wait.h"
 #include "vk_diag.h"
@@ -1296,7 +1297,10 @@ static VkPipeline make_pipeline(const PKey *kp) {
                                   VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
     }
     VkPipeline p = VK_NULL_HANDLE; double t0 = now_ms();
-    if (vkCreateGraphicsPipelines(dev, pcache, 1, &ci, NULL, &p)) fprintf(stderr, "pica_vk: pipeline creation failed\n");
+    vk_compile_lock();
+    const VkResult made = vkCreateGraphicsPipelines(dev, pcache, 1, &ci, NULL, &p);
+    vk_compile_unlock();
+    if (made) fprintf(stderr, "pica_vk: pipeline creation failed\n");
     static int ptrace = -1; if (ptrace < 0) ptrace = getenv("PWR_VK_PIPE_TRACE") != NULL;   /* each new pipeline's key, to spot keys that change every frame */
     if (ptrace) { fprintf(stderr, "vk: pipeline (%.0f ms) vs %llx blend %x/%u cmask %x depth %u nd %u sc", now_ms() - t0, (unsigned long long)k.vs, k.blend, k.blend_on, k.cmask, k.has_depth, k.nd);
                   for (int i = 0; i < NSC; i++) fprintf(stderr, " %x", k.sc[i]); fputc('\n', stderr); }
@@ -1388,10 +1392,11 @@ static SeedPipe *seed_snapshot(uint32_t *np) {
 /* pwr_pipelines.bin: the driver's pipeline cache (VkPipelineCache is internally synchronized: read while pipelines are
    being made) */
 static void pcache_save(void) {
-    size_t n = 0;
-    if (vkGetPipelineCacheData(dev, pcache, &n, NULL) || !n) return;
-    void *data = malloc(n); FILE *f;
-    if (data && !vkGetPipelineCacheData(dev, pcache, &n, data) && (f = fopen("pwr_pipelines.bin.tmp", "wb"))) {
+    size_t n = 0; void *data = NULL; int got = 0; FILE *f;
+    vk_compile_lock();   /* (with Huawei's driver, not while its compiler runs: vk_compile.h) */
+    if (!vkGetPipelineCacheData(dev, pcache, &n, NULL) && n && (data = malloc(n))) got = !vkGetPipelineCacheData(dev, pcache, &n, data);
+    vk_compile_unlock();
+    if (got && (f = fopen("pwr_pipelines.bin.tmp", "wb"))) {
         int ok = fwrite(data, 1, n, f) == n; fclose(f);
         extern int rt_replace_file(const char *tmp, const char *dst);
         if (ok) rt_replace_file("pwr_pipelines.bin.tmp", "pwr_pipelines.bin"); else remove("pwr_pipelines.bin.tmp");
@@ -1469,6 +1474,7 @@ int pica_vk_preload_progress(int *done, int *total) {
 static int preload_threads(void) {
     const char *e = getenv("PWR_VK_PRELOAD_THREADS");
     if (e && atoi(e) > 0) return atoi(e) > 16 ? 16 : atoi(e);
+    if (g_vk_serial_compile) return 1;   /* (its compiler called one call at a time: vk_compile.h) */
     const int n = k_cpu_threads() - 1;
     return n < 4 ? 4 : n > 8 ? 8 : n;
 }
@@ -1559,6 +1565,7 @@ static void seed_load(void) {
 static int pipe_threads(void) {
     const char *e = getenv("PWR_VK_PIPE_THREADS");
     if (e && atoi(e) > 0) return atoi(e) > 16 ? 16 : atoi(e);
+    if (g_vk_serial_compile) return 1;   /* (its compiler called one call at a time: vk_compile.h) */
 #ifdef __APPLE__
     int p = 0; size_t n = sizeof p;
     if (sysctlbyname("hw.perflevel0.physicalcpu", &p, &n, NULL, 0) || p <= 0) p = k_cpu_threads() / 2;
@@ -1712,13 +1719,16 @@ static int init(void) {
     {   /* the lighting setup per material (#37), not with Qualcomm's own Adreno driver: in 2.0.9 an Adreno 830's shader
            compiler crashed building it (#37, #58: SIGSEGV in libllvm-qgl.so inside vkCreateGraphicsPipelines at the first
            lit draw, after a "pipeline creation failed"); there lighting reads the registers, as 2.0.8 did. Mesa's Turnip on
-           the same GPUs (a GPU driver the player installed: vk_load.c) has a compiler of its own. PWR_VK_LIGHT_SPEC=0|1
-           chooses. */
+           the same GPUs (a GPU driver the player installed: vk_load.c) has a compiler of its own. Not with Huawei's driver
+           either (3DNewLand #14: its compiler crashed at the title's first pipelines; vk_compile.h), the way that held up
+           on Adreno. PWR_VK_LIGHT_SPEC=0|1 chooses. */
         const char *e = getenv("PWR_VK_LIGHT_SPEC");
-        light_spec = e ? atoi(e) != 0 : g_vk_driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+        light_spec = e ? atoi(e) != 0 : g_vk_driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY && !g_vk_huawei;
         if (!light_spec)
             fprintf(stderr, "pica_vk: lighting read from the registers, not built into each material's shader%s\n",
-                    e ? " (PWR_VK_LIGHT_SPEC=0)" : " (Qualcomm's Adreno driver; PWR_VK_LIGHT_SPEC=1 builds it in)");
+                    e ? " (PWR_VK_LIGHT_SPEC=0)"
+                    : g_vk_huawei ? " (Huawei's driver; PWR_VK_LIGHT_SPEC=1 builds it in)"
+                                  : " (Qualcomm's Adreno driver; PWR_VK_LIGHT_SPEC=1 builds it in)");
     }
     {   /* pipelines compiled in earlier runs (the driver checks that the data fits this GPU and driver) */
         size_t n = 0; void *data = NULL; FILE *f = fopen("pwr_pipelines.bin", "rb");

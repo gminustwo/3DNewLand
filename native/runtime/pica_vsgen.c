@@ -14,6 +14,7 @@
  * the raw attribute bytes are a texture buffer there, read from word d.perm.w on. */
 #include "pica_int.h"
 #include <vulkan/vulkan.h>
+#include "vk_compile.h"
 #include "vk_rp.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -30,6 +31,14 @@
 #include <time.h>
 
 #define R(i) pica_regs[i]
+
+/* vkCreateShaderModule, one call at a time where the driver needs it (vk_compile.h: Huawei's, #14) */
+static VkResult make_module(VkDevice d, const VkShaderModuleCreateInfo *ci, VkShaderModule *m) {
+    vk_compile_lock();
+    const VkResult r = vkCreateShaderModule(d, ci, NULL, m);
+    vk_compile_unlock();
+    return r;
+}
 
 /* ---- libshaderc C API (subset), resolved with dlsym ---- */
 typedef void *sc_compiler, *sc_options, *sc_result;
@@ -532,7 +541,7 @@ VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *sp
     if (!spv || !size) return VK_NULL_HANDLE;
     VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = spv };
     VkShaderModule mod = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(dev, &ci, NULL, &mod)) return VK_NULL_HANDLE;
+    if (make_module(dev, &ci, &mod)) return VK_NULL_HANDLE;
     cache_add(key, mod, spv, size);
     return mod;
 }
@@ -562,7 +571,7 @@ static void *vs_worker(void *arg) {
         if (r && sc_result_get_compilation_status(r) == 0) {
             spv = sc_result_get_bytes(r); n = sc_result_get_length(r);
             VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = n, .pCode = (const uint32_t *)spv };
-            if (vkCreateShaderModule(jq_dev, &ci, NULL, &mod)) mod = VK_NULL_HANDLE;
+            if (make_module(jq_dev, &ci, &mod)) mod = VK_NULL_HANDLE;
         } else {
             fprintf(stderr, "vsgen: compile failed: %s\n", r ? sc_result_get_error_message(r) : "(no result)");
             if (getenv("PWR_VK_TRACE")) fprintf(stderr, "%.*s\n", (int)j->len, j->glsl);
@@ -659,7 +668,7 @@ VkShaderModule pica_vsgen_module(VkDevice dev) {
     sc_result r = sc_compile_into_spv(compiler, out, olen, 0 /* vertex */, "pica_vs_gen.vert", "main", options);
     if (r && sc_result_get_compilation_status(r) == 0) {
         VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sc_result_get_length(r), .pCode = (const uint32_t *)sc_result_get_bytes(r) };
-        if (vkCreateShaderModule(dev, &ci, NULL, &mod)) mod = VK_NULL_HANDLE;
+        if (make_module(dev, &ci, &mod)) mod = VK_NULL_HANDLE;
         else { cache_add(key, mod, sc_result_get_bytes(r), sc_result_get_length(r)); g_vsgen_compiled++; sc_result_release(r); extern void pica_vk_seed_dirty(void); pica_vk_seed_dirty(); return mod; }
     } else {
         fprintf(stderr, "vsgen: compile failed: %s\n", r ? sc_result_get_error_message(r) : "(no result)");
