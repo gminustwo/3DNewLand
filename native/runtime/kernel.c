@@ -1655,7 +1655,13 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         c->r[0] = RES_OK; c->r[1] = (uint32_t)v; c->r[2] = (uint32_t)(v >> 32); return;
     }
     case 0x2C: c->r[0] = RES_OK; c->r[1] = 0; return;               /* GetThreadInfo */
-    case 0x3C: fprintf(stderr, "kernel: svcBreak(%u) at %08x\n", c->r[0], pc); abort();
+    case 0x3C: fprintf(stderr, "kernel: svcBreak(%u) at %08x\n", c->r[0], pc);
+        {   /* who stopped the game: its code's addresses on the stack (return addresses, mostly) */
+            extern uint32_t g_text_lo, g_text_hi; int shown = 0;
+            fprintf(stderr, "kernel: lr %08x r0-r3 %08x %08x %08x %08x stack:", c->r[14], c->r[0], c->r[1], c->r[2], c->r[3]);
+            for (uint32_t a = c->r[13]; a < c->r[13] + 0x400 && shown < 24; a += 4) { const uint32_t w = rd32(a); if (w >= g_text_lo && w < g_text_hi && !(w & 3)) { fprintf(stderr, " %08x", w); shown++; } }
+            fputc('\n', stderr);
+        } abort();
     case 0x3D: { /* OutputDebugString: r0 text, r1 length */
         uint32_t n = c->r[1] > 1024 ? 1024 : c->r[1];
         fprintf(stderr, "game: %.*s\n", (int)n, (const char *)(g_mem + c->r[0]));
@@ -1683,7 +1689,7 @@ static void init_config_pages(void) {
     wr8(VA_CONFIG + 0x14, 1);                 /* ENVINFO: retail */
     wr8(VA_CONFIG + 0x16, 1);                 /* UNITINFO */
     wr32(VA_CONFIG + 0x30, 0);                /* APPMEMTYPE */
-    wr32(VA_CONFIG + 0x40, 0x04000000);       /* APPMEMALLOC */
+    { const char *e = getenv("PWR_APPMEM"); wr32(VA_CONFIG + 0x40, e ? (uint32_t)strtoul(e, NULL, 0) : 0x06000000u); }   /* APPMEMALLOC: 96 MB, as a development 3DS's (a 3DS: 64); the game takes it all, and two players need more (nl/coop.cpp) */
     wr32(VA_CONFIG + 0x44, 0x02C00000);       /* SYSMEMALLOC */
     wr32(VA_CONFIG + 0x48, 0x01400000);       /* BASEMEMALLOC */
     wr32(VA_SHARED + 0x04, 1);                /* RUNNING_HW: product */

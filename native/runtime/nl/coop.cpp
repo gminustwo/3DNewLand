@@ -39,7 +39,7 @@ constexpr uint32_t New = 0x2932a8, Construct = 0x2768a4, InitInfo = 0x27687c;
 constexpr uint32_t PlayerSize = 0x15c, PlayerTable = 0x3c6828, InitSpecial = 0x60;   // (+InitSpecial in the class's table)
 constexpr uint32_t ActorMovement = 0x26df3c;   // what 258 of the 268 actor classes move by
 constexpr uint32_t Movement = 0x132a58, Control = 0x1326fc, AttackSensor = 0x130430, ReceiveMsg = 0x1302c4;
-constexpr uint32_t TakeLife = 0x138c38;
+constexpr uint32_t TakeLife = 0x138c38, FatalHitTable = 0x3cd9a8;
 // A port's pad: GetPad answers with the recording the title's demo plays, and with none (0) in play, where the pad is the
 // controllers' first (+4). Its fields: pressed now, let go now, held, the left stick (two floats, up to 1).
 constexpr uint32_t GetPad = 0x24edd0, Controllers = 0x3e26bc;
@@ -67,7 +67,7 @@ bool MoreRoom() {   // (again after a save state is loaded: the game's constants
 struct Player {
     uint32_t actor, pad, held;   // his object, his pad's (like the game's own), the buttons it held the frame before
     uint32_t normal;             // the action he is in when nothing happens: what a bubble puts him back to
-    uint32_t bubble, dying, since;
+    uint32_t bubble, dying, since, back;   // (back: the frame he last came out of a bubble)
 };
 struct State {
     uint32_t magic;
@@ -248,17 +248,18 @@ void Place(int p, const float at[3]) {   // where a player is, in both places th
     for (const uint32_t to : {trans, property}) if (Valid(to)) for (uint32_t k = 0; k < 3; ++k) SetFloat(to + 4 * k, at[k]);
     if (Valid(property)) for (uint32_t k = 0; k < 12; k += 4) SetFloat(property + 0x24 + k, 0.0f);
 }
-void ToBubble(CPU* c, int p, const char* why, bool died) {
+// Out of what he is doing (his death), into the action he is in when nothing happens; false: not possible
+bool ToNormal(CPU* c, int p) {
     Player& me = S().p[p];
     const uint32_t graph = Graph(p), now = Valid(graph) ? rd32(graph) : 0;
-    if (!Valid(now) || !Valid(me.normal)) return;
+    if (!Valid(now) || !Valid(me.normal)) return false;
     if (now != me.normal) {   // out of what he was doing (his death), as the graph goes from one action to another
         const uint32_t was = rd32(now + 4), next = rd32(me.normal + 4);
         const uint32_t leave = Valid(was) && Valid(rd32(was)) ? rd32(rd32(was) + ActionTeardown) : 0;
         const uint32_t enter = Valid(next) && Valid(rd32(next)) ? rd32(rd32(next) + ActionSetup) : 0;
         if (!Code(leave) || !Code(enter)) {
             std::fprintf(stderr, "[coop] the player's actions are not as expected (%08x, %08x): no bubble\n", leave, enter);
-            return;
+            return false;
         }
         const int before = who;
         who = p;
@@ -266,6 +267,18 @@ void ToBubble(CPU* c, int p, const char* why, bool died) {
         wr32(graph, me.normal);
         Run(c, enter, next);
         who = before;
+    }
+    return true;
+}
+void ToBubble(CPU* c, int p, const char* why, bool died) {
+    Player& me = S().p[p];
+    if (!ToNormal(c, p)) return;
+    // A hit while small stays noted (an object of his own, its +0x10), as the course starts over after it: he died again
+    // each time he came back (found in 1-2, 2026-12-17).
+    const uint32_t own = rd32(me.actor + 0x74);
+    for (uint32_t k = 0; Valid(own) && k < 0xf8; k += 4) {
+        const uint32_t part = rd32(own + k);
+        if (Valid(part) && rd32(part) == FatalHitTable) g_mem[part + 0x10] = 0;
     }
     me.bubble = 1; me.dying = 0; me.since = S().frames;
     if (died) Run(c, TakeLife);
@@ -284,6 +297,7 @@ void BubbleFrame(int p, uint32_t pressed) {   // in place of his movement
     Place(p, at);
     if (gone < 45 || !(pressed & JumpButtons)) return;
     S().p[p].bubble = 0;
+    S().p[p].back = S().frames;
     std::fprintf(stderr, "[coop] frame %u: %s back in play\n", S().frames, Name(p));
 }
 
@@ -361,6 +375,14 @@ void MovementHook(CPU* c) {
     who = 0; moving = false;
     if (!me.normal && Answer(c, p, OnGround)) me.normal = rd32(Graph(p));
     const bool dying = Answer(c, p, Dying);
+    // Dead as he comes back: the bubble, above the other one, was in a ceiling (1-2's cave), which crushed him. He comes
+    // back where the other one stands instead, where there is room for a player.
+    if (dying && !me.dying && me.back && S().frames - me.back < 4 && InPlay(1 - p) && ToNormal(c, p)) {
+        const uint32_t other = Trans(S().p[1 - p].actor);
+        const float at[3] = {Float(other), Float(other + 4) + 5.0f, Float(other + 8)};
+        Place(p, at);
+        return;
+    }
     if (dying && !me.dying) {
         me.dying = 1;
         if (InPlay(1 - p)) ToBubble(c, p, "he died", true);
@@ -388,6 +410,16 @@ void ActorHook(CPU* c) {   // any other actor moves: it is the one asking until 
     asking = self;
     RunThis(c);
     asking = 0;
+}
+
+// The heap a course's files are in has a size of its own for each course (GameSystemDataTable, 7 to 11.5 MB), made for one
+// brother's files: the other's (1.3 MB) did not fit beside the largest courses'. The game has the memory for it (kernel.c:
+// 96 MB in place of 64).
+constexpr uint32_t MakeHeap = 0x2911e0, CourseFiles = 0x24f454, MoreFiles = 2u << 20;   // (the call for that heap returns there)
+void HeapHook(CPU* c) {   // (r1: its size)
+    if (!wanted.load() || c->r[14] != CourseFiles) return;
+    c->r[1] += MoreFiles;
+    std::fprintf(stderr, "[coop] %.1f MB for the course's files, both brothers'\n", c->r[1] / 1048576.0);
 }
 
 void RegisterHook(CPU* c) {   // a scene registers its player: in a course, a second one is made first
@@ -470,7 +502,7 @@ extern "C" void nl_coop_install(void) {
         wanted = false;
         return;
     }
-    bool ok = rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook) && rt_add_call_hook(ActorMovement, ActorHook);
+    bool ok = rt_add_call_hook(MakeHeap, HeapHook) && rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook) && rt_add_call_hook(ActorMovement, ActorHook);
     for (const uint32_t f : {Control, AttackSensor, ReceiveMsg}) ok = ok && rt_add_call_hook(f, PlayerHook);
     ok = ok && rt_add_call_hook(GetPlayer, [](CPU* c) { if (On()) Answered(c, Meant()); });
     ok = ok && rt_add_call_hook(GetPlayerPos, [](CPU* c) {
