@@ -60,6 +60,7 @@ void nl_coop_install(void);
 void nl_coop_want(int on);                   /* a second player in the courses entered from now on */
 int nl_coop_wanted(void);
 int nl_coop_playing(void);                   /* a course with two players is on */
+void nl_coop_scene(int kind);                /* the game reads a stage (NL_SCENE_*): a world map's or the title's ends the course */
 float nl_coop_widen(void);                   /* the camera's view, 1 the game's: wider as the players part */
 int nl_coop_second_input(uint32_t *buttons, int *x, int *y);   /* input.c: the second player's, as HID has the first's (0: as before) */
 void nl_discord_tick(void);                  /* main.c, every 2 s on the main thread: the course or world map, the Star Medals (and the log's "[state] place:") */

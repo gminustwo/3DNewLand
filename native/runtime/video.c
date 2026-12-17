@@ -1783,7 +1783,7 @@ static SDL_GameController *second_pad(void) {
 static int second_pad_event(const SDL_Event *e) {
     static int trig[2];
     static int playing;
-    const int on = nl_coop_playing() && nl_world_in_play() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
+    const int on = nl_coop_playing() && nl_course_shown() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
     if (on != playing) { playing = on; input_second_release(); trig[0] = trig[1] = 0; }
     if (!on) return 0;
     const int button = e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_CONTROLLERBUTTONUP;

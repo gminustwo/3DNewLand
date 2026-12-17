@@ -216,6 +216,11 @@ void Tell() {   // where both are, every 30 frames, with a running hash of every
     if (n % 30 == 0 && n <= 7200)
         std::fprintf(stderr, "[coop] step %u: %08x | %08x %08x %08x | %08x %08x %08x\n", n, trail, rd32(a), rd32(a + 4), rd32(a + 8),
                      rd32(b), rd32(b + 4), rd32(b + 8));
+    static uint32_t figures[2] = {~0u, ~0u};   // (what each is: 0 as he starts, 1 small, 2 fire, 3 the tail, 4 boomerang, ...)
+    for (int p = 0; p < 2; ++p) {
+        const uint32_t own = rd32(S().p[p].actor + 0x74), director = Valid(own) ? rd32(own + 0x40) : 0, figure = Valid(director) ? rd32(director + 4) : ~0u;
+        if (figure != figures[p]) std::fprintf(stderr, "[coop] frame %u: %s is in form %d\n", n, Name(p), static_cast<int>(figures[p] = figure));
+    }
 }
 void ScriptFrame() {
     const uint32_t from = FirstPad(), n = S().frames;
@@ -315,6 +320,20 @@ void SecondPad() {   // his buttons and circle pad (input.c's second pad, or wha
     const float fy = std::clamp(static_cast<float>(static_cast<int16_t>(S().circle >> 16)) / Rim, -1.0f, 1.0f);
     FillPad(S().p[1], from, PadBits(S().buttons, fx, fy), fx, fy);
 }
+// (a test) PWR_NL_COOP_WARP=<frame>:<x>,<y>,<z>: both players put there as that frame of the course comes
+void Warp() {
+    static uint32_t frame;
+    static float at[3];
+    static const bool on = [] {
+        const char* e = std::getenv("PWR_NL_COOP_WARP");
+        return e && std::sscanf(e, "%u:%f,%f,%f", &frame, &at[0], &at[1], &at[2]) == 4;
+    }();
+    if (!on || S().frames != frame) return;
+    const float second[3] = {at[0] + 100.0f, at[1], at[2]};
+    Place(0, at);
+    Place(1, second);
+    std::fprintf(stderr, "[coop] frame %u: both put at %.0f %.0f %.0f\n", frame, at[0], at[1], at[2]);
+}
 void MovementHook(CPU* c) {
     if (!On() || who || moving) return;
     const uint32_t self = c->r[0];
@@ -325,6 +344,7 @@ void MovementHook(CPU* c) {
         if (tell) Tell();
         if (script) ScriptFrame();
         FrameStart(c);
+        Warp();
     } else if (!script) {
         SecondPad();
     }
@@ -413,6 +433,11 @@ extern "C" void nl_coop_want(int on) {
     NL::Presentation::coop = now;   // (the view stays 16:9: the same for both, and what their camera is made for)
 }
 extern "C" int nl_coop_wanted(void) { return wanted.load(); }
+extern "C" void nl_coop_scene(int kind) {
+    if (!installed || !On() || (kind != NL_SCENE_MAP && kind != NL_SCENE_TITLE)) return;
+    std::memset(&S(), 0, sizeof(State));   // (the course's objects are gone, the players with them)
+    std::fprintf(stderr, "[coop] the course is over\n");
+}
 extern "C" int nl_coop_playing(void) { return installed && On(); }
 // The camera's view, 1 the game's: wider as the players part (nl/camera_fov.cpp)
 extern "C" float nl_coop_widen(void) { return installed && On() ? std::clamp(S().widen, 1.0f, 1.5f) : 1.0f; }

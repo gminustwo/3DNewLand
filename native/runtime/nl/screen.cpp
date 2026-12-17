@@ -112,6 +112,7 @@ extern "C" void nl_scene_note(const char* path) {
     }
     scene_area.store(area, std::memory_order_relaxed);
     scene_kind.store(kind, std::memory_order_relaxed);
+    nl_coop_scene(kind);
 }
 
 extern "C" int nl_scene(void) { return scene_kind.load(std::memory_order_relaxed); }
