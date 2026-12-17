@@ -6,6 +6,7 @@
 // The stage then runs both as it runs any actor. Whatever a player's own code asks while it runs (the accessor, the
 // pad, IsLuigi) is answered for that player: its functions run nested, with `who` and the pad set for it.
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -102,6 +103,113 @@ void MovementHook(CPU* c) {
     AsPlayer(c);
 }
 
+// ---- what a second player's setup loads and allocates (PWR_NL_COOP_MEMLOG=1) ----
+uint32_t made_bytes, made_count, made_failed, lowest;   // (lowest: how far down his setup's stack went)
+void CheckLists(const char* where);
+// (PWR_NL_COOP_MEMLOG=1) the game's constants, as they were at the start: read-only on the 3DS, writable here
+constexpr uint32_t Constants = 0x3a2000, ConstantBytes = 257616;
+uint8_t constants[ConstantBytes]; bool constants_kept; std::atomic<int> constants_told;
+void CheckConstants(const char* where, uint32_t back) {
+    if (!constants_kept || constants_told.load() >= 40 || !std::memcmp(constants, g_mem + Constants, ConstantBytes)) return;
+    for (uint32_t i = 0; i < ConstantBytes; i += 4) {
+        uint32_t was; std::memcpy(&was, constants + i, 4);
+        const uint32_t now = rd32(Constants + i);
+        if (was == now) continue;
+        if (constants_told++ < 40) std::fprintf(stderr, "[coop] a constant changed: %08x: %08x, was %08x, seen at %s (%08x)\n", Constants + i, now, was, where, back);
+        std::memcpy(constants + i, &now, 4);
+    }
+}
+void CheckWord(const char* where, uint32_t back) {   // (PWR_NL_COOP_WORD=<hex address>: each change of the word there)
+    static const uint32_t at = std::getenv("PWR_NL_COOP_WORD") ? static_cast<uint32_t>(std::strtoul(std::getenv("PWR_NL_COOP_WORD"), nullptr, 16)) : 0;
+    static std::atomic<uint32_t> last{0};
+    static std::atomic<int> told{0};
+    if (!at || !Valid(at)) return;
+    const uint32_t now = rd32(at), was = last.exchange(now);
+    if (now != was && told++ < 60) std::fprintf(stderr, "[coop] word %08x: %08x, was %08x, seen at %s (%08x), %u bytes into his setup\n", at, now, was, where, back, made_bytes);
+}
+constexpr uint32_t HeapMgr = 0x3e23b8, CurrentHeap = 0x293080;
+constexpr uint32_t New2 = 0x2933c8, LoadArchive = 0x28c29c;
+thread_local bool making, in_new, in_load;
+void NewHook(CPU* c) {
+    if (making) CheckConstants("an allocation", c->r[14]);
+    CheckWord("an allocation", c->r[14]);
+    if (making) lowest = std::min(lowest, c->r[13]);
+    if (!making || in_new) return;
+    const CPU at = *c;
+    const uint32_t size = c->r[0];
+    in_new = true;
+    c->r[14] = EXIT_MAGIC;
+    rt_run(c);
+    in_new = false;
+    const uint32_t r = c->r[0];
+    ++made_count;
+    if (r) made_bytes += size;
+    else if (++made_failed <= 12) std::fprintf(stderr, "[coop] no memory for %u bytes (asked from %08x), after %u bytes in %u\n", size, at.r[14], made_bytes, made_count);
+    *c = at;
+    c->r[0] = r;
+    c->r[15] = at.r[14];
+}
+void LoadHook(CPU* c) {
+    if (making) lowest = std::min(lowest, c->r[13]);
+    if (!making || in_load) return;
+    const uint32_t text = Valid(c->r[0]) ? rd32(c->r[0] + 4) : 0;
+    char name[96]{};
+    if (text >= 0x00100000 && k_region_state(text)) for (int i = 0; i < 95 && (name[i] = static_cast<char>(rd8(text + i))); ++i) {}
+    const CPU at = *c;
+    const uint32_t heap = Run(c, CurrentHeap, Valid(HeapMgr) ? rd32(HeapMgr) : 0);
+    const uint32_t before = made_bytes;
+    in_load = true;
+    c->r[14] = EXIT_MAGIC;
+    rt_run(c);
+    in_load = false;
+    const uint32_t r = c->r[0];
+    *c = at;
+    c->r[0] = r;
+    c->r[15] = at.r[14];
+    char words[160]; int n = 0;
+    for (uint32_t i = 0; i < 12 && Valid(r + 4 * i); ++i) n += std::snprintf(words + n, sizeof words - n, " %x", rd32(r + 4 * i));
+    std::fprintf(stderr, "[coop] loads %s: %08x, %u bytes from new, heap %08x:%s\n", name, r, made_bytes - before, heap, words);
+    CheckLists(name);
+    CheckWord(name, at.r[14]);
+    CheckConstants(name, at.r[14]);
+    static uint32_t told;
+    if (heap != told && Valid(heap)) {
+        told = heap; n = 0;
+        for (uint32_t i = 0; i < 36; ++i) std::fprintf(stderr, "%s%x", i ? " " : "[coop] heap's words: ", rd32(heap + 4 * i));
+        std::fputc('\n', stderr);
+    }
+}
+
+// (PWR_NL_COOP_MEMLOG=1) the lists the game runs, and the first entry of one that is no object any more (its class's
+// table not among the game's constants), looked for after each step of the second player's setup and as each list runs
+uint32_t lists[256]; std::atomic<int> list_count; std::atomic<int> bad_told;
+void CheckLists(const char* where) {
+    for (int l = 0; l < list_count.load(); ++l) {
+        const uint32_t list = lists[l], kind = list ? rd32(list) : 0, count = rd32(list + 0xc), array = rd32(list + 0x10);
+        if (kind != 0x3d7424) { lists[l] = 0; continue; }   // (its scene ended: freed)
+        if (count > rd32(list + 8) && bad_told++ < 20) std::fprintf(stderr, "[coop] %s: list %08x over its room: %u of %u\n", where, list, count, rd32(list + 8));
+        for (uint32_t i = 0; i < count && Valid(array + 4 * i); ++i) {
+            const uint32_t item = rd32(array + 4 * i), table = Valid(item) ? rd32(item) : 0;
+            if (table >= 0x003a2000 && table < 0x00400000) continue;
+            if (bad_told++ >= 20) return;
+            std::fprintf(stderr, "[coop] %s: list %08x's entry %u of %u, %08x, is no object:", where, list, i, count, item);
+            for (uint32_t k = 0; k < 12 && Valid(item + 4 * k); ++k) std::fprintf(stderr, " %x", rd32(item + 4 * k));
+            std::fputc('\n', stderr);
+        }
+    }
+}
+void ListHook(CPU* c) {
+    const uint32_t list = c->r[0];
+    if (!Valid(list)) return;
+    const int n = list_count.load();
+    bool known = false;
+    for (int i = 0; i < n; ++i) known = known || lists[i] == list;
+    if (!known && n < 256) { lists[n] = list; list_count.store(n + 1); }
+    if (player2) CheckLists("as a list runs");
+    CheckWord("a list run", c->r[14]);
+    CheckConstants("a list run", c->r[14]);
+}
+
 void RegisterHook(CPU* c) {
     if (who) return;
     player1 = c->r[0];
@@ -113,16 +221,24 @@ void RegisterHook(CPU* c) {
     const uint32_t named = Valid(stage) ? rd32(stage + 0x20) : 0, name = Valid(named) ? rd32(named + 8) : 0;
     const uint32_t made = Run(c, New, PlayerSize, stage);
     if (!Valid(made)) { std::fprintf(stderr, "[coop] no memory for a second player\n"); return; }
-    who = 1;
-    Run(c, Construct, made, name);
-    const uint32_t mine = (c->r[13] - 0x20) & ~7u;   // (12 bytes of the stack: the player's own setup)
     const CPU at = *c;
+    const uint32_t top = at.r[13] & ~7u;
+    who = 1;
+    making = std::getenv("PWR_NL_COOP_MEMLOG") != nullptr;
+    made_bytes = made_count = made_failed = 0;
+    lowest = top;
+    const uint32_t mine = top - 0x20;   // (12 bytes: what the player is set up with)
     c->r[13] = mine - 0x20;
+    if (making) CheckLists("before his setup");
+    Run(c, Construct, made, name);
     Run(c, InitInfo, mine);
     player2 = made;   // (the accessor answers with him from here on)
     Run(c, rd32(rd32(made) + InitSpecial), made, info, mine);
     *c = at;
     who = 0;
+    if (making) std::fprintf(stderr, "[coop] his setup: %u bytes in %u allocations, %u refused; %u bytes of stack (the loading thread's was at %08x)\n",
+                             made_bytes, made_count, made_failed, top - lowest, at.r[13]);
+    making = false;
     const uint32_t trans = Run(c, GetTrans, made), property = rd32(rd32(made + 0x74));
     if (Valid(trans)) SetFloat(trans, Float(trans) + 100.0f);
     if (Valid(property)) SetFloat(property, Float(property) + 100.0f);
@@ -138,13 +254,21 @@ constexpr Room Rooms[] = {
     {0x3a941c, 8}, {0x3a943c, 32}, {0x3a944c, 16}, {0x3a94fc, 8},                                // draws: the same
     {0x3a952c, 8}, {0x3a953c, 8}, {0x3a954c, 32}, {0x3a955c, 8},
 };
-bool MoreRoom() {
-    for (const Room& r : Rooms) if (rd32(r.at) != r.had) return false;
+bool MoreRoom() {   // (again after a save state is loaded: the game's constants are in it, as they were when it was made)
+    for (const Room& r : Rooms) if (rd32(r.at) != r.had && rd32(r.at) != 2 * r.had) return false;
     for (const Room& r : Rooms) wr32(r.at, 2 * r.had);
     return true;
 }
 
 }  // namespace
+
+static bool installed;
+extern "C" void nl_coop_loaded(void) {   // a save state was loaded
+    if (!installed) return;
+    player1 = player2 = 0;
+    if (!MoreRoom()) std::fprintf(stderr, "[coop] the lists' rooms are not where they were after a save state: the next course may stop\n");
+    if (constants_kept) std::memcpy(constants, g_mem + Constants, ConstantBytes);
+}
 
 extern "C" void nl_coop_install(void) {
     const char* on = std::getenv("PWR_NL_COOP");
@@ -165,5 +289,8 @@ extern "C" void nl_coop_install(void) {
     ok = ok && rt_add_call_hook(IsLuigi, [](CPU* c) {
         if (who && !twin) { c->r[0] = 1; c->r[15] = c->r[14]; }
     });
+    if (std::getenv("PWR_NL_COOP_MEMLOG")) { std::memcpy(constants, g_mem + Constants, ConstantBytes); constants_kept = true; }
+    if (std::getenv("PWR_NL_COOP_MEMLOG")) ok = ok && rt_add_call_hook(New, NewHook) && rt_add_call_hook(New2, NewHook) && rt_add_call_hook(LoadArchive, LoadHook) && rt_add_call_hook(0x336194, ListHook);
+    installed = ok;
     std::fprintf(stderr, ok ? "[coop] on: a second player in every course\n" : "[coop] no room for its hooks\n");
 }

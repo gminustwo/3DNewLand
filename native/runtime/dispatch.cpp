@@ -169,6 +169,10 @@ void NoteMissing(const CPU* c) {
     }
     std::fprintf(stderr, "native: interpreting %08x (%s): the native code lacks it (lr=%08x)\n", c->r[15],
                  c->thumb ? "Thumb" : "ARM", c->r[14]);
+    if (std::getenv("PWR_NL_COOP_MEMLOG")) {   // (the registers as the jump was made: the interpreter changes them)
+        for (int i = 0; i < 15; i++) std::fprintf(stderr, "%s r%d=%08x", i ? "" : "native: at the jump:", i, c->r[i]);
+        std::fputc('\n', stderr);
+    }
     const char* out = std::getenv("NL_NATIVE_ENTRIES_OUT");
     const std::string path = out ? out : entries_file;
     if (path.empty() || !listed.insert(at).second) {
