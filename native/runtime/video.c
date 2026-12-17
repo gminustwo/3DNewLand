@@ -1770,6 +1770,69 @@ static void test_pad_frame(void) {
     held = want;
 #endif
 }
+/* Two players (nl/coop.cpp): the second player's controller is the one that is not the first player's (the one used last
+   before the second came, gc); with a single one it is his, and the first player has the keyboard. Its events go to
+   input.c's second pad instead, out of the settings (there every pad goes through the menus). 1: the event was his.
+   PWR_TEST_PAD2=<s>:<buttons>,...: his, as PWR_TEST_PAD scripts the first's, without an SDL pad (a b x y lb rb, sright
+   sleft sup sdown). */
+static SDL_GameController *second_pad(void) {
+    SDL_GameController *only = NULL; int n = 0;
+    for (int i = 0; i < MAX_PADS; i++) if (gcs[i]) { n++; only = gcs[i]; if (gc && gcs[i] != gc) return gcs[i]; }
+    return n == 1 && !getenv("PWR_TEST_PAD2") ? only : NULL;
+}
+static int second_pad_event(const SDL_Event *e) {
+    static int trig[2];
+    static int playing;
+    const int on = nl_coop_playing() && nl_world_in_play() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
+    if (on != playing) { playing = on; input_second_release(); trig[0] = trig[1] = 0; }
+    if (!on) return 0;
+    const int button = e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_CONTROLLERBUTTONUP;
+    if (!button && e->type != SDL_CONTROLLERAXISMOTION) return 0;
+    SDL_GameController *c = pad_of(button ? e->cbutton.which : e->caxis.which);
+    if (!c || c != second_pad()) return 0;
+    if (button) {
+        if (input_pad_control(e->cbutton.button) == C_START || e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK) return 0;   /* (pause, the menus: as any pad's) */
+        input_second_sdl(e->cbutton.button, e->type == SDL_CONTROLLERBUTTONDOWN);
+        return 1;
+    }
+    const int s = pad_slot(c), a = e->caxis.axis;
+    if (s < 0 || a >= SDL_CONTROLLER_AXIS_MAX) return 1;
+    gcs_axis[s][a] = e->caxis.value;
+    if (a == SDL_CONTROLLER_AXIS_TRIGGERLEFT || a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        const int t = a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT, was = trig[t], now = input_trigger_pulled(t, e->caxis.value, &trig[t]);
+        if (now != was) input_second_sdl(t ? PAD_TRIGGER_RIGHT : PAD_TRIGGER_LEFT, now);
+        return 1;
+    }
+    input_second_sticks(pad_axis(c, SDL_CONTROLLER_AXIS_LEFTX), -pad_axis(c, SDL_CONTROLLER_AXIS_LEFTY),
+                        pad_axis(c, SDL_CONTROLLER_AXIS_RIGHTX), -pad_axis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+    return 1;
+}
+static void test_pad2_frame(void) {
+    static const char *script; static int state = -1; static double t0; static unsigned held;
+    if (state < 0) { script = getenv("PWR_TEST_PAD2"); state = script != NULL; t0 = now_s(); }
+    if (!state) return;
+    static const char *const names[] = { "a", "b", "x", "y", "lb", "rb", "sright", "sleft", "sup", "sdown" };
+    static const int buttons[] = { SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+                                   SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER };
+    extern double nl_test_clock(double t0);
+    const double t = nl_test_clock(t0); unsigned want = 0;
+    for (const char *p = script; p && *p; ) {
+        char *end; const double at = strtod(p, &end);
+        if (end == p || *end != ':' || at > t) break;
+        want = 0;
+        for (p = end + 1; *p && *p != ','; ) {
+            const size_t n = strcspn(p, "+,");
+            for (int b = 0; b < 10; b++) if (strlen(names[b]) == n && !strncmp(p, names[b], n)) want |= 1u << b;
+            p += n; if (*p == '+') p++;
+        }
+        if (*p == ',') p++;
+    }
+    if (want == held) return;
+    for (int b = 0; b < 6; b++) if ((want ^ held) >> b & 1) input_second_sdl(buttons[b], want >> b & 1);
+    input_second_sticks((want >> 6 & 1 ? 32767 : 0) - (want >> 7 & 1 ? 32767 : 0), (want >> 8 & 1 ? 32767 : 0) - (want >> 9 & 1 ? 32767 : 0), 0, 0);
+    fprintf(stderr, "native: PWR_TEST_PAD2 at %.1f s: %#x\n", t, want);
+    held = want;
+}
 static int select_in_combo(int button) {   /* the Select button is in a combo with others: it acts when it comes up */
     const unsigned bit = input_combo_bit(button);
     for (int i = 0; i < COMBO_COUNT; i++) { const unsigned m = input_combo(i); if ((m & bit) && m != bit) return 1; }
@@ -2380,7 +2443,7 @@ static void bottom_draw(const Img *sb, uint32_t idx) {
 #endif
 
 int video_frame(void) {
-    test_pad_frame();
+    test_pad_frame(); test_pad2_frame();
     {   /* PWR_TEST_STALL=<from s>,<every s>,<ms>: the main thread held that long now and then, from that run time on, as a
            controller scan after a Bluetooth reconnect held it (292 ms on 2026-11-19): the game's next frame then measures
            all of it */
@@ -2422,6 +2485,7 @@ int video_frame(void) {
             extern int nl_touchpad_event(const SDL_Event *e, float msx, float msy);
             if (nl_touchpad_event(&e, msx, msy)) continue;
         }
+        if (second_pad_event(&e)) continue;   /* two players: the second one's controller */
         if (combo_event(&e)) continue;   /* Quick save or Quick load on a gamepad combo: its last button goes no further */
         /* the settings overlay: F1 and Select (its binding) open and close it; while it shows, or waits for a key or button to
            bind, it takes the input. In a text field Select's key is the field's (Backspace by default: it closed the menu

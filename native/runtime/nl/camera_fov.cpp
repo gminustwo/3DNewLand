@@ -263,7 +263,7 @@ void PerspectiveHook(CPU* c) {
     // (#13) the player's Camera zoom (Samus Returns' setting, 0.70 to 1.50: below 1 wider): the game's field of view
     // (its tangent) times f = 1 / zoom, up and across alike, on top of what a wider or taller view adds; noted like the
     // widening, so the game's own readers of it get the game's back (FovCopyHook)
-    const float f = 1.f / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
+    const float f = nl_coop_widen() / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
     const bool own = std::fabs(f - 1.f) < 1e-3f;
     if (want > a + 1e-3f && want < 8.f) {   // wider
         if (!widen) {

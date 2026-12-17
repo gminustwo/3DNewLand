@@ -51,6 +51,7 @@ double last_now = 0.0;
 bool MapFrame();   // (below: the touch screen shows a world map)
 
 float ViewAspectWanted(float ww, float wh) {
+    if (P::coop.load(std::memory_order_relaxed)) return P::WideAspect;
     if (P::aspect_4_3.load(std::memory_order_relaxed)) return P::FourThreeAspect;
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;

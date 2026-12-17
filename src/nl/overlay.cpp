@@ -34,6 +34,10 @@ extern "C" void nl_touchpad_draw(float w, float h);   // (#1) the touch controls
 extern "C" int pica_vk_preload_progress(int* done, int* total);   // (#32) native/runtime/pica_vk.c
 #endif
 
+#ifdef NL_NATIVE
+extern "C" void nl_coop_want(int on);   // runtime/nl/coop.cpp
+#endif
+
 namespace NL {
 namespace {
 
@@ -666,6 +670,9 @@ void PlayerSettings::Publish() const {
     const PlayerSettings s = AsPlayed();
     P::widescreen = s.widescreen;
     P::ultrawide = s.ultrawide;
+#ifdef NL_NATIVE
+    nl_coop_want(s.two_players);
+#endif
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
     P::zoom = s.camera_zoom;
@@ -1861,6 +1868,14 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 original_row();
                 DrawSaveSync(l, label_width);
             }
+#ifdef NL_NATIVE
+            // 3dnewland: two players (runtime/nl/coop.cpp), from the next course on
+            row("Two players");
+            player_changed |= OnOff("##twoplayers", &p.two_players);
+            Note("Mario and Luigi play the courses together on this computer, from the next course you enter. The second "
+                 "player has the second controller; with one controller, the first player has the keyboard. Who falls or is "
+                 "left behind floats in a bubble: jump to come back. The picture is 16:9 while this is on.");
+#endif
 #if defined(NL_NATIVE) && !defined(__ANDROID__)
             // 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp), on and off at once
             row("Discord Rich Presence");

@@ -95,6 +95,7 @@ void PlayerSettings::Load(const std::string& path) {
     if (std::none_of(Languages.begin(), Languages.end(), [&](const Language& l) { return l.value == language; })) {
         language = 1;   // English
     }
+    flag("two_players", two_players);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
@@ -168,6 +169,7 @@ void PlayerSettings::Save(const std::string& path) const {
     number("damage_taken", damage_taken);
     number("damage_dealt", damage_dealt);
     number("language", language);
+    flag("two_players", two_players);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);

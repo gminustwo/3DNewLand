@@ -40,6 +40,9 @@ void input_set_stick_deadzone(int percent);       /* the left stick's dead zone,
 int input_stick_deadzone(void);
 int input_trigger_pulled(int right, int value, int *held);   /* a trigger's axis (0..32767) -> pressed or not, with *held its state */
 void input_pad_button(int pos_button, int down); /* raw joysticks, positional: 0=south 1=east 2=west 3=north 4=L 5=R 6=select 7=start 8..11=dpad up/down/left/right */
+void input_second_sdl(int sdl_button, int down);   /* the second player's controller (two players), through the bindings */
+void input_second_sticks(int x, int y, int rx, int ry);   /* -32768..32767, y up positive */
+void input_second_release(void);
 void input_pad_release(void);                   /* the pad went away: its buttons come up */
 void input_pad_stick(int x, int y);             /* -32768..32767, y up positive */
 void input_pad_rstick(int x, int y);            /* the right stick, the same: the D-pad under the option below */

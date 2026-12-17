@@ -89,6 +89,7 @@ struct PlayerSettings {
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
     int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
+    bool two_players = false; ///< 3dnewland: a second player in the courses (runtime/nl/coop.cpp), on a second controller
     bool discord_presence = true; ///< 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp)
     /// 3dnewland (a PC): a Randovania seed's game connection (runtime/soc.c) takes other devices' connections, not
     /// only this computer's. Off by default; the Android app always takes them.

@@ -281,6 +281,53 @@ void input_touchpad(unsigned controls, int sx, int sy, int stick) {
     pthread_mutex_lock(&I); touch_keys = k; touch_sx = sx; touch_sy = sy; touch_stick = stick; pthread_mutex_unlock(&I);
 }
 
+/* The second player's controller (nl/coop.cpp; video.c gives it the buttons and sticks of the pad that is his): through the
+   same bindings as the first's, as the 3DS's buttons and circle pad. */
+static unsigned char second_held[SDL_CONTROLLER_BUTTON_MAX + 2];   /* each held button's control + 1 as at its press, the triggers last */
+static int second_x, second_y, second_rx, second_ry;
+void input_second_sdl(int button, int down) {
+    const int slot = button == PAD_TRIGGER_LEFT ? SDL_CONTROLLER_BUTTON_MAX : button == PAD_TRIGGER_RIGHT ? SDL_CONTROLLER_BUTTON_MAX + 1 : button;
+    if (slot < 0 || slot >= SDL_CONTROLLER_BUTTON_MAX + 2) return;
+    const int circle = dpad_circle(button), c = circle >= 0 ? circle : input_pad_control(button);
+    pthread_mutex_lock(&I); second_held[slot] = (unsigned char)(down ? c + 1 : 0); pthread_mutex_unlock(&I);
+}
+void input_second_sticks(int x, int y, int rx, int ry) {
+    pthread_mutex_lock(&I); second_x = x; second_y = y; second_rx = rx; second_ry = ry; pthread_mutex_unlock(&I);
+}
+void input_second_release(void) {
+    pthread_mutex_lock(&I); memset(second_held, 0, sizeof second_held); second_x = second_y = second_rx = second_ry = 0; pthread_mutex_unlock(&I);
+}
+/* a stick past its dead zone (round: its distance from the middle), scaled so the circle pad starts from nothing at the
+   zone's edge and reaches its rim with the stick's */
+static void circle_of_stick(int px, int py, int *ax, int *ay) {
+    const double r = sqrt((double)px * px + (double)py * py), dead = stick_dead * 32768.0 / 100.0;
+    *ax = *ay = 0;
+    if (r <= dead || r <= 0) return;
+    double k = (r - dead) / (32768.0 - dead) / r * 32768.0;
+    if (r * k > 32768.0) k = 32768.0 / r;
+    *ax = (int)lrint(px * k * CIRCLE_MAX / 32768.0);
+    *ay = (int)lrint(py * k * CIRCLE_MAX / 32768.0);
+}
+int nl_coop_second_input(uint32_t *buttons, int *x, int *y) {
+    int up = 0, down = 0, left = 0, right = 0;
+    uint32_t b = 0;
+    pthread_mutex_lock(&I);
+    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX + 2; i++) {
+        const int c = second_held[i] - 1;
+        if (c == C_CUP) up = 1; else if (c == C_CDOWN) down = 1; else if (c == C_CLEFT) left = 1; else if (c == C_CRIGHT) right = 1;
+        else if (c >= 0) b |= ctrl_bit[c];
+    }
+    circle_of_stick(second_x, second_y, x, y);
+    if (left != right || up != down) { *x = (right - left) * CIRCLE_MAX; *y = (up - down) * CIRCLE_MAX; }
+    const int ax = abs(second_rx), ay = abs(second_ry);
+    if (rstick_dpad && (ax > ay ? ax : ay) >= 16000) b |= ax > ay ? (second_rx > 0 ? B_RIGHT : B_LEFT) : (second_ry > 0 ? B_UP : B_DOWN);
+    pthread_mutex_unlock(&I);
+    const int blocked = nl_input_blocked();
+    *buttons = blocked ? 0 : b;
+    if (blocked) *x = *y = 0;
+    return 1;
+}
+
 /* the mouse in play (video.c): fire = the left button (3DS Y, Shoot); aim = the right one, Free Aim (L held) with the
    circle pad all the way toward (x, y), a unit vector, y up */
 void input_mouse(int fire, int aim, float x, float y) {
@@ -360,15 +407,7 @@ void input_update(void) {
     /* the stick past its dead zone (round: the stick's distance from the middle), scaled so the circle pad starts from
        nothing at its edge and reaches its rim with the stick's */
     int ax = 0, ay = 0;
-    {
-        const double r = sqrt((double)pad_x * pad_x + (double)pad_y * pad_y), dead = stick_dead * 32768.0 / 100.0;
-        if (r > dead && r > 0) {
-            double k = (r - dead) / (32768.0 - dead) / r * 32768.0;
-            if (r * k > 32768.0) k = 32768.0 / r;
-            ax = (int)lrint(pad_x * k * CIRCLE_MAX / 32768.0);
-            ay = (int)lrint(pad_y * k * CIRCLE_MAX / 32768.0);
-        }
-    }
+    circle_of_stick(pad_x, pad_y, &ax, &ay);
     if (touch_stick && (touch_sx || touch_sy)) {   /* (#1) the touch controls' stick */
         ax = (int)lrint((double)touch_sx * CIRCLE_MAX / 32767.0);
         ay = (int)lrint((double)touch_sy * CIRCLE_MAX / 32767.0);

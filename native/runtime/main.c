@@ -1009,7 +1009,7 @@ int main(int argc, char **argv) {
     { extern void nl_sm3dl_cheats_install(void); nl_sm3dl_cheats_install(); }   /* the CHEATS tab's (nl/screen.cpp) */
     { extern void nl_sm3dl_rumble_install(void); nl_sm3dl_rumble_install(); }   /* vibration at Mario's death (#17) */
     { extern void nl_sm3dl_fixes_install(void); nl_sm3dl_fixes_install(); }   /* a job request queued twice mended (nl/screen.cpp) */
-    { extern void nl_coop_install(void); nl_coop_install(); }   /* a second player (nl/coop.cpp) */
+    nl_coop_install();   /* two players (nl/coop.cpp) */
     { extern void nl_vsync_test_install(void); nl_vsync_test_install(); }   /* PWR_NL_VSYNC (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
