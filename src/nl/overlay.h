@@ -280,12 +280,6 @@ struct ModsSnapshot {
     bool dump_option = true;     ///< Dump can be changed (not on a 3dnewland without libpng)
     unsigned dumped = 0;         ///< 3dnewland: the textures dumped this session
     std::string dump_folder;     ///< 3dnewland: where they go
-    /// 3dnewland: Henriko Magnifico's SM3DL 4K pack: 0 not offered, 1 downloaded here, 2 its page opened
-    int download_option = 0;
-    bool download_installed = false; ///< The pack this downloaded is in the packs folder
-    int download_state = 0;          ///< 0 none, 1 under way, 2 installed, 3 failed
-    float download_progress = -1.f;  ///< 0..1, or -1
-    std::string download_note;       ///< The download's step, or what went wrong
     /// 3dnewland: AlonBorodAHub's 60 FPS patch, made into a game mod: 0 not offered, 1 installed from here
     int fps60_option = 0;
     bool fps60_installed = false;    ///< The mod this made is in the game mods folder
@@ -451,7 +445,6 @@ struct OverlayAction {
         LauncherPlaceConfirm,     ///< 3dnewland (Android): the move confirmed
         LauncherPlaceCancel,      ///< 3dnewland (Android): the move not wanted
         QuitToLauncher,           ///< 3dnewland: end the game and open the launcher (a game started without it)
-        TexturePackDownload,      ///< 3dnewland: download the SM3DL 4K pack (`value` 1), or stop (0)
         Fps60Install,             ///< 3dnewland: make AlonBorodAHub's 60 FPS patch a game mod (`value` 1)
         LauncherSyncKeep,         ///< 3dnewland: save sync's conflict: this device's save goes to the server
         LauncherSyncUseServer,    ///< 3dnewland: save sync's conflict: the server's save in place of this device's
@@ -485,8 +478,6 @@ public:
     void SetPlayerSettings(const PlayerSettings& settings);
     void SetControls(const ControlsSnapshot& controls);
     void SetMods(const ModsSnapshot& mods);
-    /// 3dnewland: the 4K pack's download, each frame while it changes (the rest of the snapshot stays)
-    void SetDownload(int state, float progress, const std::string& note, bool installed);
     void SetFps60(int state, const std::string& note, bool installed);
     /// 3dnewland: the launcher's state; while it is active the menu stays open.
     void SetLauncher(const LauncherSnapshot& launcher);

@@ -31,9 +31,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   anisotropic filtering, video presets, a camera zoom (out to 0.70 to see more around Mario,
   or in to 1.50), and the distance fog off if you like.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset (the whites go to 2.5 times paper white by default).
-- **Texture packs** in Azahar's format, and Henriko Magnifico's SM3DL 4K pack a click away:
-  the TEXTURES tab downloads it and puts it in place. The left stick's click (or T) turns them
-  off and on in play, to compare with the game's own.
+- **Texture packs** in Azahar's format. The left stick's click (or T) turns them off and on
+  in play, to compare with the game's own.
 - Stereoscopic 3D (side by side), V-Sync, an FPS counter.
 - **Controller vibration** (the 3DS has none): the controller shakes when the game's camera does
   (a ground pound's landing, Mario hurt, Thwomps, Bowser, explosions), as strongly as it does,
@@ -150,9 +149,8 @@ The settings menu (F1, Back + Start) has these tabs:
 - **CHEATS**: Invincible (enemies and spikes don't hurt Mario; a pit, lava or poison still costs
   a life), Infinite lives (no life is lost) and Stop the timer (a course's timer stays at its
   full time and never runs down).
-- **TEXTURES**: texture packs (in `user/mods/textures/`, the first listed wins), a button that
-  downloads Henriko Magnifico's SM3DL 4K pack (175 MB) into that folder, and the dumping of the
-  game's textures.
+- **TEXTURES**: texture packs (in `user/mods/textures/`, each in its own folder; the first
+  listed wins) and the dumping of the game's textures.
 - **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form). MODS lists
   the game mods (in `user/mods/game/`) and installs AlonBorodAHub's 60 FPS patch as one: it
   downloads the patch (3 KB) from its author's GitHub, checks it, and makes the executable
@@ -274,10 +272,9 @@ It needs Python 3 with capstone, and a C++ compiler. The library goes into
 
 3DNewLand is built on [msr2ds](https://github.com/gminustwo/msr2ds), the native
 *Metroid: Samus Returns* port: its recompiler, 3DS runtime, renderer, launcher and menus.
-The SM3DL 4K texture pack the TEXTURES tab downloads is Henriko Magnifico's; it comes from
-their server and is not part of 3DNewLand. The 60 FPS patch the MODS tab installs is
+The 60 FPS patch the MODS tab installs is
 AlonBorodAHub's ([mario-3d-land-60fps](https://github.com/AlonBorodAHub/mario-3d-land-60fps));
-it is downloaded from its author's GitHub and is not part of 3DNewLand either.
+it is downloaded from its author's GitHub and is not part of 3DNewLand.
 
 ## License
 
