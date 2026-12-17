@@ -195,7 +195,7 @@ set(NL_NATIVE_SOURCES
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
   runtime/nl/music.cpp runtime/nl/music_decoders.c
-  runtime/nl/launcher.cpp runtime/nl/discord.cpp
+  runtime/nl/launcher.cpp runtime/nl/discord.cpp runtime/nl/coop.cpp
   runtime/nl/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/nl/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
