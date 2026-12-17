@@ -24,7 +24,10 @@ version="$(sed -n 's/^set(NL_NATIVE_VERSION "\([^"]*\)").*/\1/p' "$root/native/C
 [ -n "$version" ] || { echo "no NL_NATIVE_VERSION in native/CMakeLists.txt" >&2; exit 1; }
 [ -x "$linuxdeploy" ] || { echo "no linuxdeploy at $linuxdeploy (set LINUXDEPLOY)" >&2; exit 1; }
 
-cmake -S "$root/native" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release ${sdl:+-DNL_SDL2_SOURCE="$sdl"} \
+# NL_NETDEPS: online co-op's libraries (tools/build_netdeps.sh; default ~/3dnewland-netdeps, built there when missing)
+netdeps="${NL_NETDEPS:-$HOME/3dnewland-netdeps}"
+bash "$root/tools/build_netdeps.sh" "$netdeps"
+cmake -S "$root/native" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DNL_NETDEPS="$netdeps" ${sdl:+-DNL_SDL2_SOURCE="$sdl"} \
       ${zstd:+-DNL_ZSTD_SOURCE="$zstd"}
 ninja -C "$build" -j "$jobs" 3dnewland
 
@@ -51,6 +54,7 @@ cp "$root/tools/package/README.txt" "$appdir/usr/share/doc/3dnewland/README.txt"
 cp "$root/native/LICENSE" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-3.0.txt"
 cp "$root/license.txt" "$appdir/usr/share/doc/3dnewland/LICENSE-GPL-2.0.txt"
 cp "$root/externals/nl-imgui/LICENSE.txt" "$appdir/usr/share/doc/3dnewland/LICENSE-Dear-ImGui.txt"
+for f in "$netdeps"/licenses/*; do cp "$f" "$appdir/usr/share/doc/3dnewland/LICENSE-online-$(basename "$f")"; done   # online co-op's libraries
 cp "$root/native/runtime/shaders/fsr/LICENSE-AMD-FidelityFX.txt" "$appdir/usr/share/doc/3dnewland/"
 cp "$root/native/runtime/drm_lease/LICENSE-MHGU-Recomp.txt" "$appdir/usr/share/doc/3dnewland/"   # the leased second display, MIT
 if [ -n "$zstd" ]; then cp "$zstd/LICENSE" "$appdir/usr/share/doc/3dnewland/LICENSE-zstd.txt"   # zstd, BSD

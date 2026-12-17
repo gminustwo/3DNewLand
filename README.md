@@ -24,6 +24,9 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   game's camera is widened to the whole view, so enemies, blocks and coins at the sides are there
   instead of popping in ("Draw only the 3DS's view" turns this off), and the world maps fill the
   view at the game's own framing.
+- **Two players, here or online**: Mario and Luigi play the courses together, as in *Super Mario 3D World*, on two
+  controllers or with a friend over the internet by a room code, through a private relay. See
+  [Playing together](#playing-together).
 - **30 FPS as the game runs it, and 60, 90, 120 or 144 FPS** by frame interpolation (pictures
   between the game's frames, one frame behind). Or the game itself draws 60 frames a second
   with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
@@ -87,6 +90,29 @@ Both can also be put in place by hand over USB, after the app's first start: the
 The app has no in-app update: install a newer APK over it, and your saves and settings stay.
 If its launcher then says the native code was built for another version, build it again on
 the PC.
+
+## Playing together
+
+The menu's **CO-OP** tab (F1, or Back + Start). Mario and Luigi play every course together; each has his own power-ups.
+Who falls, or is left far behind, loses a life and floats in a bubble beside the other: jump to come back. The course
+starts again only when both are out, and either one ends it at its goal pole. The camera follows both and widens as they
+part. With two players the picture is 16:9. In Toad Houses and on the maps, player 1 is alone.
+
+- **On one computer:** turn on **Two players here**. The second player has the second controller. With a single
+  controller, the second player has it and the first one plays on the keyboard. It starts with the next course you enter.
+- **Online, to host:** choose **Host: a friend joins my game** in the game's menu and give your friend the room code it
+  shows. Your game stops for some seconds while it is sent to them (about 20 MB), then you play on from where you were,
+  with your friend as player 2.
+- **Online, to join:** type the code and choose **Join my friend's game**. Your own game waits: your place in it comes
+  back when you leave, and your saves are never touched (your friend's are kept apart, in `user/native-save-online`).
+
+Both players need the same version of 3DNewLand, the same game file and the same game mods (texture packs don't matter).
+The host's computer and the guest's play at the speed of the slower one. Save states wait until the session ends.
+
+**Private relay only** (on by default) sends everything through Cloudflare's relay, encrypted from one computer to the
+other, so neither player sees the other's internet address. Turn it off, on both computers, to connect straight when
+that works. The room service sees the room code and passes on the few messages the two need to find each other; it is
+the one 3D New World and the other gminustwo ports use.
 
 ## Controls
 
@@ -170,6 +196,8 @@ with it on).
 - The game decides what to draw for the 3DS's own view, but it sends much beyond it (in World
   1-1, a quarter to a third of its draws lie wholly outside), so 21:9 and 32:9 show the level
   around it. Something that still appears late at the far left or right is worth a report.
+- Two players is new: not every course, boss and cannon has been played through with it. If something goes wrong, a
+  report with the log of the session helps (online, both players' logs).
 - The title screen's "Press A to Start!" and the HOME Menu line are on the touch screen and
   are not shown: press A or Start on the title.
 - The save import is built in (from msr2ds) but has not been tried with this game yet. Game
@@ -234,7 +262,8 @@ libpng with zlib. The version is `NL_NATIVE_VERSION` in `native/CMakeLists.txt`.
 
 ```sh
 pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,SDL2,zstd,libpng,vulkan-headers,vulkan-loader,shaderc}
-cmake -S native -B build -G Ninja && cmake --build build -j 8
+bash tools/build_netdeps.sh build/netdeps-win   # online play's libraries, once (without them it is left out)
+cmake -S native -B build -G Ninja -DNL_NETDEPS=build/netdeps-win && cmake --build build -j 8
 build/3dnewland.exe                      # from the UCRT64 shell; its user folder is build/user
 python tools/package/windows.py build    # -> dist/3dnewland-<version>-windows-x64.zip
 ```
@@ -275,6 +304,11 @@ It needs Python 3 with capstone, and a C++ compiler. The library goes into
 The 60 FPS patch the MODS tab installs is
 AlonBorodAHub's ([mario-3d-land-60fps](https://github.com/AlonBorodAHub/mario-3d-land-60fps));
 it is downloaded from its author's GitHub and is not part of 3DNewLand.
+
+Two players was made with the help of [RedPepper](https://github.com/3dsdecomp/redpepper), the decompilation of
+*Super Mario 3D Land*, whose names for the game's functions showed the way. Online play uses
+[libdatachannel](https://github.com/paullouisageneau/libdatachannel) and libjuice (MPL 2.0), usrsctp (BSD), plog (MIT)
+and Mbed TLS (Apache 2.0): the `LICENSE-online-*` files in the packages.
 
 ## License
 

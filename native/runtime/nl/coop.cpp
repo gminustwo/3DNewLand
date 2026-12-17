@@ -20,6 +20,7 @@
 #include <cstring>
 #include "cpu.h"
 #include "nl.h"
+#include "same_math.h"
 #include "nl/cheats.h"
 #include "nl/overlay.h"
 #include "nl/presentation.h"
@@ -291,7 +292,7 @@ void BubbleFrame(int p, uint32_t pressed) {   // in place of his movement
     const float pull = std::min(1.0f, 0.05f + static_cast<float>(gone) * 0.01f);
     float at[3];
     for (uint32_t k = 0; k < 3; ++k) {
-        const float to = Float(other + 4 * k) + (k == 1 ? 260.0f + 12.0f * std::sin(static_cast<float>(gone % 628) * 0.12f) : 0.0f);
+        const float to = Float(other + 4 * k) + (k == 1 ? 260.0f + 12.0f * static_cast<float>(SameMath::Sin(static_cast<double>(gone) * 0.12)) : 0.0f);
         at[k] = Float(mine + 4 * k) + (to - Float(mine + 4 * k)) * pull;
     }
     Place(p, at);

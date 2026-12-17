@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.9")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.2.0a")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -417,7 +417,8 @@ endif()
 
 # Online co-op (runtime/nl/coop_net.c, netrelay.cpp): libdatachannel over Mbed TLS, static, built by tools/build_netdeps.sh
 # into NL_NETDEPS. Without them the program still builds: online play is left out (the menu says so).
-set(NL_NETDEPS "" CACHE PATH "tools/build_netdeps.sh's prefix: online co-op (empty: left out)")
+set(NL_NETDEPS "" CACHE STRING "tools/build_netdeps.sh's prefix: online co-op (empty: left out)")
+get_filename_component(NL_NETDEPS "${NL_NETDEPS}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}/..")   # (a relative one: from the repository)
 if(NL_NETDEPS AND EXISTS "${NL_NETDEPS}/lib/libdatachannel.a")
   set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
                               INCLUDE_DIRECTORIES "${NL_NETDEPS}/include")
