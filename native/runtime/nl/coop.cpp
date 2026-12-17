@@ -7,6 +7,7 @@
 // pad, IsLuigi) is answered for that player: its functions run nested, with `who` and the pad set for it.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,19 +24,22 @@ constexpr uint32_t Register = 0x276868;
 // Where a course's setup registers its player: the call returns there, r6 is the scene, and its stack's +0x38 is what the
 // player was set up with. (The title's returns to 0x125aa8, a Toad House's to 0x17f3b4; a third to 0x31b0f4: alone there.)
 constexpr uint32_t CourseRegisters = 0x12355c, CourseInfo = 0x38;
-constexpr uint32_t GetPlayer = 0x189158, IsLuigi = 0x277ce4;
+constexpr uint32_t GetPlayerPos = 0x27a5c4, GetPlayer = 0x189158, IsLuigi = 0x277ce4;
 constexpr uint32_t New = 0x2932a8, Construct = 0x2768a4, InitInfo = 0x27687c, GetTrans = 0x280284;
 constexpr uint32_t PlayerSize = 0x15c, InitSpecial = 0x60;           // (its place in the class's table)
 // A port's pad: GetPad answers with the recording the title's demo plays, and with none (0) in play, where the pad is the
 // controllers' first (+4). Its fields: pressed now, let go now, held, the left stick (two floats, up to 1).
 constexpr uint32_t GetPad = 0x24edd0, Controllers = 0x3e26bc;
 constexpr uint32_t PadTrigger = 0, PadRelease = 4, PadHold = 0x10c, PadStick = 0x118, PadBytes = 0x130;
+constexpr uint32_t ActorMovement = 0x26df3c;   // what 258 of the 268 actor classes move by
 constexpr uint32_t Movement = 0x132a58, Control = 0x1326fc, AttackSensor = 0x130430, ReceiveMsg = 0x1302c4;
 
 uint32_t player1, player2;
 bool twin;              // (a test, PWR_NL_COOP=2: the second player is the same brother as the first)
-thread_local int who;   // whose code this thread runs: 0 the game's player, 1 the second
+thread_local int who;         // whose code this thread runs: 0 the game's player (or no player's), 1 the second
+thread_local uint32_t asking;   // the actor whose code this thread runs (0: none, or a player)
 
+bool Code(uint32_t a) { return a >= 0x00100000 && a < 0x003a2000 && !(a & 3); }
 bool Valid(uint32_t a) { return a >= 0x00100000 && !(a & 3) && k_region_state(a) != 0; }
 
 // One of the game's functions, run to its end from a hook; the CPU is put back, its r0 is the answer.
@@ -151,11 +155,172 @@ void PadTell(uint32_t pad) {   // (finding its fields: PWR_NL_COOP_PADLOG=1, the
     std::fprintf(stderr, "[coop] pad:%s\n", line);
 }
 
+// ---- which player the rest of the game means ----
+// Where an actor is: its pose keeper's first vector (what GetTrans answers with).
+uint32_t Trans(uint32_t actor) {
+    const uint32_t pose = Valid(actor) ? rd32(actor + 0x14) : 0;
+    return Valid(pose) ? pose + 4 : 0;
+}
+float Apart(uint32_t a, uint32_t b) {   // the square of the distance between two actors
+    const uint32_t p = Trans(a), q = Trans(b);
+    if (!p || !q) return 1e30f;
+    const float x = Float(p) - Float(q), y = Float(p + 4) - Float(q + 4), z = Float(p + 8) - Float(q + 8);
+    return x * x + y * y + z * z;
+}
+// A player out of play floats in a bubble by the other one (dead, or left behind); dying: his death has begun.
+struct Out { bool bubble = false, dying = false; uint32_t since = 0, normal = 0; } out[2];
+uint32_t frames_run, between, apart_frames;   // the course's frames; the point between the players (a guest vector)
+float share = 0.5f;                           // how much of that point is the second player's
+bool InPlay(int p) { return !out[p].bubble && !out[p].dying; }
+// The one the scene, the camera's areas and the interface mean: the first in play, else the one not in a bubble.
+int Lead() { return InPlay(0) ? 0 : InPlay(1) ? 1 : out[0].bubble ? 1 : 0; }
+// The player the code running now means: its own when it is a player's; the nearer one in play for any other actor.
+uint32_t Meant() {
+    if (!player2) return 0;
+    if (who) return player2;
+    if (asking && InPlay(0) && InPlay(1)) return Apart(asking, player2) < Apart(asking, player1) ? player2 : player1;
+    return Lead() ? player2 : player1;
+}
+// The camera's own code asking where the player is (the helper its five classes share, and its states)
+bool CameraAsks(uint32_t from) {
+    struct Span { uint32_t lo, hi; };
+    static constexpr Span Spans[] = {{0x25becc, 0x25c040}, {0x2529b4, 0x252ab0}, {0x2cfbb4, 0x2cfc10}, {0x36f9a0, 0x36fba0}, {0x263abc, 0x264040}};
+    for (const Span& s : Spans) if (from >= s.lo && from < s.hi) return true;
+    return false;
+}
+void ActorHook(CPU* c) {   // an actor moves: it is the one asking until it is done
+    const uint32_t self = c->r[0];
+    if (!player2 || asking || who || self == player1 || self == player2) return;
+    asking = self;
+    const CPU at = *c;
+    c->r[14] = EXIT_MAGIC;
+    rt_run(c);
+    asking = 0;
+    const uint32_t r0 = c->r[0];
+    *c = at;
+    c->r[0] = r0;
+    c->r[15] = at.r[14];
+}
+// (PWR_NL_COOP_ASKERS=1) who asks for the player outside of any actor's code: the camera, the scene, the interface
+void AskerTell(CPU* c, uint32_t from) {
+    static const bool on = std::getenv("PWR_NL_COOP_ASKERS") != nullptr;
+    if (!on || !player2 || who || asking) return;
+    static uint32_t seen[200]; static int n;
+    for (int i = 0; i < n; ++i) if (seen[i] == c->r[14]) return;
+    if (n == 200) return;
+    seen[n++] = c->r[14];
+    std::fprintf(stderr, "[coop] asked for %s by %08x\n", from ? "his place" : "him", c->r[14]);
+}
+
+// (PWR_NL_COOP_STATUS=1) what a player's status object (+0x98, its questions the scene asks) answers, each change
+void StatusTell(CPU* c) {
+    static const bool on = std::getenv("PWR_NL_COOP_STATUS") != nullptr;
+    static uint32_t last[2] = {~0u, ~0u};
+    static int told;
+    if (!on || told > 400) return;
+    const uint32_t players[2] = {player1, player2};
+    for (int p = 0; p < 2; ++p) {
+        const uint32_t status = Valid(players[p]) ? rd32(players[p] + 0x98) : 0, table = Valid(status) ? rd32(status) : 0;
+        if (table < 0x003a2000 || table >= 0x003e1000) continue;
+        uint32_t bits = 0;
+        const int before = who;
+        who = p;
+        for (uint32_t k = 0; k < 14; ++k) {
+            const uint32_t f = rd32(table + 4 * k);
+            if (f < 0x00100000 || f >= 0x003a2000) break;
+            if (Run(c, f, status) & 0xff) bits |= 1u << k;
+        }
+        who = before;
+        if (bits == last[p]) continue;
+        last[p] = bits; ++told;
+        const uint32_t at = Run(c, GetTrans, players[p]);
+        const uint32_t dying = rd32(status + 8), state = Valid(dying) ? rd32(dying) : 0;
+        std::fprintf(stderr, "[coop] status of %s, frame %u: %04x at height %.0f; dying: [%08x]=%08x, [+4]=%08x\n", p ? "Luigi" : "Mario", course_frame, bits,
+                     Valid(at) ? Float(at + 4) : 0.0f, dying, state, Valid(state) ? rd32(state + 4) : 0);
+    }
+}
+
+// ---- out of play: the bubble ----
+constexpr uint32_t Dying = 4, OnGround = 0;        // (which of the status object's questions)
+constexpr uint32_t ActionSetup = 0x14, ActionTeardown = 0x18, TakeLife = 0x138c38;   // (the graph's step calls +0x10, update)
+constexpr uint32_t JumpButtons = 0x3;              // A and B
+constexpr float FarApart = 1700.0f, TooFar = 2600.0f;
+uint32_t PlayerOf(int p) { return p ? player2 : player1; }
+bool Answer(CPU* c, int p, uint32_t question) {
+    const uint32_t status = rd32(PlayerOf(p) + 0x98), table = Valid(status) ? rd32(status) : 0;
+    if (!Valid(table)) return false;
+    const int before = who;
+    who = p;
+    const bool yes = Run(c, rd32(table + 4 * question), status) & 0xff;
+    who = before;
+    return yes;
+}
+uint32_t Graph(int p) { const uint32_t status = rd32(PlayerOf(p) + 0x98); return Valid(status) ? rd32(status + 8) : 0; }
+// where a player is, in both places that hold it, and at rest
+void Place(int p, float x, float y, float z) {
+    const uint32_t trans = Trans(PlayerOf(p)), held = rd32(PlayerOf(p) + 0x74), property = Valid(held) ? rd32(held) : 0;
+    for (const uint32_t at : {trans, property}) if (Valid(at)) { SetFloat(at, x); SetFloat(at + 4, y); SetFloat(at + 8, z); }
+    if (Valid(property)) for (uint32_t k = 0; k < 12; k += 4) SetFloat(property + 0x24 + k, 0.0f);
+}
+void ToBubble(CPU* c, int p, const char* why, bool died) {
+    const uint32_t graph = Graph(p), now = Valid(graph) ? rd32(graph) : 0;
+    if (!Valid(now) || !Valid(out[p].normal)) return;
+    const int before = who;
+    who = p;
+    if (now != out[p].normal) {   // out of what he was doing (his death), as the graph goes from one action to another
+        const uint32_t was = rd32(now + 4), next = rd32(out[p].normal + 4);
+        const uint32_t leave = Valid(was) && Valid(rd32(was)) ? rd32(rd32(was) + ActionTeardown) : 0;
+        const uint32_t enter = Valid(next) && Valid(rd32(next)) ? rd32(rd32(next) + ActionSetup) : 0;
+        if (!Code(leave) || !Code(enter)) {
+            std::fprintf(stderr, "[coop] the player's actions are not as expected (%08x, %08x): no bubble\n", leave, enter);
+            who = before;
+            return;
+        }
+        Run(c, leave, was);
+        wr32(graph, out[p].normal);
+        Run(c, enter, next);
+    }
+    who = before;
+    out[p].bubble = true; out[p].dying = false; out[p].since = frames_run;
+    if (died) Run(c, TakeLife, 0);
+    std::fprintf(stderr, "[coop] frame %u: %s in a bubble (%s)\n", frames_run, p ? "Luigi" : "Mario", why);
+}
+void BubbleFrame(int p, uint32_t pressed) {   // in place of his movement
+    const uint32_t other = Trans(PlayerOf(1 - p));
+    if (!other) return;
+    const uint32_t mine = Trans(PlayerOf(p)), gone = frames_run - out[p].since;
+    const float bob = 12.0f * std::sin(static_cast<float>(gone) * 0.12f), pull = std::min(1.0f, 0.05f + static_cast<float>(gone) * 0.01f);
+    const float to[3] = {Float(other), Float(other + 4) + 260.0f + bob, Float(other + 8)};
+    Place(p, Float(mine) + (to[0] - Float(mine)) * pull, Float(mine + 4) + (to[1] - Float(mine + 4)) * pull, Float(mine + 8) + (to[2] - Float(mine + 8)) * pull);
+    if (gone < 45 || !(pressed & JumpButtons)) return;
+    out[p].bubble = false;
+    std::fprintf(stderr, "[coop] frame %u: %s back in play\n", frames_run, p ? "Luigi" : "Mario");
+}
+// Once a frame, before the first player moves: the point between the two, and the one left behind.
+void FrameStart(CPU* c) {
+    ++frames_run;
+    const uint32_t a = Trans(player1), b = Trans(player2);
+    if (!a || !b || !Valid(between)) return;
+    const float want = InPlay(0) && InPlay(1) ? 0.5f : Lead() ? 1.0f : 0.0f;
+    share += std::clamp(want - share, -0.025f, 0.025f);
+    for (uint32_t k = 0; k < 12; k += 4) SetFloat(between + k, Float(a + k) + (Float(b + k) - Float(a + k)) * share);
+    if (!InPlay(0) || !InPlay(1)) { apart_frames = 0; return; }
+    const float far = std::sqrt(Apart(player1, player2));
+    apart_frames = far > FarApart ? apart_frames + 1 : 0;
+    if (apart_frames < 45 && far < TooFar) return;
+    // who leaves the other behind: the one moving away from him faster
+    const uint32_t va = rd32(rd32(player1 + 0x74)) + 0x24, vb = rd32(rd32(player2 + 0x74)) + 0x24;
+    float away = 0;
+    for (uint32_t k = 0; k < 12; k += 4) away += (Float(va + k) + Float(vb + k)) * (Float(a + k) - Float(b + k));
+    ToBubble(c, away >= 0 ? 1 : 0, "left behind", false);
+}
+
 // A player's own function: run nested as that player, then back to its caller.
 void AsPlayer(CPU* c) {
     const uint32_t self = c->r[0];
     if (!player2) return;
     const int want = self == player2 ? 1 : self == player1 ? 0 : who;
+    if ((self == player1 || self == player2) && out[want].bubble) { c->r[0] = 0; c->r[15] = c->r[14]; return; }   // (nothing reaches him)
     if (want == who) return;
     const int before = who;
     const CPU at = *c;
@@ -170,19 +335,40 @@ void AsPlayer(CPU* c) {
     c->thumb = at.r[14] & 1;
 }
 
+thread_local bool moving_first;
 void MovementHook(CPU* c) {
     const uint32_t self = c->r[0];
-    if (self == player1 && who == 0) PadTell(FirstPad());
-    if (script && player2 && self == player1 && who == 0) ScriptFrame(c);
-    static int frames;
-    if (player2 && self == player2 && who == 0 && ++frames % 60 == 1 && frames < 1800) {
-        const uint32_t a = Run(c, GetTrans, player1), b = Run(c, GetTrans, player2);
-        if (Valid(a) && Valid(b))
-            std::fprintf(stderr, "[coop] frame %d: Mario at %.0f %.0f %.0f, Luigi at %.0f %.0f %.0f\n", frames, Float(a), Float(a + 4),
-                         Float(a + 8), Float(b), Float(b + 4), Float(b + 8));
+    if (!player2 || who || moving_first || (self != player1 && self != player2)) return;
+    const int p = self == player2 ? 1 : 0;
+    if (p == 0) {
+        PadTell(FirstPad());
+        if (script) ScriptFrame(c);
+        StatusTell(c);
+        FrameStart(c);
+    } else {
+        SecondPad();
     }
-    if (player2 && self == player2 && who == 0) SecondPad();
-    AsPlayer(c);
+    if (out[p].bubble) {
+        const uint32_t pad = p ? pad2 : course_frame ? pad1 : FirstPad();
+        BubbleFrame(p, pad ? rd32(pad + PadTrigger) : 0);
+        if (out[p].bubble) { c->r[15] = c->r[14]; return; }
+    }
+    const CPU at = *c;
+    who = p;
+    moving_first = true;
+    c->r[14] = EXIT_MAGIC;
+    rt_run(c);
+    moving_first = false;
+    who = 0;
+    *c = at;
+    c->r[15] = at.r[14];
+    if (!out[p].normal && Answer(c, p, OnGround)) out[p].normal = rd32(Graph(p));
+    const bool dying = Answer(c, p, Dying);
+    if (dying && !out[p].dying) {
+        out[p].dying = true;
+        if (InPlay(1 - p)) ToBubble(c, p, "he died", true);
+        else std::fprintf(stderr, "[coop] frame %u: %s died, the last in play\n", frames_run, p ? "Luigi" : "Mario");
+    } else if (!dying) out[p].dying = false;
 }
 
 // ---- what a second player's setup loads and allocates (PWR_NL_COOP_MEMLOG=1) ----
@@ -305,6 +491,10 @@ void RegisterHook(CPU* c) {
     pad2 = Run(c, New, PadBytes, stage);
     pad1 = script ? Run(c, New, PadBytes, stage) : 0;
     pad1_held = pad2_held = 0;
+    between = Run(c, New, 12, stage);
+    out[0] = out[1] = Out{};
+    frames_run = apart_frames = 0;
+    share = 0.5f;
     if (script) ScriptStart();
     if (!Valid(made) || !Valid(pad2)) { std::fprintf(stderr, "[coop] no memory for a second player\n"); return; }
     const CPU at = *c;
@@ -351,7 +541,8 @@ bool MoreRoom() {   // (again after a save state is loaded: the game's constants
 static bool installed;
 extern "C" void nl_coop_loaded(void) {   // a save state was loaded
     if (!installed) return;
-    player1 = player2 = pad1 = pad2 = course_frame = 0;
+    player1 = player2 = pad1 = pad2 = course_frame = between = frames_run = 0;
+    out[0] = out[1] = Out{};
     if (!MoreRoom()) std::fprintf(stderr, "[coop] the lists' rooms are not where they were after a save state: the next course may stop\n");
     if (constants_kept) std::memcpy(constants, g_mem + Constants, ConstantBytes);
 }
@@ -370,8 +561,14 @@ extern "C" void nl_coop_install(void) {
     }
     bool ok = rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook);
     for (const uint32_t f : {Control, AttackSensor, ReceiveMsg}) ok = ok && rt_add_call_hook(f, AsPlayer);
+    ok = ok && rt_add_call_hook(ActorMovement, ActorHook);
     ok = ok && rt_add_call_hook(GetPlayer, [](CPU* c) {
-        if (who && player2) { c->r[0] = player2; c->r[15] = c->r[14]; }
+        AskerTell(c, 0);
+        if (const uint32_t p = Meant()) { c->r[0] = p; c->r[15] = c->r[14]; }
+    });
+    ok = ok && rt_add_call_hook(GetPlayerPos, [](CPU* c) {
+        AskerTell(c, 1);
+        if (player2 && between && frames_run && !who && !asking && CameraAsks(c->r[14])) { c->r[0] = between; c->r[15] = c->r[14]; }
     });
     ok = ok && rt_add_call_hook(GetPad, [](CPU* c) {
         const uint32_t pad = who ? pad2 : course_frame ? pad1 : 0;   // (the first player's own: the game's, unless scripted)
