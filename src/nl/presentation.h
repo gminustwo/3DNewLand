@@ -45,6 +45,8 @@ inline constexpr float TallAspect = 16.f / 10.f;
 /// below (a quarter more), filling a 4:3 screen and with bars at the sides of a wider one; out of
 /// play the game's own 5:3. Widescreen, ultrawide and 16:10 are off with it (PlayerSettings::AsPlayed).
 inline std::atomic<bool> aspect_4_3{false};
+/// Two players (3dnewland, nl/coop.cpp): the view is 16:9 whatever the window and the settings
+inline std::atomic<bool> coop{false};
 inline constexpr float FourThreeAspect = 4.f / 3.f;
 /// The view's aspect in effect, set by the single-screen layout from the window (3dnewland's
 /// compositor.cpp): 16:10 to 32:9 with widescreen, 4:3 in 4:3 mode, else 5:3.

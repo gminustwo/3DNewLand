@@ -8,6 +8,7 @@
 #include "release.h"
 #include "runtime.h"
 #include "state.h"
+#include "step.h"
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -50,7 +51,9 @@ static pthread_cond_t tcv[MAX_THREADS];
 static uint8_t t_blocked[MAX_THREADS];
 static KObject **t_wo[MAX_THREADS]; static int t_nwo[MAX_THREADS];
 static pthread_cond_t TC = PTHREAD_COND_INITIALIZER;   /* the timer thread's */
-static void wake_index(int i) { if (t_blocked[i]) pthread_cond_signal(&tcv[i]); }
+static int step_on;   /* step mode (below), under K */
+static void step_wake(KThread *t);
+static void wake_index(int i) { if (step_on) step_wake(threads[i]); else if (t_blocked[i]) pthread_cond_signal(&tcv[i]); }
 static void wake_obj(KObject *o);
 static void wake_ready(void);
 
@@ -71,6 +74,7 @@ void k_nest(int d) { if (cur) cur->nest += d; }
 static struct { uint64_t t; int16_t who; uint16_t code; uint32_t a, b; } *evs;
 static uint32_t ev_n; static int ev_on = -1; static uint64_t ev_from;
 static uint64_t now_ns(void);
+static uint64_t guest_ns(void);   /* the game's clock: the same, but in step mode */
 void k_ev(int code, uint32_t a, uint32_t b) {
     if (ev_on == 0) return;
     if (ev_on < 0) { const char *e = getenv("PWR_EVTRACE"); ev_on = e != NULL; if (!e) return;
@@ -108,7 +112,7 @@ static uint64_t now_ns(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)(t.tv_sec - t0.tv_sec) * 1000000000ull + (uint64_t)(t.tv_nsec - t0.tv_nsec);
 }
-uint64_t k_ticks(void) { return (uint64_t)((__uint128_t)now_ns() * TICKS_PER_SEC / 1000000000ull); }
+uint64_t k_ticks(void) { return (uint64_t)((__uint128_t)guest_ns() * TICKS_PER_SEC / 1000000000ull); }
 
 /* (#37, 2.5.4) The kernel's lock (K): the frame thread's waits for it, and who held it meanwhile. 2.5.3's log from a
    Galaxy S25+ (the game's threads at nice -8): in the late frames the game's thread was still off the processor ~8-11 ms
@@ -779,7 +783,9 @@ static int kwait_until(uint64_t deadline) {   /* the frame thread's time in it: 
     g_k_frame_at = was;
     return r;
 }
+static int step_wait(uint64_t deadline);
 static int kwait_until_(uint64_t deadline) {
+    if (step_on && cur) return step_wait(deadline);
     if (cur) give_token(cur);   /* blocking: let another guest thread run */
     if (cur && cur->abandon) return 0;   /* a save state is loading */
     k_ev(6, 0, 0);
@@ -803,7 +809,7 @@ static int kwait_until_(uint64_t deadline) {
     if (cur && cur->abandon) r = 0;
     return r;
 }
-static uint64_t deadline_from(int64_t ns) { return ns < 0 ? UINT64_MAX : now_ns() + (uint64_t)ns; }
+static uint64_t deadline_from(int64_t ns) { return ns < 0 ? UINT64_MAX : guest_ns() + (uint64_t)ns; }
 
 void k_signal(KObject *o) {
     k_lock(); o->signaled = 1; wake_obj(o); pthread_mutex_unlock(&K);
@@ -827,19 +833,26 @@ static int best_ready(KThread *self) {
 }
 static int freeze_req;
 static void freeze_note(void);
-static void give_token(KThread *self) { if (running == self) { running = NULL; wake_ready(); freeze_note(); } }
+static void step_next(void);
+static int step_take(KThread *self);
+static void give_token(KThread *self) {
+    if (running != self) return;
+    running = NULL;
+    if (step_on) step_next(); else { wake_ready(); freeze_note(); }
+}
 /* the threads waiting for the token (they sort out among themselves who takes it) */
-static void wake_ready(void) { for (int i = 0; i < MAX_THREADS; i++) if (threads[i] && threads[i]->ready) wake_index(i); }
+static void wake_ready(void) { if (!step_on) for (int i = 0; i < MAX_THREADS; i++) if (threads[i] && threads[i]->ready) wake_index(i); }
 /* the threads waiting for o */
 static void wake_obj(KObject *o) {
     for (int i = 0; i < MAX_THREADS; i++) {
         if (!t_blocked[i] || !t_nwo[i]) continue;
-        for (int k = 0; k < t_nwo[i]; k++) if (t_wo[i][k] == o) { pthread_cond_signal(&tcv[i]); break; }
+        for (int k = 0; k < t_nwo[i]; k++) if (t_wo[i][k] == o) { if (step_on) step_wake(threads[i]); else pthread_cond_signal(&tcv[i]); break; }
     }
 }
 static uint64_t ks_wait_ns, ks_waits, ks_pre_ns, ks_pres;   /* PWR_GX_STATS: ready threads waiting for the token (k_stats) */
 static void take_token(KThread *self) {
     if (running == self) return;
+    if (step_on && step_take(self)) return;
     self->ready = 1;
     /* a higher-priority thread that becomes ready (an interrupt's event, a timer) runs at the running thread's next loop
        head or function return, as on the 3DS, not only at its next svc or the end of its 1 ms slice */
@@ -860,8 +873,8 @@ static void take_token(KThread *self) {
     if (!self->abandon) running = self;
 }
 /* a guest thread about to wait for something outside the kernel (gsp.c: room in the GX queue) lets the others run meanwhile */
-void k_wait_outside_begin(const char *what) { if (!cur) return; cur->outside = what; k_lock(); give_token(cur); pthread_mutex_unlock(&K); }
-void k_wait_outside_end(void) { if (!cur) return; cur->outside = NULL; k_lock(); take_token(cur); pthread_mutex_unlock(&K); }
+void k_wait_outside_begin(const char *what) { if (!cur || step_on) return; cur->outside = what; k_lock(); give_token(cur); pthread_mutex_unlock(&K); }
+void k_wait_outside_end(void) { if (!cur || step_on) return; cur->outside = NULL; k_lock(); take_token(cur); pthread_mutex_unlock(&K); }
 void k_stats(void) {
     k_lock();
     fprintf(stderr, "kernel: token waits behind a lower-priority thread %llu x %.3f ms, others %llu x %.3f ms\n",
@@ -869,9 +882,125 @@ void k_stats(void) {
     ks_wait_ns = ks_waits = ks_pre_ns = ks_pres = 0;
     pthread_mutex_unlock(&K);
 }
+/* ---- step mode (step.h): all of it under K ----
+ * A thread that stops (a wait, a sleep, its end, a system call that made a higher-priority one ready) picks the next one
+ * itself; with none ready it is the one that moves the game's clock on, event by event, until one is. */
+#define STEP_VBLANK 16666667ull   /* 60 Hz */
+#define STEP_DSP 4888780ull       /* 160 samples at 32728 Hz */
+static uint64_t step_ns, step_vb, step_dsp;   /* the game's clock; when the next VBlank and DSP frame are due on it */
+static int64_t step_seq, step_front;          /* the order threads became ready in; the place before all of them */
+static int step_idling, step_want;            /* a thread is moving the clock on; the next state loaded starts step mode */
+static uint32_t step_n;                       /* the next VBlank's number */
+int k_step(void) { return step_on; }
+void k_step_want(int on) { step_want = on; }
+static uint64_t guest_ns(void) { return step_on ? step_ns : now_ns(); }
+static void step_wake(KThread *t) { if (t && t->st_wait && !t->st_ready) { t->st_ready = 1; t->st_seq = ++step_seq; } }
+static KThread *step_best(void) {
+    KThread *b = NULL;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        KThread *t = threads[i];
+        if (!t || t->finished || !t->st_ready) continue;
+        if (!b || sched_prio(t) < sched_prio(b) || (sched_prio(t) == sched_prio(b) && t->st_seq < b->st_seq)) b = t;
+    }
+    return b;
+}
+static int step_timer(uint64_t *due);
+static void step_fire(int i);
+static void step_event(void) {   /* the clock to the next thing due, and that done */
+    uint64_t at = UINT64_MAX; KThread *late = NULL;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        KThread *t = threads[i];
+        if (t && !t->finished && t->st_wait && !t->st_ready && t->st_deadline < at) { at = t->st_deadline; late = t; }
+    }
+    uint64_t timer_at = UINT64_MAX; const int timer = step_timer(&timer_at);
+    int what = late ? 0 : -1;
+    if (timer >= 0 && timer_at < at) { at = timer_at; what = 1; }
+    if (step_dsp < at) { at = step_dsp; what = 2; }
+    if (step_vb < at) { at = step_vb; what = 3; }
+    if (at > step_ns) step_ns = at;
+    switch (what) {
+    case 0: late->st_timeout = 1; step_wake(late); break;
+    case 1: step_fire(timer); break;
+    case 2:
+        step_dsp += STEP_DSP;
+        pthread_mutex_unlock(&K); dsp_step(); k_lock();
+        break;
+    case 3: {
+        const uint32_t n = step_n++;
+        step_vb += STEP_VBLANK;
+        pthread_mutex_unlock(&K);
+        if (!step_frame(n)) k_step_end();
+        k_lock();
+        break; }
+    }
+}
+static void step_next(void) {   /* no thread runs: the next one, or the clock on until there is one */
+    while (step_on && !running && !step_idling) {
+        KThread *b = step_best();
+        if (b) { b->st_ready = 0; running = b; pthread_cond_signal(&tcv[b->index]); return; }
+        step_idling = 1; step_event(); step_idling = 0;
+    }
+}
+static int step_take(KThread *self) {   /* self's turn; 0 when step mode ended meanwhile */
+    if (self->abandon) return 1;
+    if (!self->st_ready) { self->st_ready = 1; self->st_seq = ++step_seq; }
+    step_next();
+    t_blocked[self->index] = 1;
+    while (step_on && running != self && !self->abandon) { pthread_cond_wait(&tcv[self->index], &K); k_held(); }
+    t_blocked[self->index] = 0;
+    if (running == self || self->abandon) { self->st_ready = 0; return 1; }
+    return 0;
+}
+static int step_wait(uint64_t deadline) {   /* kwait_until, in step mode: 0 when the deadline ended it */
+    KThread *t = cur;
+    if (t->abandon) return 0;
+    t->st_wait = 1; t->st_timeout = 0; t->st_deadline = deadline;
+    t_blocked[t->index] = 1;
+    if (running == t) running = NULL;
+    step_next();
+    while (step_on && running != t && !t->abandon) { pthread_cond_wait(&tcv[t->index], &K); k_held(); }
+    t_blocked[t->index] = 0; t->st_wait = 0;
+    return !t->abandon && !t->st_timeout;
+}
+static void step_yield(KThread *t) {   /* sleep(0): behind the others of its priority */
+    t->st_ready = 1; t->st_seq = ++step_seq;
+    if (running == t) running = NULL;
+    take_token(t);
+}
+static void step_start(uint64_t now) {   /* a state was loaded, its threads parked: they go on one at a time from here */
+    step_on = 1; step_want = 0;
+    step_ns = now; step_vb = now + STEP_VBLANK; step_dsp = now + STEP_DSP;
+    step_seq = MAX_THREADS; step_front = 0; step_n = 0; step_idling = 0;
+    for (int i = 0; i < MAX_THREADS; i++) if (threads[i]) {
+        KThread *t = threads[i];
+        t->st_ready = !t->finished; t->st_seq = i + 1; t->st_wait = t->st_timeout = 0;
+    }
+    running = NULL;
+}
+void k_step_end(void) {
+    k_lock();
+    if (step_on) {
+        struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n);   /* the host's clock goes on from the game's */
+        const uint64_t nn = (uint64_t)n.tv_sec * 1000000000ull + (uint64_t)n.tv_nsec, base = nn > step_ns ? nn - step_ns : 0;
+        t0.tv_sec = (time_t)(base / 1000000000ull); t0.tv_nsec = (long)(base % 1000000000ull);
+        step_on = 0;
+        for (int i = 0; i < MAX_THREADS; i++) if (threads[i]) pthread_cond_signal(&tcv[i]);
+        pthread_cond_signal(&TC);
+        fprintf(stderr, "[step] step mode off after %u VBlanks\n", step_n);
+    }
+    pthread_mutex_unlock(&K);
+}
+
 /* svc boundary: re-acquire the token, or hand it to a strictly higher-priority ready thread */
 static void sched_point(KThread *self) {
     k_lock();
+    if (step_on) {
+        KThread *b = running == self ? step_best() : NULL;
+        if (b && sched_prio(b) < sched_prio(self)) { self->st_ready = 1; self->st_seq = --step_front; running = NULL; }   /* (first again among its own) */
+        take_token(self);
+        pthread_mutex_unlock(&K);
+        return;
+    }
     if (running == self) {
         if (freeze_req && self->nest <= 1) give_token(self);   /* a save state: stop here */
         else for (int i = 0; i < MAX_THREADS; i++) { KThread *o = threads[i];
@@ -961,7 +1090,7 @@ static KThread *new_thread(void) {
 }
 
 static void thread_finish(KThread *t) {
-    k_lock(); t->finished = 1; give_token(t); wake_obj(t->obj); pthread_mutex_unlock(&K);
+    k_lock(); t->finished = 1; if (step_on) wake_obj(t->obj); give_token(t); wake_obj(t->obj); pthread_mutex_unlock(&K);
 }
 
 /* a guest thread's host thread: runs it; when a save state is loaded, parks, then runs the thread's saved state (a wait
@@ -1037,6 +1166,19 @@ static void query_memory(uint32_t addr, uint32_t *base, uint32_t *size, uint32_t
 #define MAX_TIMERS 64
 typedef struct { KObject *o; uint64_t due, interval; int armed; } Timer;
 static Timer timers[MAX_TIMERS];
+static void timer_fire(Timer *tm, uint64_t n) {   /* due at or before n */
+    tm->o->signaled = 1;
+    if (tm->interval) { tm->due += tm->interval; if (tm->due < n) tm->due = n + tm->interval; }
+    else tm->armed = 0;
+    wake_obj(tm->o);
+    if (tm->o->reset_type == 2) tm->o->signaled = 0;   /* pulse: wakes the current waiters only */
+}
+static int step_timer(uint64_t *due) {   /* step mode: the timer due first */
+    int first = -1;
+    for (int i = 0; i < MAX_TIMERS; i++) if (timers[i].o && timers[i].armed && timers[i].due < *due) { *due = timers[i].due; first = i; }
+    return first;
+}
+static void step_fire(int i) { timer_fire(&timers[i], step_ns); }
 static pthread_t timer_thread;
 static void *timer_main(void *arg) {
     (void)arg;
@@ -1045,17 +1187,12 @@ static void *timer_main(void *arg) {
     k_lock();
     for (;;) {
         k_held();   /* (back from its wait below) */
+        if (step_on) { pthread_cond_wait(&TC, &K); continue; }
         uint64_t n = now_ns(), next = UINT64_MAX;
         for (int i = 0; i < MAX_TIMERS; i++) {
             Timer *tm = &timers[i];
             if (!tm->o || !tm->armed) continue;
-            if (tm->due <= n) {
-                tm->o->signaled = 1;
-                if (tm->interval) { tm->due += tm->interval; if (tm->due < n) tm->due = n + tm->interval; }
-                else tm->armed = 0;
-                wake_obj(tm->o);
-                if (tm->o->reset_type == 2) tm->o->signaled = 0;   /* pulse: wakes the current waiters only */
-            }
+            if (tm->due <= n) timer_fire(tm, n);
             if (tm->armed && tm->due < next) next = tm->due;
         }
         /* not kwait_until: this host thread holds no run token */
@@ -1303,6 +1440,7 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         nt->cpu.tls = VA_TLS + 0x200u * (uint32_t)nt->index;
         nt->cpu.r[0] = c->r[2]; nt->cpu.r[13] = c->r[3]; nt->cpu.r[14] = EXIT_MAGIC;
         ThreadStart *s = malloc(sizeof *s); s->t = nt;
+        if (step_on) { k_lock(); nt->st_ready = 1; nt->st_seq = ++step_seq; pthread_mutex_unlock(&K); }
         pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64u << 20);
         pthread_create(&th, &at, thread_main, s); pthread_detach(th);
         k_trace("CreateThread entry=%08x prio=%d cpu=%d lr=%08x -> %x", c->r[1], (int)c->r[0], (int)c->r[4], c->r[14], nt->handle);
@@ -1311,6 +1449,12 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
     case 0x09: k_trace("ExitThread"); thread_finish(t); pthread_exit(NULL);
     case 0x0A: { /* SleepThread(r0:r1 ns) */
         int64_t ns = (int64_t)(((uint64_t)c->r[1] << 32) | c->r[0]);
+        if (step_on && t) {
+            k_lock();
+            if (ns > 0) step_wait(guest_ns() + (uint64_t)ns); else step_yield(t);
+            pthread_mutex_unlock(&K);
+            return;
+        }
         static int sleep_trace = -1; if (sleep_trace < 0) sleep_trace = getenv("PWR_TRACE_SLEEP") != NULL;
         if (sleep_trace) fprintf(stderr, "sleep: [k%d] t=%.4f ns=%lld lr=%08x\n", t ? t->index : -1, k_ticks() / 268111856.0, (long long)ns, c->r[14]);
         const int limiter = t && g_k_limiter_lr && c->r[14] == g_k_limiter_lr;
@@ -1371,7 +1515,7 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
     case 0x1B: { /* SetTimer: r0 handle, initial ns r2:r3, interval ns r1:r4 */
         int64_t initial = (int64_t)(((uint64_t)c->r[3] << 32) | c->r[2]), interval = (int64_t)(((uint64_t)c->r[4] << 32) | c->r[1]);
         k_lock(); KObject *o = k_obj(c->r[0]); Timer *tm = o ? timer_for(o) : NULL;
-        if (tm) { tm->due = now_ns() + (uint64_t)(initial > 0 ? initial : 0); tm->interval = interval > 0 ? (uint64_t)interval : 0; tm->armed = 1; o->signaled = 0; pthread_cond_signal(&TC); }
+        if (tm) { tm->due = guest_ns() + (uint64_t)(initial > 0 ? initial : 0); tm->interval = interval > 0 ? (uint64_t)interval : 0; tm->armed = 1; o->signaled = 0; pthread_cond_signal(&TC); }
         pthread_mutex_unlock(&K);
         c->r[0] = tm ? RES_OK : RES_BAD_HANDLE; return;
     }
@@ -1456,10 +1600,11 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         c->r[0] = r; c->r[1] = (uint32_t)idx; return;
     }
     case 0x27: { k_lock(); KObject *o = k_obj(c->r[1]); if (o) o->refs++; c->r[1] = o ? k_new_handle(o) : 0; pthread_mutex_unlock(&K); c->r[0] = o ? RES_OK : RES_BAD_HANDLE; return; }
-    case 0x28: { uint64_t ns = now_ns();
+    case 0x28: { uint64_t ns = guest_ns();
+        if (step_on) step_ns += 1000;   /* (a loop that waits for the clock to move sees it move) */
         static _Atomic uint32_t timer_return;   /* (the release's: release.h; looked up at the first reading) */
         if (!timer_return) timer_return = nl_addr(FrameTimerReturn);
-        if (c->r[14] == timer_return) ns = frame_stamp_ns(c, ns);   /* the game's frame timer: its frame's VBlank (#73) */
+        if (!step_on && c->r[14] == timer_return) ns = frame_stamp_ns(c, ns);   /* the game's frame timer: its frame's VBlank (#73) */
         const uint64_t ticks = (uint64_t)((__uint128_t)ns * TICKS_PER_SEC / 1000000000ull);
         c->r[0] = (uint32_t)ticks; c->r[1] = (uint32_t)(ticks >> 32); (void)get_tick_lo; (void)get_tick_hi; return; }
     case 0x2D: { /* ConnectToPort: r1 name -> r1 session */
@@ -1510,7 +1655,13 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         c->r[0] = RES_OK; c->r[1] = (uint32_t)v; c->r[2] = (uint32_t)(v >> 32); return;
     }
     case 0x2C: c->r[0] = RES_OK; c->r[1] = 0; return;               /* GetThreadInfo */
-    case 0x3C: fprintf(stderr, "kernel: svcBreak(%u) at %08x\n", c->r[0], pc); abort();
+    case 0x3C: fprintf(stderr, "kernel: svcBreak(%u) at %08x\n", c->r[0], pc);
+        {   /* who stopped the game: its code's addresses on the stack (return addresses, mostly) */
+            extern uint32_t g_text_lo, g_text_hi; int shown = 0;
+            fprintf(stderr, "kernel: lr %08x r0-r3 %08x %08x %08x %08x stack:", c->r[14], c->r[0], c->r[1], c->r[2], c->r[3]);
+            for (uint32_t a = c->r[13]; a < c->r[13] + 0x400 && shown < 24; a += 4) { const uint32_t w = rd32(a); if (w >= g_text_lo && w < g_text_hi && !(w & 3)) { fprintf(stderr, " %08x", w); shown++; } }
+            fputc('\n', stderr);
+        } abort();
     case 0x3D: { /* OutputDebugString: r0 text, r1 length */
         uint32_t n = c->r[1] > 1024 ? 1024 : c->r[1];
         fprintf(stderr, "game: %.*s\n", (int)n, (const char *)(g_mem + c->r[0]));
@@ -1538,7 +1689,7 @@ static void init_config_pages(void) {
     wr8(VA_CONFIG + 0x14, 1);                 /* ENVINFO: retail */
     wr8(VA_CONFIG + 0x16, 1);                 /* UNITINFO */
     wr32(VA_CONFIG + 0x30, 0);                /* APPMEMTYPE */
-    wr32(VA_CONFIG + 0x40, 0x04000000);       /* APPMEMALLOC */
+    { const char *e = getenv("PWR_APPMEM"); wr32(VA_CONFIG + 0x40, e ? (uint32_t)strtoul(e, NULL, 0) : 0x06000000u); }   /* APPMEMALLOC: 96 MB, as a development 3DS's (a 3DS: 64); the game takes it all, and two players need more (nl/coop.cpp) */
     wr32(VA_CONFIG + 0x44, 0x02C00000);       /* SYSMEMALLOC */
     wr32(VA_CONFIG + 0x48, 0x01400000);       /* BASEMEMALLOC */
     wr32(VA_SHARED + 0x04, 1);                /* RUNNING_HW: product */
@@ -1671,7 +1822,7 @@ int k_state_mem_fixups(uint32_t *addr, int max) {
 void k_state_save(SBuf *b) {
     k_lock();
     ks_n = 0;
-    uint64_t now = now_ns(); SB(b, now);
+    uint64_t now = guest_ns(); SB(b, now);
     sb_u32(b, heap_next); sb_u32(b, linear_next); sb_u32(b, (uint32_t)g_main_prio);
     sb_u32(b, (uint32_t)nregions); sb_put(b, regions, sizeof *regions * (size_t)nregions);
     uint32_t nh = 0; for (int i = 0; i < MAX_HANDLES; i++) nh += handles[i] != NULL;
@@ -1795,7 +1946,7 @@ int k_state_load(SRd *r) {
     }
     memset(timers, 0, sizeof timers);
     uint32_t ntm = sr_u32(r);
-    uint64_t now = now_ns();
+    uint64_t now = step_want ? saved_now : now_ns();
     for (uint32_t i = 0; i < ntm && i < MAX_TIMERS && !r->bad; i++) {
         uint32_t id = sr_u32(r); uint64_t rel, interval; SR(r, rel); SR(r, interval); uint32_t armed = sr_u32(r);
         timers[i].o = ks_obj(id); timers[i].due = now + rel; timers[i].interval = interval; timers[i].armed = (int)armed;
@@ -1804,6 +1955,7 @@ int k_state_load(SRd *r) {
     pthread_cond_signal(&TC);
     memset(arb_waiters, 0, sizeof arb_waiters);
     running = NULL;
+    if (step_want) { step_start(saved_now); step_started(); }
     pthread_mutex_unlock(&K);
     return r->bad ? -1 : 0;
 }

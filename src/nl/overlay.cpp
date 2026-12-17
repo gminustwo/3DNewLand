@@ -34,6 +34,11 @@ extern "C" void nl_touchpad_draw(float w, float h);   // (#1) the touch controls
 extern "C" int pica_vk_preload_progress(int* done, int* total);   // (#32) native/runtime/pica_vk.c
 #endif
 
+#ifdef NL_NATIVE
+extern "C" void nl_coop_want(int on);   // runtime/nl/coop.cpp
+#include "nl/coop_net.h"
+#endif
+
 namespace NL {
 namespace {
 
@@ -666,6 +671,10 @@ void PlayerSettings::Publish() const {
     const PlayerSettings s = AsPlayed();
     P::widescreen = s.widescreen;
     P::ultrawide = s.ultrawide;
+#ifdef NL_NATIVE
+    nl_coop_want(s.two_players);
+    coop_net_set_direct(s.online_direct);
+#endif
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
     P::zoom = s.camera_zoom;
@@ -1072,6 +1081,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     if (!show) {
         DrawControlHints(static_cast<float>(width), static_cast<float>(height));
     }
+    if (!launching) DrawCoopState(scale, static_cast<float>(width), static_cast<float>(height), show);
     if (GetPlayerSettings().show_fps && !launching) {
         DrawFps(scale, static_cast<float>(width));
     }
@@ -1403,7 +1413,7 @@ ModsSnapshot Overlay::ModsCopy() {
 }
 
 bool Overlay::ModsTabShown() const {
-    return was_visible && (tab == 4 || tab == 5);   // DrawMenu's Mods and Textures
+    return was_visible && (tab == 5 || tab == 6);   // DrawMenu's Mods and Textures
 }
 
 void Overlay::ChangeMods(OverlayAction::Kind kind, int value,
@@ -1600,6 +1610,137 @@ void Overlay::DrawTexturePacks(float label_width, const std::function<void()>& d
     DrawModsFooter(snapshot, packs_note);
 }
 
+// 3DNewLand: the CO-OP page: two players on this computer, or online with a friend (runtime/nl/coop.cpp, coop_net.c)
+bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
+    bool changed = false;
+#ifdef NL_NATIVE
+    const auto row = [&](const char* label) {
+        Label(label, label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+    CoopNetStatus net;
+    coop_net_status(&net);
+    const bool online = net.phase != NET_OFF;
+    Note("Mario and Luigi play the courses together. Who falls, or is left behind, floats in a bubble beside the other: "
+         "jump to come back. The course starts again only when both are out. The picture is 16:9 with two players.");
+    ImGui::Spacing();
+    row("Two players here");
+    ImGui::BeginDisabled(online);
+    changed |= OnOff("##twoplayers", &p.two_players);
+    ImGui::EndDisabled();
+    Note("On this computer, from the next course you enter. The second player has the second controller; with one "
+         "controller, the second player has it and the first one the keyboard.");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    if (!net.available) {
+        row("Online");
+        ImGui::TextUnformatted("Not in this build");
+        return changed;
+    }
+    if (in_launcher) {
+        row("Online");
+        ImGui::TextUnformatted("With a friend, by a room code");
+        Note("Start the game, then open this page in its menu (F1, or Back + Start) to host a game or join one.");
+    } else if (!online) {
+        const ImVec2 button{-FLT_MIN, 0.f};
+        row("Play online");
+        if (ImGui::Button("Host: a friend joins my game", button)) coop_net_host();
+        Note("You are player 1. Your friend joins wherever you are, and plays the courses with you from the next one you enter.");
+        static char code[16];
+        row("Friend's room code");
+        ImGui::InputTextWithHint("##roomcode", "six letters and digits", code, sizeof code, ImGuiInputTextFlags_CharsUppercase);
+        // the menu's choose button types in the field when it is reached, as Enter and a click do (ImGui's own is the top one)
+        const ImGuiKey choose = ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+        if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && ImGui::IsKeyPressed(choose, false)) ImGui::SetKeyboardFocusHere(-1);
+        row("");
+        ImGui::BeginDisabled(std::strlen(code) < 6);
+        if (ImGui::Button("Join my friend's game", button)) coop_net_join(code);
+        ImGui::EndDisabled();
+        Note("You are player 2. Your own game waits, with your place in it and your saves as they are, and comes back when you leave.");
+        if (net.text[0]) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Theme::Orange));
+            ImGui::TextWrapped("%s", net.text);
+            ImGui::PopStyleColor();
+        }
+    } else {
+        if (net.host && net.code[0]) {
+            row("Your room code");
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Theme::Orange));
+            ImGui::TextUnformatted(net.code);
+            ImGui::PopStyleColor();
+            Note("Give it to your friend: they type it on this page of their own copy, the same version as yours.");
+        }
+        row("Online");
+        if (net.phase == NET_PLAYING) {
+            ImGui::Text("Playing as player %d%s", net.host ? 1 : 2, net.host ? " (the host)" : "");
+            row("Connection");
+            ImGui::Text("%s, %d ms", net.relayed ? "Private relay" : "Direct", net.ping_ms);
+            Note(net.host ? "The maps and menus are yours; your friend can pause too. Save states wait until the session ends."
+                          : "The maps and menus are your friend's; you can pause too. Save states wait until the session ends.");
+        } else if (net.phase == NET_SENDING && net.progress > 0.f) {
+            ImGui::ProgressBar(net.progress, {-FLT_MIN, 0.f});
+        } else {
+            ImGui::TextWrapped("%s", net.text[0] ? net.text : "...");
+        }
+        ImGui::Spacing();
+        row("");
+        if (ImGui::Button(net.phase == NET_PLAYING ? "Leave the session" : "Cancel", {-FLT_MIN, 0.f})) coop_net_leave();
+    }
+    ImGui::Spacing();
+    row("Private relay only");
+    ImGui::BeginDisabled(online);
+    bool relay_only = !p.online_direct;
+    if (OnOff("##relayonly", &relay_only)) {
+        p.online_direct = !relay_only;
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    Note("On: everything goes through the relay, and neither of you can see the other's internet address. Off: straight to "
+         "each other when that works, which can be a little quicker. Both of you need the same setting.");
+#else
+    (void)p; (void)in_launcher; (void)label_width;
+#endif
+    return changed;
+}
+
+// What the online session is doing, over the game: the room's code while a friend is awaited, the game on its way, the
+// other player late, why it ended (for some seconds). Not under the menu, whose page says it.
+void Overlay::DrawCoopState(float scale, float width, float height, bool menu) {
+#ifdef NL_NATIVE
+    (void)height;
+    static int last = NET_OFF;
+    static double ended = -100.0;
+    static std::string why;
+    CoopNetStatus net;
+    coop_net_status(&net);
+    if (net.phase == NET_OFF && last != NET_OFF) {
+        ended = Now();
+        why = net.text;
+    }
+    last = net.phase;
+    if (menu) return;
+    std::string text;
+    if (net.phase == NET_WAITING && net.code[0]) text = std::string("Room code  ") + net.code;
+    else if (net.phase == NET_SENDING && net.progress > 0.f && net.progress < 1.f)
+        text = (net.host ? "Sending the game  " : "Receiving the game  ") + std::to_string(static_cast<int>(net.progress * 100.f)) + "%";
+    else if (net.phase != NET_OFF && net.phase != NET_PLAYING) text = net.text;
+    else if (net.phase == NET_PLAYING && net.stalled > .6f) text = "Waiting for the other player...";
+    else if (net.phase == NET_OFF && !why.empty() && Now() - ended < 7.0) text = why;
+    if (text.empty()) return;
+    const float size = 22.f * scale;
+    const ImVec2 t = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+    const ImVec2 pos{(width - t.x) / 2.f, (GetPlayerSettings().show_fps ? 38.f : 12.f) * scale};
+    auto* draw = ImGui::GetForegroundDrawList();
+    draw->AddRectFilled({pos.x - 12.f * scale, pos.y - 6.f * scale}, {pos.x + t.x + 12.f * scale, pos.y + t.y + 6.f * scale},
+                        IM_COL32(0, 0, 0, 170), 8.f * scale);
+    draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(255, 255, 255, 255), text.c_str());
+#else
+    (void)scale; (void)width; (void)height; (void)menu;
+#endif
+}
+
 void Overlay::DrawFps(float scale, float width) {
     char label[32];
     std::snprintf(label, sizeof(label), "%.0f FPS", fps);
@@ -1630,7 +1771,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     bool emulator_changed = false;
 
     // An eighth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
-    const int TabCount = l.report_tab ? 8 : 7;
+    const int TabCount = l.report_tab ? 9 : 8;
     if (tab >= TabCount) tab = 0;
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
         requested_tab = (tab + TabCount - 1) % TabCount;
@@ -1710,13 +1851,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     // PageUp / PageDown (above) or a click change it; focus stays in the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
-        static constexpr const char* names[8] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "REPORT"};
+        static constexpr const char* names[9] = {"GAME", "CO-OP", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
         float px = 17.f * scale, track = 2.5f * scale;
         const float pad = 14.f * scale, h = 36.f * scale;
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const float avail = ImGui::GetContentRegionAvail().x;
-        float widths[8], total = 0.f;
+        float widths[9], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
         if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (the launcher's eight: smaller)
             const float k = std::max(.6f, room / total);
@@ -1957,7 +2098,11 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("Display", 1)) {
+        if (tab_item("Co-op", 1)) {
+            player_changed |= DrawCoop(p, l.active, label_width);
+            end_tab_item();
+        }
+        if (tab_item("Display", 2)) {
             original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10 and 4:3 mode wait until it's "
                           "off.");
             if (e.deck_preset) {
@@ -2283,7 +2428,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("HUD", 2)) {
+        if (tab_item("HUD", 3)) {
             original_note("The HUD and the menus are the game's own, on the touch screen: these rows are for the single "
                           "screen, and wait until it's off.");
             ImGui::BeginDisabled(original);
@@ -2319,7 +2464,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             ImGui::EndDisabled();
             end_tab_item();
         }
-        if (tab_item("Controls", 3)) {
+        if (tab_item("Controls", 4)) {
             DrawControls(scale, label_width, default_focus, [&] {
                 // (#1) the touch controls: phones and tablets (Android; elsewhere only for a test)
 #ifndef __ANDROID__
@@ -2350,15 +2495,15 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             });
             end_tab_item();
         }
-        if (tab_item("Mods", 4)) {
+        if (tab_item("Mods", 5)) {
             DrawGameMods(default_focus);
             end_tab_item();
         }
-        if (tab_item("Textures", 5)) {
+        if (tab_item("Textures", 6)) {
             DrawTexturePacks(label_width, default_focus);
             end_tab_item();
         }
-        if (tab_item("Cheats", 6)) {
+        if (tab_item("Cheats", 7)) {
             row("Invincible");
             player_changed |= OnOff("##invincible", &p.invincible);
             default_focus();
@@ -2373,7 +2518,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                  "partway through a course, the timer fills back up; time a clock adds is kept.");
             end_tab_item();
         }
-        if (l.report_tab && tab_item("Report", 7)) {
+        if (l.report_tab && tab_item("Report", 8)) {
             if (fresh) {
                 Act(OverlayAction::Kind::LauncherReportLogs);   // (the logs as they are now)
                 report_logs_pending = l.report_logs.empty();     // (the game's menu reads them when the tab first opens)

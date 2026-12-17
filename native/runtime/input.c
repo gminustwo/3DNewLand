@@ -6,6 +6,7 @@
  *               0xC8 8 entries {u16 x, u16 y, u32 valid}
  * The host updates once per VBlank and signals the PAD0 event. */
 #include "input.h"
+#include "step.h"
 #include "nl/nl.h"
 #include <SDL.h>
 #include <pthread.h>
@@ -281,6 +282,58 @@ void input_touchpad(unsigned controls, int sx, int sy, int stick) {
     pthread_mutex_lock(&I); touch_keys = k; touch_sx = sx; touch_sy = sy; touch_stick = stick; pthread_mutex_unlock(&I);
 }
 
+/* The second player's controller (nl/coop.cpp; video.c gives it the buttons and sticks of the pad that is his): through the
+   same bindings as the first's, as the 3DS's buttons and circle pad. */
+static unsigned char second_held[SDL_CONTROLLER_BUTTON_MAX + 2];   /* each held button's control + 1 as at its press, the triggers last */
+static int second_x, second_y, second_rx, second_ry;
+void input_second_sdl(int button, int down) {
+    const int slot = button == PAD_TRIGGER_LEFT ? SDL_CONTROLLER_BUTTON_MAX : button == PAD_TRIGGER_RIGHT ? SDL_CONTROLLER_BUTTON_MAX + 1 : button;
+    if (slot < 0 || slot >= SDL_CONTROLLER_BUTTON_MAX + 2) return;
+    const int circle = dpad_circle(button), c = circle >= 0 ? circle : input_pad_control(button);
+    pthread_mutex_lock(&I); second_held[slot] = (unsigned char)(down ? c + 1 : 0); pthread_mutex_unlock(&I);
+}
+void input_second_sticks(int x, int y, int rx, int ry) {
+    pthread_mutex_lock(&I); second_x = x; second_y = y; second_rx = rx; second_ry = ry; pthread_mutex_unlock(&I);
+}
+void input_second_release(void) {
+    pthread_mutex_lock(&I); memset(second_held, 0, sizeof second_held); second_x = second_y = second_rx = second_ry = 0; pthread_mutex_unlock(&I);
+}
+/* a stick past its dead zone (round: its distance from the middle), scaled so the circle pad starts from nothing at the
+   zone's edge and reaches its rim with the stick's */
+static void circle_of_stick(int px, int py, int *ax, int *ay) {
+    const double r = sqrt((double)px * px + (double)py * py), dead = stick_dead * 32768.0 / 100.0;
+    *ax = *ay = 0;
+    if (r <= dead || r <= 0) return;
+    double k = (r - dead) / (32768.0 - dead) / r * 32768.0;
+    if (r * k > 32768.0) k = 32768.0 / r;
+    *ax = (int)lrint(px * k * CIRCLE_MAX / 32768.0);
+    *ay = (int)lrint(py * k * CIRCLE_MAX / 32768.0);
+}
+static void second_now(uint32_t *buttons, int *x, int *y) {
+    int up = 0, down = 0, left = 0, right = 0;
+    uint32_t b = 0;
+    pthread_mutex_lock(&I);
+    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX + 2; i++) {
+        const int c = second_held[i] - 1;
+        if (c == C_CUP) up = 1; else if (c == C_CDOWN) down = 1; else if (c == C_CLEFT) left = 1; else if (c == C_CRIGHT) right = 1;
+        else if (c >= 0) b |= ctrl_bit[c];
+    }
+    circle_of_stick(second_x, second_y, x, y);
+    if (left != right || up != down) { *x = (right - left) * CIRCLE_MAX; *y = (up - down) * CIRCLE_MAX; }
+    const int ax = abs(second_rx), ay = abs(second_ry);
+    if (rstick_dpad && (ax > ay ? ax : ay) >= 16000) b |= ax > ay ? (second_rx > 0 ? B_RIGHT : B_LEFT) : (second_ry > 0 ? B_UP : B_DOWN);
+    pthread_mutex_unlock(&I);
+    const int blocked = nl_input_blocked();
+    *buttons = blocked ? 0 : b;
+    if (blocked) *x = *y = 0;
+}
+int nl_coop_second_input(uint32_t *buttons, int *x, int *y) {
+    PadFrame f;
+    if (step_second(&f)) { *buttons = f.buttons; *x = f.x; *y = f.y; }   /* step mode: this VBlank's */
+    else second_now(buttons, x, y);
+    return 1;
+}
+
 /* the mouse in play (video.c): fire = the left button (3DS Y, Shoot); aim = the right one, Free Aim (L held) with the
    circle pad all the way toward (x, y), a unit vector, y up */
 void input_mouse(int fire, int aim, float x, float y) {
@@ -350,25 +403,18 @@ static int test_touch(int *x, int *y) {
     return 1;
 }
 
-void input_update(void) {
+void input_restart(void) { pthread_mutex_lock(&I); prev_buttons = 0; pthread_mutex_unlock(&I); }
+void input_sample(PadFrame *out) {
+    memset(out, 0, sizeof *out);
     pthread_mutex_lock(&I);
-    uint32_t base = shmem ? shmem->addr : 0;
-    if (base < 0x1000) { pthread_mutex_unlock(&I); return; }   /* not mapped by the game yet */
+    if (!shmem || shmem->addr < 0x1000) { pthread_mutex_unlock(&I); return; }   /* not mapped by the game yet */
     /* the circle pad: its digital directions (keys, and pad buttons bound to it: the D-pad under the right stick option),
        else the analog stick's */
     const int dx = (stick_r || pad_cr) - (stick_l || pad_cl), dy = (stick_u || pad_cu) - (stick_d || pad_cd);
     /* the stick past its dead zone (round: the stick's distance from the middle), scaled so the circle pad starts from
        nothing at its edge and reaches its rim with the stick's */
     int ax = 0, ay = 0;
-    {
-        const double r = sqrt((double)pad_x * pad_x + (double)pad_y * pad_y), dead = stick_dead * 32768.0 / 100.0;
-        if (r > dead && r > 0) {
-            double k = (r - dead) / (32768.0 - dead) / r * 32768.0;
-            if (r * k > 32768.0) k = 32768.0 / r;
-            ax = (int)lrint(pad_x * k * CIRCLE_MAX / 32768.0);
-            ay = (int)lrint(pad_y * k * CIRCLE_MAX / 32768.0);
-        }
-    }
+    circle_of_stick(pad_x, pad_y, &ax, &ay);
     if (touch_stick && (touch_sx || touch_sy)) {   /* (#1) the touch controls' stick */
         ax = (int)lrint((double)touch_sx * CIRCLE_MAX / 32767.0);
         ay = (int)lrint((double)touch_sy * CIRCLE_MAX / 32767.0);
@@ -408,6 +454,22 @@ void input_update(void) {
         if (cy > 0x28) btn |= B_CUP;    if (cy < -0x28) btn |= B_CDOWN;
     }
     if (td) btn |= B_TOUCH;
+    out->buttons = btn; out->x = (int16_t)cx; out->y = (int16_t)cy;
+    if (td) { out->touch = 1; out->tx = (uint16_t)tx; out->ty = (uint16_t)ty; }
+    pthread_mutex_unlock(&I);
+}
+void input_second_sample(PadFrame *out) {
+    uint32_t b; int x, y;
+    memset(out, 0, sizeof *out);
+    second_now(&b, &x, &y);
+    out->buttons = b; out->x = (int16_t)x; out->y = (int16_t)y;
+}
+void input_update(void) { PadFrame f; input_sample(&f); input_commit(&f); }
+void input_commit(const PadFrame *in) {
+    pthread_mutex_lock(&I);
+    const uint32_t base = shmem ? shmem->addr : 0, btn = in->buttons;
+    const int cx = in->x, cy = in->y, td = in->touch != 0, tx = in->tx, ty = in->ty;
+    if (base < 0x1000) { pthread_mutex_unlock(&I); return; }
     uint64_t now = k_ticks();
     /* pad ring */
     uint32_t idx = (rd32(base + 0x10) + 1) & 7;

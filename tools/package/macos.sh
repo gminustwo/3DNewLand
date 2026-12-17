@@ -36,7 +36,9 @@ glslc="$(command -v glslc || true)"; glslang=
 [ -n "$glslc" ] || glslang="$(command -v glslangValidator || true)"
 [ -n "$glslc$glslang" ] || { echo "no glslc or glslangValidator" >&2; exit 1; }
 
-cmake -S "$root/native" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=$min \
+netdeps="${NL_NETDEPS:-$HOME/3dnewland-netdeps}"   # online co-op's libraries (built there when missing)
+MACOS_MIN=$min bash "$root/tools/build_netdeps.sh" "$netdeps"
+cmake -S "$root/native" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=$min -DNL_NETDEPS="$netdeps" \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       -DNL_SDL2_SOURCE="$NL_SDL2_SOURCE" -DNL_ZSTD_SOURCE="$NL_ZSTD_SOURCE" -DNL_PNG_SOURCE="$NL_PNG_SOURCE" \
       -DVulkan_LIBRARY="$mvk_lib" -DVulkan_INCLUDE_DIR="$mvk_include" -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
@@ -77,6 +79,7 @@ cp "$root/tools/package/README.txt" "$c/Resources/doc/README.txt"
 cp "$root/native/LICENSE" "$c/Resources/doc/LICENSE-GPL-3.0.txt"
 cp "$root/license.txt" "$c/Resources/doc/LICENSE-GPL-2.0.txt"
 cp "$root/externals/nl-imgui/LICENSE.txt" "$c/Resources/doc/LICENSE-Dear-ImGui.txt"
+for f in "$netdeps"/licenses/*; do cp "$f" "$c/Resources/doc/LICENSE-online-$(basename "$f")"; done   # online co-op's libraries
 cp "$root/native/runtime/shaders/fsr/LICENSE-AMD-FidelityFX.txt" "$c/Resources/doc/"
 cp "$NL_ZSTD_SOURCE/LICENSE" "$c/Resources/doc/LICENSE-zstd.txt"
 cp "$NL_PNG_SOURCE/LICENSE" "$c/Resources/doc/LICENSE-libpng.txt"

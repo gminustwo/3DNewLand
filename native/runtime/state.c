@@ -10,6 +10,8 @@
  * tag, a 64-bit size and its data. The game's code (.text) is not in it: it is the dump's, and its words the frame
  * rate and the extras patch follow the current settings. */
 #include "state.h"
+#include "step.h"
+#include "nl/coop_net.h"
 #include "gpu.h"
 #include "runtime.h"
 #include "nl/nl.h"
@@ -98,6 +100,13 @@ static int memory_ranges(Range *out, int max) {
     return n;
 }
 
+int state_ranges(uint32_t *addr, uint32_t *size, int max) {   /* (step.c's test hashes) */
+    static Range rs[8192];
+    const int n = memory_ranges(rs, max < 8192 ? max : 8192);
+    for (int i = 0; i < n; i++) { addr[i] = rs[i].addr; size[i] = rs[i].size; }
+    return n;
+}
+
 static void memory_save(SBuf *b) {
     static Range rs[8192];
     int n = memory_ranges(rs, 8192);
@@ -130,7 +139,7 @@ static int memory_load(SRd *r) {
     for (int i = 0; i < nn; i++) memset(g_mem + now[i].addr, 0, now[i].size);
 #endif
     for (uint32_t i = 0; i < n && !r->bad; i++) {
-        if (r->off + rs[i].size > r->n) { r->bad = 1; break; }
+        if (r->off + rs[i].size > r->n || (uint64_t)rs[i].addr + rs[i].size > (1ull << 32)) { r->bad = 1; break; }
         rt_mem_commit(rs[i].addr, rs[i].size);
         memcpy(g_mem + rs[i].addr, r->p + r->off, rs[i].size);
         r->off += rs[i].size;
@@ -197,22 +206,58 @@ static void *save_job(void *p) {
 static void save_wait(void) { if (save_running) { pthread_join(save_thread, NULL); save_running = 0; } }
 
 /* the settings overlay's Quick save, on the main thread between frames */
+static void state_body(SBuf *body) {   /* the game frozen, the GPU worker done */
+    dsp_pause(1);
+    SBuf s = { 0 };
+    memory_save(&s); section(body, "MEM ", &s);
+    k_state_save(&s); section(body, "KERN", &s);   /* first to name objects (ks_id) */
+    services_state_save(&s); section(body, "SERV", &s);
+    gsp_state_save(&s); section(body, "GSP ", &s);
+    pica_state_save(&s); section(body, "PICA", &s);
+    dsp_state_save(&s); section(body, "DSP ", &s);
+    fs_state_save(&s); section(body, "FS  ", &s);
+    k_state_save_objects(&s); section(body, "OBJS", &s);   /* last: every object named above */
+    dsp_pause(0);
+}
+int nl_state_take(uint8_t **data, size_t *n) {
+    save_wait();
+    if (k_freeze(200)) return -1;
+    if (gsp_quiesce(500)) { gsp_release(); k_thaw(); return -1; }
+    SBuf b = { 0 };
+    state_body(&b);
+    gsp_release();
+    *data = b.p; *n = b.n;
+    return 0;   /* (still frozen: nl_state_let_go, or nl_state_put) */
+}
+void nl_state_let_go(void) { k_thaw(); }
+uint8_t *nl_state_pack(const uint8_t *d, size_t n, size_t *out) {
+#ifdef NL_HAVE_ZLIB
+    uLongf bound = compressBound((uLong)n); uint8_t *p = malloc(bound);
+    if (p && compress2(p, &bound, d, (uLong)n, 1) == Z_OK) { *out = bound; return p; }
+    free(p); return NULL;
+#else
+    uint8_t *p = malloc(n); if (p) { memcpy(p, d, n); *out = n; } return p;
+#endif
+}
+uint8_t *nl_state_unpack(const uint8_t *d, size_t n, size_t raw) {
+    uint8_t *p = malloc(raw ? raw : 1);
+    if (!p) return NULL;
+#ifdef NL_HAVE_ZLIB
+    uLongf got = (uLongf)raw;
+    if (uncompress(p, &got, d, (uLong)n) == Z_OK && got == raw) return p;
+#else
+    if (n == raw) { memcpy(p, d, n); return p; }
+#endif
+    free(p); return NULL;
+}
+
 void nl_state_quick_save(void) {
+    if (coop_net_busy()) { say("No save states while playing online"); return; }
     save_wait();
     if (k_freeze(1000)) { say("Not saved: the game is busy, try again"); return; }
     if (gsp_quiesce(1000)) { gsp_release(); k_thaw(); say("Not saved: the GPU is busy, try again"); return; }
-    dsp_pause(1);
     SaveJob *j = calloc(1, sizeof *j);
-    SBuf s = { 0 };
-    memory_save(&s); section(&j->body, "MEM ", &s);
-    k_state_save(&s); section(&j->body, "KERN", &s);   /* first to name objects (ks_id) */
-    services_state_save(&s); section(&j->body, "SERV", &s);
-    gsp_state_save(&s); section(&j->body, "GSP ", &s);
-    pica_state_save(&s); section(&j->body, "PICA", &s);
-    dsp_state_save(&s); section(&j->body, "DSP ", &s);
-    fs_state_save(&s); section(&j->body, "FS  ", &s);
-    k_state_save_objects(&s); section(&j->body, "OBJS", &s);   /* last: every object named above */
-    dsp_pause(0);
+    state_body(&j->body);
     gsp_release();
     k_thaw();
     quick_path(j->path, sizeof j->path);
@@ -223,6 +268,7 @@ void nl_state_quick_save(void) {
 
 /* the settings overlay's Quick load */
 void nl_state_quick_load(void) {
+    if (coop_net_busy()) { say("No save states while playing online"); return; }
     save_wait();   /* a save still being written goes first */
     char path[1100]; quick_path(path, sizeof path);
     FILE *f = fopen(path, "rb");
@@ -247,17 +293,27 @@ void nl_state_quick_load(void) {
     fclose(f);
     if (!ok) { free(data); say("The quick save could not be read"); return; }
     if (h.code_hash != g_code_hash) { free(data); say("Not loaded: the quick save is from other game files or mods"); return; }
+    const int r = nl_state_put(data, n, getenv("PWR_STEP") != NULL, 0);
+    free(data);
+    say(r == -2 ? "The quick save is damaged" : r == -3 ? "Not loaded: the game is busy, try again" : r ? "Loaded, but the quick save was damaged" : "Loaded");
+}
+
+/* 0 loaded; -1 loaded, but damaged; -2 not a state, -3 the game would not stop: nothing done */
+int nl_state_put(const uint8_t *data, size_t n, int step, int foreign) {
+    save_wait();
     SRd mem, kern, serv, gsp, pica, dsp, fs, objs;
     if (find_section(data, n, "MEM ", &mem) || find_section(data, n, "KERN", &kern) || find_section(data, n, "SERV", &serv) ||
         find_section(data, n, "GSP ", &gsp) || find_section(data, n, "PICA", &pica) || find_section(data, n, "DSP ", &dsp) ||
-        find_section(data, n, "FS  ", &fs) || find_section(data, n, "OBJS", &objs)) { free(data); say("The quick save is damaged"); return; }
+        find_section(data, n, "FS  ", &fs) || find_section(data, n, "OBJS", &objs)) return -2;
 
-    if (k_freeze(1000)) { free(data); say("Not loaded: the game is busy, try again"); return; }
+    if (k_freeze(1000)) return -3;
+    g_fs_foreign = foreign;
     /* the threads leave first (one waiting in the GX enqueue hook needs the worker to go on), then the worker finishes */
     if (k_abandon_all(3000)) fprintf(stderr, "state: not every thread stopped in time; loading anyway\n");
     if (gsp_quiesce(2000)) fprintf(stderr, "state: the GX worker did not finish in time; loading anyway\n");
     dsp_pause(1);
     int bad = memory_load(&mem);
+    k_step_want(step);
     k_state_load_objects(&objs);
     bad |= k_state_load(&kern);
     services_state_load(&serv);
@@ -270,9 +326,9 @@ void nl_state_quick_load(void) {
     nl_scene_forget();
     dsp_pause(0);
     gsp_release();
+    g_fs_foreign = 0;
     k_state_resume();
-    free(data);
-    say(bad ? "Loaded, but the quick save was damaged" : "Loaded");
+    return bad ? -1 : 0;
 }
 
 /* PWR_NL_FINDSTR=<text>[|<text>...] (a test, with the hang report: PWR_HANG_AT): where those ASCII strings lie in the

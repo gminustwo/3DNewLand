@@ -11,6 +11,7 @@
  * the music stream position read from there. The sources are also decoded (PCM8/PCM16/DSP-ADPCM, linear resampling), mixed with their
  * gains into the three intermediate mixes (main, aux A/B, see dsp_tick), combined into 160 stereo frames per tick, and played through SDL
  * (unless --mute; PWR_DSP_WAV=<file> writes the mix to a WAV file even when muted). No DSP delay/reverb effects, no source filters. Structure layout: see Azahar audio_core/hle/shared_memory.h (read only). */
+#include "step.h"
 #include "kernel.h"
 #include "gpu.h"
 #include <SDL.h>
@@ -295,8 +296,9 @@ void dsp_stats(void) {
 }
 
 /* host tick, called every 160 / 32728 s by the audio thread (below) */
-static void dsp_tick(void) {
+static void dsp_tick(int clock) {   /* clock: from the host's clock's thread, else a step of step mode's */
     pthread_mutex_lock(&D);
+    if (clock && k_step()) { pthread_mutex_unlock(&D); return; }   /* (a state was loaded in step mode while it waited for the lock: a frame now would be one the other copy does not have) */
     if (dsp_dbg < 0) dsp_dbg = getenv("PWR_DSP_TRACE") != NULL;
     /* The DSP runs in real time whatever the guest does: sources keep playing and the mix keeps coming. Only the frame interrupt is paced:
      * the guest's audio threads run slower than the 200 Hz clock at times (single run token, heavy scenes), and a message queue between
@@ -370,6 +372,7 @@ static void dsp_tick(void) {
     pthread_mutex_unlock(&D);
 }
 
+void dsp_step(void) { dsp_tick(0); }   /* step mode (step.h) */
 /* the DSP's clock: one frame every 160 samples at 32728 Hz, on its own thread (from the 60 Hz main loop the frames came in bursts of 3-4,
    and all but the first of a burst were skipped by the pacing above, so audio ran at 60 frames/s instead of 200) */
 static void *dsp_clock(void *arg) {
@@ -378,6 +381,11 @@ static void *dsp_clock(void *arg) {
     const char *hz = getenv("PWR_DSP_HZ");   /* A/B: tick rate (default 32728/160 = 204.55); the guest sound engine runs once per tick */
     double period = hz ? 1.0 / atof(hz) : 160.0 / 32728.0, fill = TARGET_FILL;
     for (;;) {
+        if (k_step()) {   /* step mode (step.h): the DSP's frames come on the game's clock */
+            struct timespec d = { 0, 2000000 }; nanosleep(&d, NULL);
+            clock_gettime(CLOCK_MONOTONIC, &ts); next = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+            continue;
+        }
         /* with a sound device, its clock sets the pace: run up to 5% fast or slow to keep the ring near TARGET_FILL (our timer and
            the device's crystal drift apart, and a ring that runs dry is a ~50 ms gap, heard as a click) */
         double adj = 0;
@@ -389,7 +397,7 @@ static void *dsp_clock(void *arg) {
         clock_gettime(CLOCK_MONOTONIC, &ts); double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
         if (next > now) { struct timespec d = { 0, (long)((next - now) * 1e9) }; nanosleep(&d, NULL); }
         else if (now - next > 0.25) next = now;
-        dsp_tick();
+        dsp_tick(1);
     }
     return NULL;
 }

@@ -26,6 +26,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <thread>
+#include "same_math.h"
 #include "nl.h"
 #include "common/common_types.h"
 #include "nl/presentation.h"
@@ -263,33 +264,33 @@ void PerspectiveHook(CPU* c) {
     // (#13) the player's Camera zoom (Samus Returns' setting, 0.70 to 1.50: below 1 wider): the game's field of view
     // (its tangent) times f = 1 / zoom, up and across alike, on top of what a wider or taller view adds; noted like the
     // widening, so the game's own readers of it get the game's back (FovCopyHook)
-    const float f = 1.f / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
+    const float f = nl_coop_widen() / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
     const bool own = std::fabs(f - 1.f) < 1e-3f;
     if (want > a + 1e-3f && want < 8.f) {   // wider
         if (!widen) {
             std::memcpy(&c->s[3], &want, 4);
             if (own) return;
-            const float wider = 2.f * std::atan(std::tan(fov * .5f) * f);
+            const float wider = SameMath::Widened(fov, f);
             if (!(wider < 3.f)) return;
             NoteWidened(fov, wider);
             std::memcpy(&c->s[2], &wider, 4);
             return;
         }
-        const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g * f);
+        const float g = want / a, wide = SameMath::Widened(fov, g * f);
         if (!(wide < 3.f)) return;
         NoteWidened(fov, wide);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &wide, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
     } else if (want < a - 1e-3f && want > 1.f && widen) {   // taller
-        const float v = P::ViewFloor() / want, tall = 2.f * std::atan(std::tan(fov * .5f) * v * f);
+        const float v = P::ViewFloor() / want, tall = SameMath::Widened(fov, v * f);
         if (!(v > 1.f && tall < 3.f)) return;
         NoteWidened(fov, tall);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &tall, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
     } else if (!own) {   // the 3DS's own shape (5:3, or 16:9 without Widescreen): the player's field of view alone
-        const float other = 2.f * std::atan(std::tan(fov * .5f) * f);
+        const float other = SameMath::Widened(fov, f);
         if (!(other < 3.f)) return;
         NoteWidened(fov, other);
         std::memcpy(&c->s[2], &other, 4);

@@ -144,7 +144,7 @@ std::vector<std::pair<uint32_t, uint32_t>> quiet_spans;   // functions turned of
 uint32_t hook_pc = 0xFFFFFFFFu;
 void (*hook_fn)(CPU*) = nullptr;   // code put in memory on purpose (Samus Returns' suit swap stub): interpreted silently
 // more hooks (rt_add_call_hook): a few entries, checked only when the pc's low bits match one of them
-constexpr int kMaxHooks = 32;
+constexpr int kMaxHooks = 64;
 uint32_t hook_pcs[kMaxHooks];
 void (*hook_fns[kMaxHooks])(CPU*);
 int hook_count;
@@ -169,6 +169,10 @@ void NoteMissing(const CPU* c) {
     }
     std::fprintf(stderr, "native: interpreting %08x (%s): the native code lacks it (lr=%08x)\n", c->r[15],
                  c->thumb ? "Thumb" : "ARM", c->r[14]);
+    if (std::getenv("PWR_NL_COOP_MEMLOG")) {   // (the registers as the jump was made: the interpreter changes them)
+        for (int i = 0; i < 15; i++) std::fprintf(stderr, "%s r%d=%08x", i ? "" : "native: at the jump:", i, c->r[i]);
+        std::fputc('\n', stderr);
+    }
     const char* out = std::getenv("NL_NATIVE_ENTRIES_OUT");
     const std::string path = out ? out : entries_file;
     if (path.empty() || !listed.insert(at).second) {
@@ -536,7 +540,10 @@ extern "C" void rt_run(CPU* c) {
                 }
             }
             if ((hook_bits >> ((ctx.r[15] >> 2) & 63)) & 1 && !ctx.thumb) {
-                for (int i = 0; i < hook_count; i++) if (hook_pcs[i] == ctx.r[15]) hook_fns[i](c);
+                const uint32_t at = ctx.r[15];
+                for (int i = 0; i < hook_count && ctx.r[15] == at; i++) if (hook_pcs[i] == at) hook_fns[i](c);
+                if (k_abandoned()) return;
+                if (ctx.r[15] != at) continue;   // the hook ran the function itself, or answered for it (nl/coop.cpp)
             }
             if (func_count.state.load(std::memory_order_relaxed) != 0) FuncCountNote(ctx.r[15] | ctx.thumb);
             handler(ctx);

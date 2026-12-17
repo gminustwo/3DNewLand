@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.9")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.2.0a")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -190,12 +190,12 @@ set(NL_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
-  runtime/log.c runtime/release.c runtime/soc.c
+  runtime/log.c runtime/release.c runtime/soc.c runtime/step.c runtime/netrelay.cpp runtime/nl/coop_net.c
   runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/rumble.cpp runtime/nl/touch_controls.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
   runtime/nl/music.cpp runtime/nl/music_decoders.c
-  runtime/nl/launcher.cpp runtime/nl/discord.cpp
+  runtime/nl/launcher.cpp runtime/nl/discord.cpp runtime/nl/coop.cpp
   runtime/nl/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/nl/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
@@ -413,4 +413,25 @@ if(WIN32)
   target_sources(3dnewland PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/direct_embed.rc)
   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/direct_embed.rc PROPERTIES OBJECT_DEPENDS ${NL_DIRECT_EXE})
   add_dependencies(3dnewland 3dnewland-direct)
+endif()
+
+# Online co-op (runtime/nl/coop_net.c, netrelay.cpp): libdatachannel over Mbed TLS, static, built by tools/build_netdeps.sh
+# into NL_NETDEPS. Without them the program still builds: online play is left out (the menu says so).
+set(NL_NETDEPS "" CACHE STRING "tools/build_netdeps.sh's prefix: online co-op (empty: left out)")
+get_filename_component(NL_NETDEPS "${NL_NETDEPS}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}/..")   # (a relative one: from the repository)
+if(NL_NETDEPS AND EXISTS "${NL_NETDEPS}/lib/libdatachannel.a")
+  set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
+                              INCLUDE_DIRECTORIES "${NL_NETDEPS}/include")
+  set(NL_NET_LIBS ${NL_NETDEPS}/lib/libdatachannel.a ${NL_NETDEPS}/lib/libjuice.a ${NL_NETDEPS}/lib/libusrsctp.a
+                  ${NL_NETDEPS}/lib/libmbedtls.a ${NL_NETDEPS}/lib/libmbedx509.a ${NL_NETDEPS}/lib/libmbedcrypto.a)
+  if(WIN32)
+    list(APPEND NL_NET_LIBS ws2_32 iphlpapi bcrypt crypt32)
+  endif()
+  target_link_libraries(3dnewland PRIVATE ${NL_NET_LIBS})
+  message(STATUS "online co-op: yes (${NL_NETDEPS})")
+else()
+  message(STATUS "online co-op: no (no NL_NETDEPS: tools/build_netdeps.sh)")
+  if(WIN32)
+    target_link_libraries(3dnewland PRIVATE ws2_32)
+  endif()
 endif()

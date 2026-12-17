@@ -20,6 +20,18 @@ static inline void sb_u32(SBuf *b, uint32_t v) { sb_put(b, &v, 4); }
 static inline uint32_t sr_u32(SRd *r) { uint32_t v; sr_get(r, &v, 4); return v; }
 
 /* kernel.c */
+/* online play (nl/coop_net.c), on the main thread: the game held still and its state as bytes (free()d by the caller),
+   0 on success; let go again; a state loaded in its place (step: in step mode; foreign: from another computer) */
+int nl_state_take(uint8_t **data, size_t *n);
+void nl_state_let_go(void);
+int nl_state_put(const uint8_t *data, size_t n, int step, int foreign);
+uint8_t *nl_state_pack(const uint8_t *d, size_t n, size_t *out);        /* compressed; NULL: no memory */
+uint8_t *nl_state_unpack(const uint8_t *d, size_t n, size_t raw);       /* NULL: not raw bytes when unpacked */
+/* fs.c: the saves as bytes; written into the online folder (0: all); that folder used in place of the player's saves */
+void fs_saves_pack(SBuf *b);
+int  fs_saves_unpack(const uint8_t *d, size_t n);
+void fs_online_saves(int on);
+extern int g_fs_foreign;   /* a state of another computer is loading: its paths can only name the online folder */
 int  k_freeze(int timeout_ms);       /* every guest thread stopped where its state is complete; 0 on success */
 void k_thaw(void);                   /* after a save: they go on */
 int  k_abandon_all(int timeout_ms);  /* for a load: every guest thread leaves what it was doing and waits for its new state */

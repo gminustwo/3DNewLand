@@ -55,6 +55,17 @@ const char *nl_settings_file(void);    /* settings.ini */
 void nl_discord_start(int launcher);         /* the connection to the Discord app: the launcher's ("In the launcher") or the game's */
 void nl_discord_hold(int held);              /* the launcher while the game runs: its presence cleared, its connection closed */
 int  nl_credits_showing(void);               /* patches.cpp: the credits are on (their update ran in the last half second) */
+/* Two players (nl/coop.cpp) */
+void nl_coop_install(void);
+void nl_coop_want(int on);                   /* a second player in the courses entered from now on */
+int nl_coop_wanted(void);
+void nl_coop_session(int on);                /* an online session is on: two players, whatever the setting */
+uint32_t nl_coop_rules(void);                /* what of the host's settings changes how the game plays (the cheats) */
+void nl_coop_rules_hold(uint32_t rules);     /* both copies play by them (every frame of a session) */
+int nl_coop_playing(void);                   /* a course with two players is on */
+void nl_coop_scene(int kind);                /* the game reads a stage (NL_SCENE_*): a world map's or the title's ends the course */
+float nl_coop_widen(void);                   /* the camera's view, 1 the game's: wider as the players part */
+int nl_coop_second_input(uint32_t *buttons, int *x, int *y);   /* input.c: the second player's, as HID has the first's (0: as before) */
 void nl_discord_tick(void);                  /* main.c, every 2 s on the main thread: the course or world map, the Star Medals (and the log's "[state] place:") */
 void nl_discord_stop(void);                  /* the end: the presence cleared */
 /* Bug reports from the game's menu (launcher.cpp, the REPORT tab): its user folder at the start, each frame's news
