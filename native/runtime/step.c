@@ -8,6 +8,7 @@
  *   PWR_STEP_DUMP=<n>+<n>...:<file> at those VBlanks the hash of each 4 KB page of it in <file>.<n>, for finding what differs */
 #include "step.h"
 #include "cpu.h"
+#include "nl/coop_net.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,7 +116,10 @@ int step_frame(uint32_t n) {
     static int script = -1; static uint32_t seed;
     if (script < 0) { const char *e = getenv("PWR_STEP_SCRIPT"); script = e != NULL; if (e) seed = (uint32_t)strtoul(e, NULL, 0); }
     if (script) script_inputs(seed, n, both);
-    else if (step_exchange) { if (!step_exchange(n, &local, both)) return 0; }
+    if (step_exchange) {
+        const PadFrame own = script ? both[coop_net_player()] : local;
+        if (!step_exchange(n, &own, both)) return 0;
+    } else if (script) {}
     else input_second_sample(&both[1]);   /* (no one else: the second controller here) */
     tests(n);
     second = both[1];

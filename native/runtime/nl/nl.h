@@ -59,6 +59,9 @@ int  nl_credits_showing(void);               /* patches.cpp: the credits are on 
 void nl_coop_install(void);
 void nl_coop_want(int on);                   /* a second player in the courses entered from now on */
 int nl_coop_wanted(void);
+void nl_coop_session(int on);                /* an online session is on: two players, whatever the setting */
+uint32_t nl_coop_rules(void);                /* what of the host's settings changes how the game plays (the cheats) */
+void nl_coop_rules_hold(uint32_t rules);     /* both copies play by them (every frame of a session) */
 int nl_coop_playing(void);                   /* a course with two players is on */
 void nl_coop_scene(int kind);                /* the game reads a stage (NL_SCENE_*): a world map's or the title's ends the course */
 float nl_coop_widen(void);                   /* the camera's view, 1 the game's: wider as the players part */

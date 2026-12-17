@@ -20,6 +20,8 @@
 #include <cstring>
 #include "cpu.h"
 #include "nl.h"
+#include "nl/cheats.h"
+#include "nl/overlay.h"
 #include "nl/presentation.h"
 extern "C" {
 #include "kernel.h"
@@ -426,11 +428,24 @@ void RegisterHook(CPU* c) {   // a scene registers its player: in a course, a se
 }  // namespace
 
 // Two players or one, from the next course on (the settings; the network's session)
-extern "C" void nl_coop_want(int on) {
+static std::atomic<int> setting{0}, session{0};
+static void Want() {
     static const char* const test = std::getenv("PWR_NL_COOP");
-    const bool now = on || test;
+    const bool now = setting.load() || session.load() || test;
     if (wanted.exchange(now) != now) std::fprintf(stderr, "[coop] two players: %s\n", now ? "on, from the next course" : "off");
     NL::Presentation::coop = now;   // (the view stays 16:9: the same for both, and what their camera is made for)
+}
+extern "C" void nl_coop_want(int on) { setting = on; Want(); }
+extern "C" void nl_coop_session(int on) {
+    if (session.exchange(on) == on) return;
+    Want();
+    if (!on) NL::GetOverlay().GetPlayerSettings().Publish();   // (the player's own cheats and view again)
+}
+extern "C" uint32_t nl_coop_rules(void) { return NL::Cheats::enabled.load(); }
+extern "C" void nl_coop_rules_hold(uint32_t rules) {
+    NL::Cheats::enabled = rules;
+    NL::Presentation::zoom = 1.f;
+    NL::Presentation::wide_culling = true;
 }
 extern "C" int nl_coop_wanted(void) { return wanted.load(); }
 extern "C" void nl_coop_scene(int kind) {

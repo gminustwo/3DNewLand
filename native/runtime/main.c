@@ -26,6 +26,7 @@
 #define _GNU_SOURCE   /* glibc's dladdr, Dl_info and REG_RIP (the crash report, crash_report) */
 #endif
 #include "step.h"
+#include "nl/coop_net.h"
 #include "frame_interp.h"
 #include "gpu.h"
 #include "runtime.h"
@@ -1048,6 +1049,7 @@ int main(int argc, char **argv) {
         { extern double g_gsp_frame_period_ms; g_gsp_frame_period_ms = fps <= 30 ? 1000.0 / 30 : 1000.0 / fps; }   /* (gsp.c: frames that missed their VBlank) */
         extern double g_main_part_max[5]; double pt0 = now_s(), pt1, pt2, pt3, pt4;   /* PWR_HITCH: each part's longest */
         stage_set(STAGE_MAIN, "reading input");
+        coop_net_frame();   /* online co-op: holding and loading the game */
         if (k_step()) step_input(); else input_update();   /* (step mode: given to the game VBlank by VBlank, step.c) */
         pt1 = now_s();
         extern int video_fast_forward(void);
@@ -1092,7 +1094,7 @@ int main(int argc, char **argv) {
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
         if (!k_step()) nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
-        { extern void nl_font_glyphs_frame(void); nl_font_glyphs_frame(); }   /* the pad's symbols in the game's text (nl/font_glyphs.cpp) */
+        { extern void nl_font_glyphs_frame(void); if (!k_step()) nl_font_glyphs_frame(); }   /* the pad's symbols in the game's text (nl/font_glyphs.cpp) */
         { extern void nl_memscan_tick(void); nl_memscan_tick(); }   /* PWR_NL_MEMSCAN, PWR_NL_POKE: tests (state.c) */
         { extern void nl_watch_tick(void); nl_watch_tick(); }   /* PWR_NL_WATCH: a test (dispatch.cpp) */
         if (!k_step()) nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
@@ -1265,6 +1267,7 @@ int main(int argc, char **argv) {
             {   /* no new top-screen frame for 6 s after the game had started drawing: say where everything waits, once */
                 static unsigned still; static int reported;
                 if (g_gsp_top_swaps == last_swaps && g_gsp_top_swaps) still++; else still = 0;
+                if (coop_net_busy()) still = 0;   /* (online: held while the game is sent, or waiting for the other player) */
                 if (still == 3 && !reported) { reported = 1; fprintf(stderr, "hang: no game frame for 6 s\n"); k_hang_report(); gsp_hang_report(); }
                 static double t0; if (!t0) t0 = t;   /* PWR_HANG_AT=<s>: the same report at that run time, frames or not */
                 if (getenv("PWR_HANG_AT") && !reported && t - t0 >= atof(getenv("PWR_HANG_AT"))) {
@@ -1303,6 +1306,7 @@ int main(int argc, char **argv) {
     { extern void pica_vk_saves_wait(void); pica_vk_saves_wait(); }   /* a shader cache save under way lands first */
     if (vk_diag_lost_where()) gpu_lost_end(how, 1);   /* (no shutdown: the driver may never let go of it) */
     video_shutdown();
+    coop_net_shutdown();   /* an online session left */
     nl_discord_stop();   /* the Discord presence cleared */
     nl_report_stop();    /* a bug report under way stopped (nl/launcher.cpp) */
     recomp_saves_finish();   /* save sync: a save not sent yet goes to the server (a few seconds at most, the window closed) */
