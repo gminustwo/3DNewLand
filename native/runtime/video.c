@@ -22,6 +22,7 @@
  * OpenGL (NL_OPENGL, video_gl.c) presents instead with --renderer=opengl, and with --renderer=auto (the default) where
  * Vulkan has no 1.3 device for the window: everything above but the drawing, which video_gl.c does with the same
  * shaders. The 3D then runs on the CPU (pica_sw.c). */
+#include "nl/coop_net.h"
 #include "gpu.h"
 #include "input.h"
 #include "nl/nl.h"
@@ -1771,7 +1772,8 @@ static void test_pad_frame(void) {
 #endif
 }
 /* Two players (nl/coop.cpp): the second player's controller is the one that is not the first player's (the one used last
-   before the second came, gc); with a single one it is his, and the first player has the keyboard. Its events go to
+   before the second came, gc); with a single one it is his, and the first player has the keyboard. (Online, each
+   computer's pads are its own player's.) Its events go to
    input.c's second pad instead, out of the settings (there every pad goes through the menus). 1: the event was his.
    PWR_TEST_PAD2=<s>:<buttons>,...: his, as PWR_TEST_PAD scripts the first's, without an SDL pad (a b x y lb rb, sright
    sleft sup sdown). */
@@ -1783,7 +1785,7 @@ static SDL_GameController *second_pad(void) {
 static int second_pad_event(const SDL_Event *e) {
     static int trig[2];
     static int playing;
-    const int on = nl_coop_playing() && nl_course_shown() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
+    const int on = !coop_net_busy() && nl_coop_playing() && nl_course_shown() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
     if (on != playing) { playing = on; input_second_release(); trig[0] = trig[1] = 0; }
     if (!on) return 0;
     const int button = e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_CONTROLLERBUTTONUP;

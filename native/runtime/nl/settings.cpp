@@ -96,6 +96,7 @@ void PlayerSettings::Load(const std::string& path) {
         language = 1;   // English
     }
     flag("two_players", two_players);
+    flag("online_direct", online_direct);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
@@ -170,6 +171,7 @@ void PlayerSettings::Save(const std::string& path) const {
     number("damage_dealt", damage_dealt);
     number("language", language);
     flag("two_players", two_players);
+    flag("online_direct", online_direct);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);

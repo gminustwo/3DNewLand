@@ -89,6 +89,7 @@ struct PlayerSettings {
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
     int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
+    bool online_direct = false; ///< 3dnewland: online co-op straight when a path works (else the private relay alone)
     bool two_players = false; ///< 3dnewland: a second player in the courses (runtime/nl/coop.cpp), on a second controller
     bool discord_presence = true; ///< 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp)
     /// 3dnewland (a PC): a Randovania seed's game connection (runtime/soc.c) takes other devices' connections, not
@@ -556,6 +557,8 @@ private:
     void DrawMenu(float scale, bool appearing);
     void DrawHint(float scale, float width, float height);
     void DrawPreload(float scale, float width, float height);   ///< (#32) the start's pipeline preload, with a bar
+    bool DrawCoop(PlayerSettings& p, bool in_launcher, float label_width);
+    void DrawCoopState(float scale, float width, float height, bool menu);
     void DrawFps(float scale, float width);
     /// One frame of the menu up to ImGui::Render, after the backend's `new_frame`; the backend then draws it.
     void BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_frame)());
