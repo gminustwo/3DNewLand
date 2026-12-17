@@ -26,7 +26,10 @@ constexpr uint32_t CourseRegisters = 0x12355c, CourseInfo = 0x38;
 constexpr uint32_t GetPlayer = 0x189158, IsLuigi = 0x277ce4;
 constexpr uint32_t New = 0x2932a8, Construct = 0x2768a4, InitInfo = 0x27687c, GetTrans = 0x280284;
 constexpr uint32_t PlayerSize = 0x15c, InitSpecial = 0x60;           // (its place in the class's table)
-constexpr uint32_t GetPad = 0x24edd0;                                // a port's pad (its buttons and sticks)
+// A port's pad: GetPad answers with the recording the title's demo plays, and with none (0) in play, where the pad is the
+// controllers' first (+4). Its fields: pressed now, let go now, held, the left stick (two floats, up to 1).
+constexpr uint32_t GetPad = 0x24edd0, Controllers = 0x3e26bc;
+constexpr uint32_t PadTrigger = 0, PadRelease = 4, PadHold = 0x10c, PadStick = 0x118, PadBytes = 0x130;
 constexpr uint32_t Movement = 0x132a58, Control = 0x1326fc, AttackSensor = 0x130430, ReceiveMsg = 0x1302c4;
 
 uint32_t player1, player2;
@@ -52,7 +55,38 @@ uint32_t Run(CPU* c, uint32_t function, uint32_t r0, uint32_t r1 = 0, uint32_t r
 float Float(uint32_t a) { const uint32_t v = rd32(a); float f; std::memcpy(&f, &v, 4); return f; }
 void SetFloat(uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); wr32(a, v); }
 
-// ---- the second player's pad: the game's pad object changed while his code runs, and put back ----
+// ---- the second player's pad: an object like the game's own, that GetPad answers with while his code runs ----
+struct Input { uint32_t hold = 0; float x = 0, y = 0; };
+uint32_t pad2, pad2_held;   // his pad object, and the buttons it held the frame before
+uint32_t FirstPad() {
+    const uint32_t all = rd32(Controllers), list = Valid(all) && rd32(all + 0xd0) ? rd32(all + 0xd8) : 0;
+    const uint32_t first = Valid(list) ? rd32(list) : 0;
+    return Valid(first) ? first + 4 : 0;
+}
+// What the second player does this frame. (a test, PWR_NL_COOP_ECHO=<frames>: the first player's inputs, that much later)
+Input SecondInput(uint32_t pad1) {
+    static const int echo = std::getenv("PWR_NL_COOP_ECHO") ? std::clamp(std::atoi(std::getenv("PWR_NL_COOP_ECHO")), 0, 599) : -1;
+    static Input past[600];
+    static uint32_t frame;
+    if (echo < 0) return {};
+    past[frame % 600] = {rd32(pad1 + PadHold), Float(pad1 + PadStick), Float(pad1 + PadStick + 4)};
+    const Input now = frame >= static_cast<uint32_t>(echo) ? past[(frame - echo) % 600] : Input{};
+    ++frame;
+    return now;
+}
+void SecondPad() {   // once a game frame, before his movement
+    const uint32_t pad1 = FirstPad();
+    if (!pad2 || !pad1) return;
+    const Input in = SecondInput(pad1);
+    std::memcpy(g_mem + pad2, g_mem + pad1, PadBytes);   // (the rest as the game's pad has it)
+    wr32(pad2 + PadTrigger, in.hold & ~pad2_held);
+    wr32(pad2 + PadRelease, pad2_held & ~in.hold);
+    wr32(pad2 + PadTrigger + 8, 0);
+    wr32(pad2 + PadHold, in.hold);
+    SetFloat(pad2 + PadStick, in.x);
+    SetFloat(pad2 + PadStick + 4, in.y);
+    pad2_held = in.hold;
+}
 constexpr uint32_t PadWords = 0x160 / 4, PadIdle = 0x108 / 4;   // (PadIdle: frames since the last button)
 void PadTell(uint32_t pad) {   // (finding its fields: PWR_NL_COOP_PADLOG=1, the words that changed)
     static const bool on = std::getenv("PWR_NL_COOP_PADLOG") != nullptr;
@@ -92,7 +126,7 @@ void AsPlayer(CPU* c) {
 
 void MovementHook(CPU* c) {
     const uint32_t self = c->r[0];
-    if (self == player1 && who == 0) PadTell(Run(c, GetPad, 0));
+    if (self == player1 && who == 0) PadTell(FirstPad());
     static int frames;
     if (player2 && self == player2 && who == 0 && ++frames % 60 == 1 && frames < 1800) {
         const uint32_t a = Run(c, GetTrans, player1), b = Run(c, GetTrans, player2);
@@ -100,6 +134,7 @@ void MovementHook(CPU* c) {
             std::fprintf(stderr, "[coop] frame %d: Mario at %.0f %.0f %.0f, Luigi at %.0f %.0f %.0f\n", frames, Float(a), Float(a + 4),
                          Float(a + 8), Float(b), Float(b + 4), Float(b + 8));
     }
+    if (player2 && self == player2 && who == 0) SecondPad();
     AsPlayer(c);
 }
 
@@ -220,7 +255,9 @@ void RegisterHook(CPU* c) {
     const uint32_t stage = c->r[6], info = c->r[13] + CourseInfo;
     const uint32_t named = Valid(stage) ? rd32(stage + 0x20) : 0, name = Valid(named) ? rd32(named + 8) : 0;
     const uint32_t made = Run(c, New, PlayerSize, stage);
-    if (!Valid(made)) { std::fprintf(stderr, "[coop] no memory for a second player\n"); return; }
+    pad2 = Run(c, New, PadBytes, stage);
+    pad2_held = 0;
+    if (!Valid(made) || !Valid(pad2)) { std::fprintf(stderr, "[coop] no memory for a second player\n"); return; }
     const CPU at = *c;
     const uint32_t top = at.r[13] & ~7u;
     who = 1;
@@ -265,7 +302,7 @@ bool MoreRoom() {   // (again after a save state is loaded: the game's constants
 static bool installed;
 extern "C" void nl_coop_loaded(void) {   // a save state was loaded
     if (!installed) return;
-    player1 = player2 = 0;
+    player1 = player2 = pad2 = 0;
     if (!MoreRoom()) std::fprintf(stderr, "[coop] the lists' rooms are not where they were after a save state: the next course may stop\n");
     if (constants_kept) std::memcpy(constants, g_mem + Constants, ConstantBytes);
 }
@@ -285,6 +322,9 @@ extern "C" void nl_coop_install(void) {
     for (const uint32_t f : {Control, AttackSensor, ReceiveMsg}) ok = ok && rt_add_call_hook(f, AsPlayer);
     ok = ok && rt_add_call_hook(GetPlayer, [](CPU* c) {
         if (who && player2) { c->r[0] = player2; c->r[15] = c->r[14]; }
+    });
+    ok = ok && rt_add_call_hook(GetPad, [](CPU* c) {
+        if (who && pad2) { c->r[0] = pad2; c->r[15] = c->r[14]; }
     });
     ok = ok && rt_add_call_hook(IsLuigi, [](CPU* c) {
         if (who && !twin) { c->r[0] = 1; c->r[15] = c->r[14]; }
