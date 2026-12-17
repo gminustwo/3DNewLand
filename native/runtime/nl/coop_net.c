@@ -415,7 +415,7 @@ static uint32_t memory_part(uint32_t n) {
     return (uint32_t)(h ^ h >> 32);
 }
 static int exchange(uint32_t n, const PadFrame *mine, PadFrame both[2]) {   /* step.c, at each VBlank */
-    {   static long spoil = -2; if (spoil == -2) { const char *e = getenv("PWR_NET_DESYNC"); spoil = e ? atol(e) : -1; }
+    {   static long spoil = -2; if (spoil == -2) { const char *e = getenv("PWR_NET_DESYNC"); spoil = e && *e ? atol(e) : -1; }
         if (spoil >= 0 && (long)n == spoil && !S.host) { uint32_t base[256], size[256], st[256]; const int k = k_region_list(base, size, st, 256);
             for (int i = 0; i < k; i++) if (base[i] >= 0x14000000u && size[i] > 0x100000u) { wr32(base[i] + size[i] - 4096, rd32(base[i] + size[i] - 4096) ^ 1u); fprintf(stderr, "[net] (a test) a word changed here\n"); break; } spoil = -1; } }
     const uint32_t part = memory_part(n);
@@ -651,7 +651,7 @@ static void tests(void) {
     static double host_at = -2, join_at = -2, leave_at = -2; static int done;
     if (host_at == -2) {
         const char *h = getenv("PWR_NET_HOST"), *j = getenv("PWR_NET_JOIN"), *l = getenv("PWR_NET_LEAVE");
-        host_at = h ? atof(h) : -1; join_at = j ? atof(j) : -1; leave_at = l ? atof(l) : -1;
+        host_at = h && *h ? atof(h) : -1; join_at = j && *j ? atof(j) : -1; leave_at = l && *l ? atof(l) : -1;
     }
     if (host_at < 0 && join_at < 0) return;
     const double t = nl_test_clock(0);

@@ -296,8 +296,9 @@ void dsp_stats(void) {
 }
 
 /* host tick, called every 160 / 32728 s by the audio thread (below) */
-static void dsp_tick(void) {
+static void dsp_tick(int clock) {   /* clock: from the host's clock's thread, else a step of step mode's */
     pthread_mutex_lock(&D);
+    if (clock && k_step()) { pthread_mutex_unlock(&D); return; }   /* (a state was loaded in step mode while it waited for the lock: a frame now would be one the other copy does not have) */
     if (dsp_dbg < 0) dsp_dbg = getenv("PWR_DSP_TRACE") != NULL;
     /* The DSP runs in real time whatever the guest does: sources keep playing and the mix keeps coming. Only the frame interrupt is paced:
      * the guest's audio threads run slower than the 200 Hz clock at times (single run token, heavy scenes), and a message queue between
@@ -371,7 +372,7 @@ static void dsp_tick(void) {
     pthread_mutex_unlock(&D);
 }
 
-void dsp_step(void) { dsp_tick(); }   /* step mode (step.h) */
+void dsp_step(void) { dsp_tick(0); }   /* step mode (step.h) */
 /* the DSP's clock: one frame every 160 samples at 32728 Hz, on its own thread (from the 60 Hz main loop the frames came in bursts of 3-4,
    and all but the first of a burst were skipped by the pacing above, so audio ran at 60 frames/s instead of 200) */
 static void *dsp_clock(void *arg) {
@@ -396,7 +397,7 @@ static void *dsp_clock(void *arg) {
         clock_gettime(CLOCK_MONOTONIC, &ts); double now = (double)ts.tv_sec + ts.tv_nsec * 1e-9;
         if (next > now) { struct timespec d = { 0, (long)((next - now) * 1e9) }; nanosleep(&d, NULL); }
         else if (now - next > 0.25) next = now;
-        dsp_tick();
+        dsp_tick(1);
     }
     return NULL;
 }

@@ -5,7 +5,7 @@
  *                            state stands on), then directions, jumps and runs
  *   PWR_STEP_HASH=<n>        every n VBlanks a hash of the game's memory in the log ("[step] vblank 600: ..."): two copies
  *                            compared
- *   PWR_STEP_DUMP=<n>+<n>...:<file> at those VBlanks the hash of each 4 KB page of it in <file>.<n>, for finding what differs */
+ *   PWR_STEP_DUMP=<n>+<n>...:<file> at those VBlanks the hash of each 4 KB page of it in <file>.<start>.<n>, for finding what differs */
 #include "step.h"
 #include "cpu.h"
 #include "nl/coop_net.h"
@@ -17,12 +17,13 @@
 static pthread_mutex_t M = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t C = PTHREAD_COND_INITIALIZER;
 static uint32_t allowed, done;   /* VBlanks the host's clock let come, and given */
+static unsigned starts;           /* step mode's starts in this run */
 static PadFrame mine, second;    /* this computer's input now; the second player's of the VBlank under way */
 int (*step_exchange)(uint32_t n, const PadFrame *mine, PadFrame both[2]);
 
 void step_started(void) {
     pthread_mutex_lock(&M);
-    allowed = done = 0;
+    allowed = done = 0; starts++;
     memset(&second, 0, sizeof second);
     pthread_mutex_unlock(&M);
     input_restart();
@@ -86,11 +87,11 @@ static void tests(uint32_t n) {
     }
     int dump = 0;
     const int hash = every > 0 && n % (uint32_t)every == 0;
-    for (int i = 0; i < dumps; i++) dump |= dump_to[0] && dump_at[i] == n;
+    for (int i = 0; i < dumps; i++) if (dump_to[0] && dump_at[i] == n) dump = 1;
     if (!hash && !dump) return;
     static uint32_t addr[8192], size[8192];
     const int k = state_ranges(addr, size, 8192);
-    char name[540]; snprintf(name, sizeof name, "%s.%u", dump_to, n);
+    char name[540]; snprintf(name, sizeof name, "%s.%u.%u", dump_to, starts, n);
     FILE *f = dump ? fopen(name, "w") : NULL;
     uint64_t all = 0; size_t bytes = 0;
     for (int i = 0; i < k; i++)
