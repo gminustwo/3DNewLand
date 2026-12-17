@@ -57,7 +57,8 @@ void SetFloat(uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); wr32(a,
 
 // ---- the second player's pad: an object like the game's own, that GetPad answers with while his code runs ----
 struct Input { uint32_t hold = 0; float x = 0, y = 0; };
-uint32_t pad2, pad2_held;   // his pad object, and the buttons it held the frame before
+uint32_t pad1, pad1_held, pad2, pad2_held;   // their pad objects (the first's only when scripted), the buttons held the frame before
+uint32_t script;
 uint32_t FirstPad() {
     const uint32_t all = rd32(Controllers), list = Valid(all) && rd32(all + 0xd0) ? rd32(all + 0xd8) : 0;
     const uint32_t first = Valid(list) ? rd32(list) : 0;
@@ -74,19 +75,64 @@ Input SecondInput(uint32_t pad1) {
     ++frame;
     return now;
 }
-void SecondPad() {   // once a game frame, before his movement
-    const uint32_t pad1 = FirstPad();
-    if (!pad2 || !pad1) return;
-    const Input in = SecondInput(pad1);
-    std::memcpy(g_mem + pad2, g_mem + pad1, PadBytes);   // (the rest as the game's pad has it)
-    wr32(pad2 + PadTrigger, in.hold & ~pad2_held);
-    wr32(pad2 + PadRelease, pad2_held & ~in.hold);
-    wr32(pad2 + PadTrigger + 8, 0);
-    wr32(pad2 + PadHold, in.hold);
-    SetFloat(pad2 + PadStick, in.x);
-    SetFloat(pad2 + PadStick + 4, in.y);
-    pad2_held = in.hold;
+void FillPad(uint32_t pad, uint32_t from, const Input& in, uint32_t& held) {
+    std::memcpy(g_mem + pad, g_mem + from, PadBytes);   // (the rest as the game's pad has it)
+    wr32(pad + PadTrigger, in.hold & ~held);
+    wr32(pad + PadRelease, held & ~in.hold);
+    wr32(pad + PadTrigger + 8, 0);
+    wr32(pad + PadHold, in.hold);
+    SetFloat(pad + PadStick, in.x);
+    SetFloat(pad + PadStick + 4, in.y);
+    held = in.hold;
 }
+void SecondPad() {   // once a game frame, before his movement
+    const uint32_t from = FirstPad();
+    if (pad2 && from && !script) FillPad(pad2, from, SecondInput(from), pad2_held);
+}
+
+// ---- (a test) both players driven by the course's frame alone, and what they did in the log: two copies compared ----
+// PWR_NL_COOP_SCRIPT=<seed>: every 12 to 43 frames another direction and other buttons, from the seed.
+struct Driver {
+    uint32_t seed = 0, until = 0;
+    Input now;
+    uint32_t Next() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
+    const Input& At(uint32_t frame) {
+        if (frame >= until) {
+            const uint32_t r = Next();
+            static constexpr float D = 0.70710678f;
+            static constexpr float Way[8][2] = {{1, 0}, {D, D}, {0, 1}, {-D, D}, {-1, 0}, {-D, -D}, {0, -1}, {D, -D}};
+            // mostly on into the course (the stick up), sometimes anywhere; the pad's bits: 1 A, 2 its double, 4 X
+            const uint32_t w = (r & 3) ? 1 + (r >> 4) % 3 : (r >> 4) & 7;
+            now.x = Way[w][0]; now.y = Way[w][1];
+            now.hold = ((r >> 8) & 1 ? 0x2u : 0) | ((r >> 9) & 1 ? 0x10u : 0);
+            until = frame + 12 + ((r >> 16) & 31);
+        }
+        return now;
+    }
+};
+Driver driver[2];
+uint32_t course_frame, trail;
+void Trail(uint32_t v) { trail = (trail ^ v) * 16777619u; }
+void ScriptFrame(CPU* c) {   // as the first player moves: the frame's inputs for both
+    const uint32_t from = FirstPad();
+    if (!pad1 || !pad2 || !from) return;
+    const uint32_t a = Run(c, GetTrans, player1), b = Run(c, GetTrans, player2);
+    for (uint32_t k = 0; k < 12; k += 4) { Trail(rd32(a + k)); Trail(rd32(b + k)); }
+    if (course_frame % 30 == 0 && course_frame <= 7200)
+        std::fprintf(stderr, "[coop] step %u: %08x | %08x %08x %08x | %08x %08x %08x\n", course_frame, trail, rd32(a), rd32(a + 4), rd32(a + 8),
+                     rd32(b), rd32(b + 4), rd32(b + 8));
+    FillPad(pad1, from, driver[0].At(course_frame), pad1_held);
+    FillPad(pad2, from, driver[1].At(course_frame), pad2_held);
+    ++course_frame;
+}
+void ScriptStart() {
+    driver[0] = Driver{}; driver[1] = Driver{};
+    driver[0].seed = script * 2654435761u | 1; driver[1].seed = script * 40503u + 0x9e3779b9u;
+    course_frame = 0; trail = 2166136261u;
+    static int attempt;
+    std::fprintf(stderr, "[coop] attempt %d\n", ++attempt);
+}
+
 constexpr uint32_t PadWords = 0x160 / 4, PadIdle = 0x108 / 4;   // (PadIdle: frames since the last button)
 void PadTell(uint32_t pad) {   // (finding its fields: PWR_NL_COOP_PADLOG=1, the words that changed)
     static const bool on = std::getenv("PWR_NL_COOP_PADLOG") != nullptr;
@@ -127,6 +173,7 @@ void AsPlayer(CPU* c) {
 void MovementHook(CPU* c) {
     const uint32_t self = c->r[0];
     if (self == player1 && who == 0) PadTell(FirstPad());
+    if (script && player2 && self == player1 && who == 0) ScriptFrame(c);
     static int frames;
     if (player2 && self == player2 && who == 0 && ++frames % 60 == 1 && frames < 1800) {
         const uint32_t a = Run(c, GetTrans, player1), b = Run(c, GetTrans, player2);
@@ -256,7 +303,9 @@ void RegisterHook(CPU* c) {
     const uint32_t named = Valid(stage) ? rd32(stage + 0x20) : 0, name = Valid(named) ? rd32(named + 8) : 0;
     const uint32_t made = Run(c, New, PlayerSize, stage);
     pad2 = Run(c, New, PadBytes, stage);
-    pad2_held = 0;
+    pad1 = script ? Run(c, New, PadBytes, stage) : 0;
+    pad1_held = pad2_held = 0;
+    if (script) ScriptStart();
     if (!Valid(made) || !Valid(pad2)) { std::fprintf(stderr, "[coop] no memory for a second player\n"); return; }
     const CPU at = *c;
     const uint32_t top = at.r[13] & ~7u;
@@ -302,7 +351,7 @@ bool MoreRoom() {   // (again after a save state is loaded: the game's constants
 static bool installed;
 extern "C" void nl_coop_loaded(void) {   // a save state was loaded
     if (!installed) return;
-    player1 = player2 = pad2 = 0;
+    player1 = player2 = pad1 = pad2 = course_frame = 0;
     if (!MoreRoom()) std::fprintf(stderr, "[coop] the lists' rooms are not where they were after a save state: the next course may stop\n");
     if (constants_kept) std::memcpy(constants, g_mem + Constants, ConstantBytes);
 }
@@ -311,6 +360,7 @@ extern "C" void nl_coop_install(void) {
     const char* on = std::getenv("PWR_NL_COOP");
     if (!on) return;
     twin = std::atoi(on) == 2;
+    if (const char* s = std::getenv("PWR_NL_COOP_SCRIPT")) script = static_cast<uint32_t>(std::strtoul(s, nullptr, 0));
     // bl to the application's getter after the push (Register, GetPlayer); the class's table has the functions hooked
     constexpr uint32_t Table = 0x3c6828;
     if (rd32(Table + 0x1c) != Movement || rd32(Table + 0x4c) != Control || rd32(Table + 0x30) != AttackSensor ||
@@ -324,7 +374,8 @@ extern "C" void nl_coop_install(void) {
         if (who && player2) { c->r[0] = player2; c->r[15] = c->r[14]; }
     });
     ok = ok && rt_add_call_hook(GetPad, [](CPU* c) {
-        if (who && pad2) { c->r[0] = pad2; c->r[15] = c->r[14]; }
+        const uint32_t pad = who ? pad2 : course_frame ? pad1 : 0;   // (the first player's own: the game's, unless scripted)
+        if (pad) { c->r[0] = pad; c->r[15] = c->r[14]; }
     });
     ok = ok && rt_add_call_hook(IsLuigi, [](CPU* c) {
         if (who && !twin) { c->r[0] = 1; c->r[15] = c->r[14]; }
