@@ -393,6 +393,10 @@ static uint32_t surf_size(const Surf *s) { return s->w * s->h * surf_bpp(s); }
 
 static void wb_complete(Surf *s);
 static Surf *surf_get(uint32_t addr, uint32_t w, uint32_t h, int fmt, int depth) {
+    {   /* (online co-op: the GPU's pictures are each computer's own, left out of the comparison) */
+        extern void coop_net_gpu_pages(uint32_t addr, uint32_t len);
+        coop_net_gpu_pages(addr, w * h * (depth ? 4u : 4u));
+    }
     for (int i = 0; i < nsurf; i++) {
         Surf *s = &surfs[i];
         if (s->addr == addr && s->w == w && s->h == h && s->fmt == fmt && s->depth == depth && !s->sub) return s;
@@ -882,6 +886,7 @@ int pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_l
     barrier_all(cb_draw, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_READ_BIT);
     const int again = a->hgen && a->addr == out && a->span == span;   /* the same copy as last frame: its bytes' hash still holds */
     a->addr = out; a->w = W; a->h = H; a->fmt = (uint32_t)s->fmt; a->span = span; a->valid = 1;
+    { extern void coop_net_gpu_pages(uint32_t addr, uint32_t len); coop_net_gpu_pages(out, span); }
     a->deferred = 1; a->cw = s->w; a->ch = s->h; a->batch = batch_no;   /* guest bytes made from the image when needed */
     if (again) bytes_changed(out, span, &a->hash, &a->hgen, "copy"); else a->hash = hash_note(out, span, &a->hgen);
     a->checked_list = list_no;
@@ -938,6 +943,7 @@ int pica_vk_transfer_gpu(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t ou
     barrier_all(cb_draw, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
     const int again = a->hgen && a->addr == out && a->span == ow * oh * 4;   /* (as in pica_vk_texture_copy) */
     a->addr = out; a->w = ow; a->h = oh; a->fmt = 0; a->span = ow * oh * 4; a->valid = 1;
+    { extern void coop_net_gpu_pages(uint32_t addr, uint32_t len); coop_net_gpu_pages(out, a->span); }
     a->deferred = 1; a->cw = ow; a->ch = oh; a->batch = batch_no;
     if (again) bytes_changed(out, a->span, &a->hash, &a->hgen, "copy"); else a->hash = hash_note(out, a->span, &a->hgen);
     a->checked_list = list_no;

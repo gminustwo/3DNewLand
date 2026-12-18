@@ -450,7 +450,19 @@ static void got_inputs(const uint8_t *d, int n) {
     }
     if (d[3]) { S.theirs[pn % RING] = (Part){ pn, ph, 1 }; compare(pn); }
 }
-/* a 64th of the game's memory each VBlank: every page of it each second (not its code, nor the pictures: step.c) */
+/* The pages the GPU writes its pictures into, outside video memory (a target in the game's memory, a copy of one): each
+   computer's GPU draws its own way (a PC's and a Mac's differed in one such page as a world map came, 2026-12-17), and
+   the game draws them, it does not play by them. Noted as the game's GPU commands run (in step mode, in its frame: the
+   same pages on both, in the same VBlank), from each load of the host's game. */
+static uint8_t gpu_pages[0x20000000u >> 15];
+void coop_net_gpu_pages(uint32_t addr, uint32_t len) {
+    if (!len || addr >= 0x1f000000u || addr >= 0x20000000u - len) return;   /* (video memory is left out anyway) */
+    for (uint32_t p = addr >> 12; p <= (addr + len - 1) >> 12; p++) __atomic_fetch_or(&gpu_pages[p >> 3], (uint8_t)(1u << (p & 7)), __ATOMIC_RELAXED);
+}
+static int gpu_page(uint32_t a) { return (__atomic_load_n(&gpu_pages[a >> 15], __ATOMIC_RELAXED) >> ((a >> 12) & 7)) & 1; }
+
+/* a 64th of the game's memory each VBlank: every page of it each second (not its code, nor the pictures: step.c, and the
+   GPU's above) */
 static uint32_t memory_part(uint32_t n) {
     extern uint32_t g_text_lo, g_text_hi;
     uint32_t base[256], size[256], st[256], page = 0;
@@ -462,7 +474,7 @@ static uint32_t memory_part(uint32_t n) {
     for (int i = 0; i < k; i++)
         for (uint32_t o = 0; o < size[i]; o += 4096, page++) {
             const uint32_t a = base[i] + o;
-            if (page % 64 != n % 64 || (a >= g_text_lo && a < g_text_hi) || (a >= 0x1f000000u && a < 0x1ff00000u)) continue;
+            if (page % 64 != n % 64 || (a >= g_text_lo && a < g_text_hi) || (a >= 0x1f000000u && a < 0x1ff00000u) || gpu_page(a)) continue;
             const uint64_t ph = hash_bytes(g_mem + a, 4096);
             h = (h ^ ph) * 0xff51afd7ed558ccdull; h ^= h >> 29;
             if (p && p->count < PMAX) { p->addr[p->count] = a; p->hash[p->count++] = (uint32_t)(ph ^ ph >> 32); }
@@ -883,6 +895,7 @@ void coop_net_frame(void) {
            until the next frame here held them (a camera zoom of 0.70 against 1: the games differed at VBlank 2,
            2026-12-17) */
         nl_coop_rules_hold(rules);
+        memset(gpu_pages, 0, sizeof gpu_pages);   /* (both load the host's game: each notes the GPU's pages from here) */
         const int bad = nl_state_put(d, n, 1, !host);
         free(d);
         if (bad) { pthread_mutex_lock(&N); finish("Your friend's game couldn't be loaded.", 1); pthread_mutex_unlock(&N); }

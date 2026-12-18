@@ -35,6 +35,8 @@ int  coop_net_busy(void);                 /* a session or an attempt is on: no s
 void coop_net_frame(void);                /* the main loop, every pass: what must be done on its thread */
 void coop_net_shutdown(void);             /* the program ends */
 int  coop_net_player(void);               /* this copy's player: 0 the host's, 1 the guest's (step.c's test inputs) */
+void coop_net_gpu_pages(uint32_t addr, uint32_t len);   /* pica_vk.c: the GPU writes its pictures there (a target, a copy
+                                                           of one): left out of the games' comparison */
 
 #ifdef __cplusplus
 }
