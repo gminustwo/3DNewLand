@@ -18,7 +18,8 @@
  * Tests: PWR_NET_HOST=<s> / PWR_NET_JOIN=<s> host or join at that run time (nl_test_clock), PWR_NET_CODE_FILE=<path> the
  * host writes its code there and the guest reads it, PWR_NET_DIRECT=1, PWR_NET_SERVICE=<wss url>, PWR_NET_LEAVE=<s>,
  * PWR_NET_LAG=<ms>[:<loss %>] each input packet later, some lost, PWR_NET_DESYNC=<vblank> the guest's memory changed there, PWR_NET_PUBLIC=<name> the host's room in the public list
- * under that name, PWR_NET_JOIN_LIST=<name> the guest joins the listed room of that name (with PWR_NET_JOIN's time). */
+ * under that name, PWR_NET_JOIN_LIST=<name> the guest joins the listed room of that name (with PWR_NET_JOIN's time), PWR_NET_JOIN_ANY=1 the
+ * guest joins any public room (Join any public room, at PWR_NET_JOIN's time). */
 #ifdef _WIN32
 #include <winsock2.h>
 #else
@@ -59,7 +60,9 @@ static int direct;
 static char room_name[33] = "Player"; static int room_listed;   /* the rooms hosted here (coop_net_set_room) */
 /* the public list (directory.js), while the menu shows it: its socket, and the rooms a copy like this one can join */
 static int lobby, lobby_open; static double lobby_asked, lobby_made = -100, lobby_wanted = -100;
-static CoopNetRoom rooms[20]; static int nrooms;
+static CoopNetRoom rooms[20]; static int nrooms; static double lobby_list_at = -100;   /* (when the list last came) */
+static int seeking; static double seek_at;   /* Join any public room: since when it looks */
+static void join_code(const char *code);
 typedef struct { uint32_t n, hash; int have; } Part;
 static struct {
     int phase, host, op;
@@ -570,9 +573,25 @@ static void lobby_rooms(const char *j) {   /* {t: "rooms", rooms: [{code, name, 
         }
         p = x + 1;
     }
+    lobby_list_at = now_s();
 }
 static void lobby_close(void) { if (lobby) nr_ws_close(lobby); lobby = 0; lobby_open = 0; nrooms = 0; }
 static void lobby_tick(double t) {   /* under N: open while asked for (the menu's page, every frame), with no session */
+    if (seeking && S.phase != NET_OFF) seeking = 0;
+    if (seeking) {   /* Join any public room: from a list that came after it was chosen */
+        int best = -1;
+        for (int i = 0; lobby_list_at > seek_at && i < nrooms; i++)
+            if (rooms[i].players < rooms[i].max && (best < 0 || rooms[i].players > rooms[best].players)) best = i;
+        if (best >= 0) {
+            char code[8]; snprintf(code, sizeof code, "%s", rooms[best].code);
+            fprintf(stderr, "[net] a public room (%d of %d players), of %d listed\n", rooms[best].players, rooms[best].max, nrooms);
+            seeking = 0; lobby_close();
+            join_code(code);
+            return;
+        }
+        if (t - seek_at > 8.0) { seeking = 0; say("No public rooms right now: host one, or try again."); }
+        else lobby_wanted = t;
+    }
     if (S.phase != NET_OFF || t - lobby_wanted > 2.0) { if (lobby) lobby_close(); return; }
     if (!lobby && t - lobby_made > 5.0) {
         const char *e = getenv("PWR_NET_SERVICE");
@@ -710,23 +729,39 @@ void coop_net_host(void) {
     if (begin(1)) { S.phase = NET_OPENING; say("Opening a room..."); svc_open("/v1/host?game=" GAME_ID "&proto=1"); }
     pthread_mutex_unlock(&N);
 }
-void coop_net_join(const char *code) {
+static void join_code(const char *code) {   /* under N */
     char c[8]; int k = 0;
     for (; *code && k < 6; code++) {
         if ((*code >= '0' && *code <= '9') || (*code >= 'A' && *code <= 'Z')) c[k++] = *code;
         else if (*code >= 'a' && *code <= 'z') c[k++] = (char)(*code - 32);
     }
     c[k] = 0;
-    pthread_mutex_lock(&N);
     if (k != 6) { if (S.phase == NET_OFF) say("A room code has six letters and digits."); }
     else if (begin(0)) {
         char path[64]; snprintf(path, sizeof path, "/v1/join/%s?proto=1", c);
         snprintf(S.code, sizeof S.code, "%s", c); S.phase = NET_LOOKING; say("Looking for the room..."); svc_open(path);
     }
+}
+void coop_net_join(const char *code) {
+    pthread_mutex_lock(&N);
+    seeking = 0;
+    join_code(code);
+    pthread_mutex_unlock(&N);
+}
+void coop_net_join_any(void) {
+    pthread_mutex_lock(&N);
+    if (S.phase == NET_OFF && !seeking && nr_available()) {
+        seeking = 1; seek_at = now_s(); lobby_wanted = seek_at; lobby_asked = 0;
+        if (!lobby) lobby_made = -100;   /* (the list asked for now: open at once, or asked again at once) */
+        say("");
+        fprintf(stderr, "[net] looking for a public room\n");
+        if (!net_running) { net_running = 1; if (pthread_create(&net_thread, NULL, net_main, NULL)) { net_running = 0; seeking = 0; } }
+    }
     pthread_mutex_unlock(&N);
 }
 void coop_net_leave(void) {
     pthread_mutex_lock(&N);
+    if (seeking) { seeking = 0; fprintf(stderr, "[net] no longer looking for a public room\n"); }
     if (S.phase != NET_OFF) { finish("Your friend left the game.", 1); say(""); }
     pthread_mutex_unlock(&N);
 }
@@ -772,6 +807,7 @@ void coop_net_status(CoopNetStatus *o) {
     o->phase = S.phase; o->host = S.host; o->delay = (int)S.delay; o->stalled = (float)S.stalled;
     snprintf(o->code, sizeof o->code, "%s", S.created || !S.host ? S.code : "");
     snprintf(o->text, sizeof o->text, "%s", S.text);
+    o->seeking = seeking;
     if (S.msg_n) o->progress = (float)S.got / (float)S.msg_n;
     if (S.nrtt) { double r = 0; for (int i = S.nrtt > 5 ? S.nrtt - 5 : 0, k = 0; i < S.nrtt; i++) r += (S.rtt[i] - r) / ++k; o->ping_ms = (int)(r * 1000 + 0.5); }
     if (S.pc && S.up) { char route[16]; int rtt; nr_pc_route(S.pc, route, sizeof route, &rtt); o->relayed = !strcmp(route, "relay"); }
@@ -793,6 +829,8 @@ static void tests(void) {
         if (pub && *pub) coop_net_set_room(pub, 1);
         coop_net_host();
     }
+    const char *any = getenv("PWR_NET_JOIN_ANY");
+    if (join_at >= 0 && t >= join_at && !(done & 2) && any && *any == '1') { done |= 2; coop_net_join_any(); }
     const char *by_name = getenv("PWR_NET_JOIN_LIST");
     if (join_at >= 0 && t >= join_at && !(done & 2) && by_name && *by_name) {   /* from the public list, as the menu does */
         CoopNetRoom r[20]; const int n = coop_net_rooms(r, 20);

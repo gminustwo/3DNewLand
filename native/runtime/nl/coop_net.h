@@ -16,11 +16,14 @@ typedef struct {
     int ping_ms, delay;  /* the round trip; how many VBlanks an input takes to act */
     int relayed;         /* through the relay (else straight) */
     float stalled;       /* playing: the seconds the game has waited for the other player by now */
+    int seeking;         /* Join any public room: looking through the public list (no session yet) */
 } CoopNetStatus;
 void coop_net_status(CoopNetStatus *out);
 
 void coop_net_host(void);                 /* opens a room: a friend joins with its code */
 void coop_net_join(const char *code);
+void coop_net_join_any(void);             /* the public room with the most players that has room (ties: the first listed),
+                                             joined as its code would be; none within 8 s: says so (coop_net_leave stops it) */
 void coop_net_leave(void);                /* ends the session, or the attempt */
 void coop_net_set_direct(int on);         /* 1: straight when a path works, else through the relay; 0: the relay alone */
 void coop_net_set_room(const char *name, int listed);   /* the rooms hosted here: the host's name, in the public list */

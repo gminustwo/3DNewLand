@@ -1690,6 +1690,14 @@ bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
         ImGui::BeginDisabled(std::strlen(code) < 6);
         if (ImGui::Button("Join my friend's game", button)) coop_net_join(code);
         ImGui::EndDisabled();
+        row("");
+        if (net.seeking) {
+            ImGui::TextUnformatted("Looking for a public room...");
+            row("");
+            if (ImGui::Button("Cancel##anyroom", button)) coop_net_leave();
+        } else if (ImGui::Button("Join any public room", button)) {
+            coop_net_join_any();
+        }
         Note("You are player 2. Your own game waits, with your place in it and your saves as they are, and comes back when you leave.");
         ImGui::Spacing();
         ImGui::SeparatorText("Public rooms");
