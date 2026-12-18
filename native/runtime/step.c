@@ -5,7 +5,9 @@
  *                            state stands on), then directions, jumps and runs
  *   PWR_STEP_HASH=<n>        every n VBlanks a hash of the game's memory in the log ("[step] vblank 600: ..."): two copies
  *                            compared
- *   PWR_STEP_DUMP=<n>+<n>...:<file> at those VBlanks the hash of each 4 KB page of it in <file>.<start>.<n>, for finding what differs */
+ *   PWR_STEP_DUMP=<n>+<n>...:<file> at those VBlanks the hash of each 4 KB page of it in <file>.<start>.<n>, for finding what differs
+ *   PWR_STEP_RAW=<lo>-<hi>+...  with PWR_STEP_DUMP: those address spans (hex) as they are, in <file>.raw.<start>.<n> (address,
+ *                            length, bytes), for seeing the values that differ */
 #include "step.h"
 #include "cpu.h"
 #include "nl/coop_net.h"
@@ -104,6 +106,18 @@ static void tests(uint32_t n) {
             all = (all ^ h ^ a) * 0xff51afd7ed558ccdull; all ^= all >> 29; bytes += len;
         }
     if (f) { fclose(f); fprintf(stderr, "[step] vblank %u: its pages' hashes written\n", n); }
+    const char *raw = dump ? getenv("PWR_STEP_RAW") : NULL;
+    if (raw && *raw) {
+        snprintf(name, sizeof name, "%s.raw.%u.%u", dump_to, starts, n);
+        FILE *r = fopen(name, "wb");
+        for (char *end; r; raw = end + 1) {
+            const uint32_t lo = (uint32_t)strtoul(raw, &end, 16);
+            const uint32_t hi = *end == '-' ? (uint32_t)strtoul(end + 1, &end, 16) : lo;
+            if (hi > lo && hi <= 0x20000000u) { const uint32_t len = hi - lo; fwrite(&lo, 4, 1, r); fwrite(&len, 4, 1, r); fwrite(g_mem + lo, 1, len, r); }
+            if (*end != '+') break;
+        }
+        if (r) fclose(r);
+    }
     if (hash) fprintf(stderr, "[step] vblank %u: %016llx (%.1f MB)\n", n, (unsigned long long)all, bytes / 1048576.0);
 }
 
