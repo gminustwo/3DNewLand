@@ -36,6 +36,8 @@ extern "C" int pica_vk_preload_progress(int* done, int* total);   // (#32) nativ
 
 #ifdef NL_NATIVE
 extern "C" void nl_coop_want(int on);   // runtime/nl/coop.cpp
+extern "C" int nl_coop_bubble(int p, const char** name);
+extern "C" int nl_coop_holding(void);
 #include "nl/coop_net.h"
 #endif
 
@@ -677,8 +679,17 @@ void PlayerSettings::Publish() const {
 #endif
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
-    P::zoom = s.camera_zoom;
-    P::wide_culling = s.wide_culling;
+#ifdef NL_NATIVE
+    // (online: what changes the game is the host's for both, held each frame, nl_coop_rules_hold; the menu closing
+    // applied the player's own in between, and a frame of the game could take it)
+    const bool held = nl_coop_holding();
+#else
+    const bool held = false;
+#endif
+    if (!held) {
+        P::zoom = s.camera_zoom;
+        P::wide_culling = s.wide_culling;
+    }
     P::hud_scale = s.hud_scale;
     P::hud_opacity = s.hud_opacity;
     P::show_minimap = s.show_minimap;
@@ -710,6 +721,7 @@ void PlayerSettings::Publish() const {
     P::rumble = s.rumble;
     P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
+    if (held) return;
     Cheats::enabled = (s.unlock_galleries ? Cheats::Galleries : 0u) |
                       (s.unlock_fusion_mode ? Cheats::FusionMode : 0u) |
                       (s.unlock_hard_mode ? Cheats::HardMode : 0u) |
@@ -1706,7 +1718,8 @@ bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
 }
 
 // What the online session is doing, over the game: the room's code while a friend is awaited, the game on its way, the
-// other player late, why it ended (for some seconds). Not under the menu, whose page says it.
+// other player late, why it ended (for some seconds); else a player in a bubble, and how he comes back (the bubble itself
+// is not drawn). Not under the menu, whose page says it.
 void Overlay::DrawCoopState(float scale, float width, float height, bool menu) {
 #ifdef NL_NATIVE
     (void)height;
@@ -1728,6 +1741,12 @@ void Overlay::DrawCoopState(float scale, float width, float height, bool menu) {
     else if (net.phase != NET_OFF && net.phase != NET_PLAYING) text = net.text;
     else if (net.phase == NET_PLAYING && net.stalled > .6f) text = "Waiting for the other player...";
     else if (net.phase == NET_OFF && !why.empty() && Now() - ended < 7.0) text = why;
+    for (int p = 0; p < 2 && text.empty(); ++p) {
+        const char* name = "";
+        const int bubble = nl_coop_bubble(p, &name);
+        if (bubble == 2) text = std::string(name) + ": press jump to come back";
+        else if (bubble == 1) text = std::string(name) + " is in a bubble";
+    }
     if (text.empty()) return;
     const float size = 22.f * scale;
     const ImVec2 t = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());

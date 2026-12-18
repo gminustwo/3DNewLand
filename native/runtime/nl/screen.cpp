@@ -192,7 +192,10 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
     const float want = ViewAspectWanted(ww, wh);
     const double dt = last_now > 0.0 ? std::clamp(now_s - last_now, 0.0, 0.1) : 0.0;
     last_now = now_s;
-    if (view_aspect <= 0.f || dt <= 0.0) view_aspect = want;
+    // (two players: at once, not eased by this computer's clock. The game's camera is made from it, and online both
+    // games must have the same in the same frames: a PC at 21:9 and a Mac at 16:9 drifted apart, 2026-12-17)
+    const bool fixed = P::coop.load(std::memory_order_relaxed);
+    if (view_aspect <= 0.f || dt <= 0.0 || fixed) view_aspect = want;
     else if (view_aspect != want) {
         const float step = static_cast<float>(dt / 0.3) * std::fabs(want - view_aspect) + 0.002f;
         view_aspect = view_aspect < want ? std::min(want, view_aspect + step) : std::max(want, view_aspect - step);
@@ -201,7 +204,7 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
     {   // a world map's zoom (MapZoom), eased as the view's aspect is; otherwise the game's own camera
         static float zoom = 1.f;
         const float want_zoom = MapZoom(view_aspect);
-        if (dt <= 0.0) zoom = want_zoom;
+        if (dt <= 0.0 || fixed) zoom = want_zoom;
         else if (zoom != want_zoom) {
             const float step = static_cast<float>(dt / 0.3) * std::fabs(want_zoom - zoom) + 0.002f;
             zoom = zoom < want_zoom ? std::min(want_zoom, zoom + step) : std::max(want_zoom, zoom - step);

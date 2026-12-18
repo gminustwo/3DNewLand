@@ -38,13 +38,13 @@
 
 #define SERVICE_DEFAULT "wss://relay.gminustwo.workers.dev"
 #define GAME_ID "0004000000054000"   /* Super Mario 3D Land (USA) */
-#define NET_PROTO 1u                 /* this file's messages */
+#define NET_PROTO 2u                 /* this file's messages (2: M_PAGES) */
 #define RING 512u                    /* VBlanks of inputs kept */
 #define CHUNK 16000u
 #define IN_FLIGHT (1u << 20)         /* of the game, not yet acknowledged */
 
 /* messages: "ctrl" (reliable, in order) and "play" (none of both) */
-enum { M_INPUT = 1, M_HELLO = 10, M_REFUSE, M_PING, M_PONG, M_OFFER, M_CHUNK, M_GOT, M_READY, M_GO, M_BYE, M_DRIFT };
+enum { M_INPUT = 1, M_HELLO = 10, M_REFUSE, M_PING, M_PONG, M_OFFER, M_CHUNK, M_GOT, M_READY, M_GO, M_BYE, M_DRIFT, M_PAGES };
 enum { OP_NONE, OP_TAKE, OP_KEEP, OP_PUT, OP_BACK, OP_FREE };   /* for the main thread (coop_net_frame) */
 
 extern uint64_t g_code_hash;
@@ -380,12 +380,52 @@ static void send_inputs(void) {   /* every one the other copy has not said it ha
     for (uint32_t i = 0; i < count; i++) put_frame(m + 20 + i * PACKED, &S.l[(first + i) % RING]);
     send_play(m, (int)(20 + count * PACKED));
 }
+/* Each VBlank's part, page by page (memory_part): when the games differ, the guest sends its pages of that VBlank and the
+   host's log says which differ (2026-12-17: a PC and a Mac drifted apart on the title and a world map, which the part's
+   number alone could not tell). */
+#define PRING 128u                   /* VBlanks of pages kept */
+#define PMAX 1900u                   /* pages of a part kept (a message's worth) */
+typedef struct { uint32_t n, count, addr[PMAX], hash[PMAX]; } Pages;
+static Pages *pages;                 /* PRING of them (the game's thread writes them; read after a difference) */
+static const char *region_name(uint32_t a) {
+    extern uint32_t g_text_lo, g_text_hi;
+    return a >= g_text_hi && a < 0x00500000u ? "the game's data" : a >= 0x08000000u && a < 0x10000000u ? "the heap" :
+           a >= 0x10000000u && a < 0x14000000u ? "a shared block" : a >= 0x14000000u && a < 0x1c000000u ? "the linear heap" :
+           a >= 0x1ff00000u && a < 0x1ff80000u ? "the sound's (DSP)" : a >= 0x1ff80000u && a < 0x1ff90000u ? "the system's pages" : "other";
+}
+static void send_pages(uint32_t n) {   /* the guest: its pages of VBlank n */
+    const Pages *p = pages ? &pages[n % PRING] : NULL;
+    if (!p || p->n != n) return;
+    static uint8_t m[10 + 8 * PMAX];
+    m[0] = M_PAGES; m[1] = S.epoch; memcpy(m + 2, &n, 4); memcpy(m + 6, &p->count, 4);
+    for (uint32_t i = 0; i < p->count; i++) { memcpy(m + 10 + 8 * i, &p->addr[i], 4); memcpy(m + 14 + 8 * i, &p->hash[i], 4); }
+    send_ctrl(m, 10 + 8 * (size_t)p->count);
+}
+static void got_pages(const uint8_t *d, int len) {   /* the host: which of them differ from its own */
+    uint32_t n, count;
+    if (len < 10) return;
+    memcpy(&n, d + 2, 4); memcpy(&count, d + 6, 4);
+    const Pages *p = pages ? &pages[n % PRING] : NULL;
+    if (count > PMAX || len < (int)(10 + 8 * count) || !p || p->n != n) return;
+    char list[700]; size_t at = 0; uint32_t differ = 0, only = 0;
+    list[0] = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t a, h, j = 0;
+        memcpy(&a, d + 10 + 8 * i, 4); memcpy(&h, d + 14 + 8 * i, 4);
+        while (j < p->count && p->addr[j] != a) j++;
+        if (j == p->count) { only++; continue; }
+        if (p->hash[j] == h) continue;
+        if (differ++ < 12 && at + 60 < sizeof list) at += (size_t)snprintf(list + at, sizeof list - at, "%s%08x (%s)", at ? ", " : "", a, region_name(a));
+    }
+    fprintf(stderr, "[net] where they differ (VBlank %u): %u of %u pages%s%s%s; %u only in one of them\n", n, differ, count,
+            differ ? ": " : "", list, differ > 12 ? ", ..." : "", only + (p->count > count ? p->count - count : 0));
+}
 static void compare(uint32_t n) {
     const Part *a = &S.mine[n % RING], *b = &S.theirs[n % RING];
     if (!a->have || !b->have || a->n != n || b->n != n || a->hash == b->hash || S.drifted) return;
     S.drifted = 1;
     fprintf(stderr, "[net] the two games differ (VBlank %u, part %u of 64)\n", n, n % 64);
-    if (!S.host) { const uint8_t m = M_DRIFT; send_ctrl(&m, 1); }
+    if (!S.host) { const uint8_t m = M_DRIFT; send_ctrl(&m, 1); send_pages(n); }
 }
 static void got_inputs(const uint8_t *d, int n) {
     if (n < 20 || d[1] != S.epoch || (S.phase != NET_PLAYING && S.phase != NET_STARTING && S.phase != NET_SENDING)) return;
@@ -406,11 +446,16 @@ static uint32_t memory_part(uint32_t n) {
     uint32_t base[256], size[256], st[256], page = 0;
     const int k = k_region_list(base, size, st, 256);
     uint64_t h = n;
+    if (!pages) pages = calloc(PRING, sizeof *pages);
+    Pages *p = pages ? &pages[n % PRING] : NULL;
+    if (p) { p->n = n; p->count = 0; }
     for (int i = 0; i < k; i++)
         for (uint32_t o = 0; o < size[i]; o += 4096, page++) {
             const uint32_t a = base[i] + o;
             if (page % 64 != n % 64 || (a >= g_text_lo && a < g_text_hi) || (a >= 0x1f000000u && a < 0x1ff00000u)) continue;
-            h = (h ^ hash_bytes(g_mem + a, 4096)) * 0xff51afd7ed558ccdull; h ^= h >> 29;
+            const uint64_t ph = hash_bytes(g_mem + a, 4096);
+            h = (h ^ ph) * 0xff51afd7ed558ccdull; h ^= h >> 29;
+            if (p && p->count < PMAX) { p->addr[p->count] = a; p->hash[p->count++] = (uint32_t)(ph ^ ph >> 32); }
         }
     return (uint32_t)(h ^ h >> 32);
 }
@@ -485,6 +530,7 @@ static void got_ctrl(const uint8_t *d, int n) {
     case M_READY: if (S.host && S.phase == NET_SENDING && n == 2 && d[1] == S.epoch) { const uint8_t m[2] = { M_GO, S.epoch }; send_ctrl(m, 2); S.phase = NET_STARTING; S.op = OP_PUT; } break;
     case M_GO: if (!S.host && S.ready && n == 2 && d[1] == S.epoch) { S.phase = NET_STARTING; S.op = OP_PUT; } break;
     case M_DRIFT: if (S.host) S.drifted = 1; break;
+    case M_PAGES: if (S.host) got_pages(d, n); break;
     case M_BYE: finish(S.phase == NET_PLAYING ? "Your friend left the game." : n > 2 && !d[n - 1] ? (const char *)d + 1 : "Your friend left.", 0); break;
     }
 }
@@ -693,9 +739,13 @@ void coop_net_frame(void) {
         step_exchange = exchange;
         say("");
         fprintf(stderr, "[net] playing as %s\n", S.host ? "player 1 (the host)" : "player 2");
-        const int host = S.host;
+        const int host = S.host; const uint32_t rules = S.rules;
         pthread_mutex_unlock(&N);
         nl_coop_session(1);
+        /* the host's rules before the game runs a frame: each copy ran its first frames by its player's own settings
+           until the next frame here held them (a camera zoom of 0.70 against 1: the games differed at VBlank 2,
+           2026-12-17) */
+        nl_coop_rules_hold(rules);
         const int bad = nl_state_put(d, n, 1, !host);
         free(d);
         if (bad) { pthread_mutex_lock(&N); finish("Your friend's game couldn't be loaded.", 1); pthread_mutex_unlock(&N); }
