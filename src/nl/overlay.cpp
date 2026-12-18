@@ -676,6 +676,7 @@ void PlayerSettings::Publish() const {
 #ifdef NL_NATIVE
     nl_coop_want(s.two_players);
     coop_net_set_direct(s.online_direct);
+    coop_net_set_room(s.online_name.c_str(), s.online_public);
 #endif
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
@@ -1650,15 +1651,35 @@ bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
         ImGui::TextUnformatted("Not in this build");
         return changed;
     }
+    const auto name_row = [&] {
+        row("Your name");
+        char name[33];
+        std::snprintf(name, sizeof name, "%s", p.online_name.c_str());
+        if (ImGui::InputTextWithHint("##coopname", "Player", name, sizeof name)) {
+            p.online_name = name;
+            changed = true;
+        }
+    };
+    const auto public_row = [&] {
+        row("Show my room in the public list");
+        changed |= OnOff("##cooppublic", &p.online_public);
+        Note(p.online_public ? "Anyone with the same version of 3DNewLand sees your room under your name, and can join it "
+                               "without the code."
+                             : "Only a friend you give the code to can join.");
+    };
     if (in_launcher) {
         row("Online");
-        ImGui::TextUnformatted("With a friend, by a room code");
+        ImGui::TextUnformatted("With a friend, by a room code or the public list");
+        name_row();
+        public_row();
         Note("Start the game, then open this page in its menu (F1, or Back + Start) to host a game or join one.");
     } else if (!online) {
         const ImVec2 button{-FLT_MIN, 0.f};
+        name_row();
         row("Play online");
         if (ImGui::Button("Host: a friend joins my game", button)) coop_net_host();
         Note("You are player 1. Your friend joins wherever you are, and plays the courses with you from the next one you enter.");
+        public_row();
         static char code[16];
         row("Friend's room code");
         ImGui::InputTextWithHint("##roomcode", "six letters and digits", code, sizeof code, ImGuiInputTextFlags_CharsUppercase);
@@ -1670,6 +1691,18 @@ bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
         if (ImGui::Button("Join my friend's game", button)) coop_net_join(code);
         ImGui::EndDisabled();
         Note("You are player 2. Your own game waits, with your place in it and your saves as they are, and comes back when you leave.");
+        ImGui::Spacing();
+        ImGui::SeparatorText("Public rooms");
+        CoopNetRoom rooms[20];
+        const int found = coop_net_rooms(rooms, 20);
+        if (!found) Note("None right now. Rooms of the same version of 3DNewLand, with the same game mods, show here.");
+        for (int i = 0; i < found; ++i) {
+            char line[96];
+            std::snprintf(line, sizeof line, "%s's room    %d of %d players###room%d", rooms[i].name, rooms[i].players, rooms[i].max, i);
+            ImGui::BeginDisabled(rooms[i].players >= rooms[i].max);
+            if (ImGui::Button(line, button)) coop_net_join(rooms[i].code);
+            ImGui::EndDisabled();
+        }
         if (net.text[0]) {
             ImGui::Spacing();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Theme::Orange));

@@ -17,7 +17,8 @@
  * The log names no address and shows two characters of a room code.
  * Tests: PWR_NET_HOST=<s> / PWR_NET_JOIN=<s> host or join at that run time (nl_test_clock), PWR_NET_CODE_FILE=<path> the
  * host writes its code there and the guest reads it, PWR_NET_DIRECT=1, PWR_NET_SERVICE=<wss url>, PWR_NET_LEAVE=<s>,
- * PWR_NET_LAG=<ms>[:<loss %>] each input packet later, some lost, PWR_NET_DESYNC=<vblank> the guest's memory changed there. */
+ * PWR_NET_LAG=<ms>[:<loss %>] each input packet later, some lost, PWR_NET_DESYNC=<vblank> the guest's memory changed there, PWR_NET_PUBLIC=<name> the host's room in the public list
+ * under that name, PWR_NET_JOIN_LIST=<name> the guest joins the listed room of that name (with PWR_NET_JOIN's time). */
 #ifdef _WIN32
 #include <winsock2.h>
 #else
@@ -55,6 +56,10 @@ static pthread_mutex_t N = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t NC = PTHREAD_COND_INITIALIZER;
 static pthread_t net_thread; static int net_running;
 static int direct;
+static char room_name[33] = "Player"; static int room_listed;   /* the rooms hosted here (coop_net_set_room) */
+/* the public list (directory.js), while the menu shows it: its socket, and the rooms a copy like this one can join */
+static int lobby, lobby_open; static double lobby_asked, lobby_made = -100, lobby_wanted = -100;
+static CoopNetRoom rooms[20]; static int nrooms;
 typedef struct { uint32_t n, hash; int have; } Part;
 static struct {
     int phase, host, op;
@@ -247,7 +252,9 @@ static void svc_message(const char *j) {
     if (!strcmp(t, "hello") && S.host) {
         char info[64], msg[256]; room_info(info);
         json_str(j, "code", S.code, sizeof S.code);
-        snprintf(msg, sizeof msg, "{\"t\":\"create\",\"scene\":0,\"max\":2,\"name\":\"Player\",\"public\":false,\"info\":\"%s\"}", info);
+        snprintf(msg, sizeof msg, "{\"t\":\"create\",\"scene\":0,\"max\":2,\"name\":\"%s\",\"public\":%s,\"info\":\"%s\"}", room_name,
+                 room_listed ? "true" : "false", info);
+        if (room_listed) fprintf(stderr, "[net] the room is in the public list\n");
         nr_ws_send(S.ws, msg);
     } else if (!strcmp(t, "created")) {
         json_str(j, "code", S.code, sizeof S.code); json_str(j, "token", S.token, sizeof S.token);
@@ -535,8 +542,54 @@ static void got_ctrl(const uint8_t *d, int n) {
     }
 }
 
+/* ---- the public list ---- */
+static void lobby_rooms(const char *j) {   /* {t: "rooms", rooms: [{code, name, players, max, info}]}: those a copy like this joins */
+    const char *p = strstr(j, "\"rooms\":[");
+    if (!p) return;
+    char want[64]; room_info(want);
+    nrooms = 0;
+    for (p += 9; *p && *p != ']' && nrooms < (int)(sizeof rooms / sizeof *rooms);) {
+        const char *o = strchr(p, '{');
+        if (!o) break;
+        const char *x = o; int quoted = 0;   /* (the object's end, past what its strings hold) */
+        for (; *x; x++) {
+            if (quoted) { if (*x == '\\' && x[1]) x++; else if (*x == '"') quoted = 0; }
+            else if (*x == '"') quoted = 1;
+            else if (*x == '}') break;
+        }
+        if (!*x) break;
+        char obj[512], info[128] = "";
+        const size_t n = (size_t)(x - o + 1) < sizeof obj ? (size_t)(x - o + 1) : sizeof obj - 1;
+        memcpy(obj, o, n); obj[n] = 0;
+        CoopNetRoom r; memset(&r, 0, sizeof r);
+        if (json_str(obj, "code", r.code, sizeof r.code) && strlen(r.code) == 6 && json_str(obj, "info", info, sizeof info) && !strcmp(info, want)) {
+            if (!json_str(obj, "name", r.name, sizeof r.name) || !r.name[0]) snprintf(r.name, sizeof r.name, "Player");
+            for (char *c = r.name; *c; c++) if ((unsigned char)*c < 0x20) *c = ' ';
+            r.players = (int)json_int(obj, "players", 1); r.max = (int)json_int(obj, "max", 2);
+            rooms[nrooms++] = r;
+        }
+        p = x + 1;
+    }
+}
+static void lobby_close(void) { if (lobby) nr_ws_close(lobby); lobby = 0; lobby_open = 0; nrooms = 0; }
+static void lobby_tick(double t) {   /* under N: open while asked for (the menu's page, every frame), with no session */
+    if (S.phase != NET_OFF || t - lobby_wanted > 2.0) { if (lobby) lobby_close(); return; }
+    if (!lobby && t - lobby_made > 5.0) {
+        const char *e = getenv("PWR_NET_SERVICE");
+        char url[512]; snprintf(url, sizeof url, "%s/v1/lobby?game=" GAME_ID "&proto=1", e && *e ? e : SERVICE_DEFAULT);
+        lobby_made = t; lobby_asked = 0; lobby = nr_ws_open(url);
+    }
+    if (lobby && lobby_open && t - lobby_asked > 4.0) { nr_ws_send(lobby, "{\"t\":\"list\"}"); lobby_asked = t; }
+}
+
 /* ---- the network's thread ---- */
 static void net_event(const NrEvent *e) {   /* under N */
+    if (lobby && e->id == lobby) {
+        if (e->kind == NR_WS_OPEN) { lobby_open = 1; lobby_asked = 0; }
+        else if (e->kind == NR_WS_TEXT && e->text) lobby_rooms(e->text);
+        else if (e->kind == NR_WS_CLOSED) { lobby = 0; lobby_open = 0; }
+        return;
+    }
     switch (e->kind) {
     case NR_WS_OPEN: if (e->id == S.ws) S.ws_open = 1; break;
     case NR_WS_TEXT: if (e->id == S.ws && e->text) svc_message(e->text); break;
@@ -570,6 +623,7 @@ static void net_tick(void) {   /* under N, every few ms */
     const double t = now_s();
     while (late_first && late_first->at <= t) { Late *l = late_first; late_first = l->next; if (S.pc) nr_pc_send(S.pc, 1, l->d, l->n); free(l); }
     if (S.closing && t >= S.closing_at) { nr_pc_close(S.closing); S.closing = 0; }
+    lobby_tick(t);
     if (S.phase == NET_OFF) return;
     if (S.lost_at && !S.ws && t >= S.retry_at) {
         if (t - S.lost_at > 55) { finish("The connection to the room service was lost.", 0); return; }
@@ -677,6 +731,38 @@ void coop_net_leave(void) {
     pthread_mutex_unlock(&N);
 }
 void coop_net_set_direct(int on) { direct = on != 0; }
+void coop_net_set_room(const char *name, int listed) {
+    /* the name as the room has it: 32 bytes at most, not cut inside a character; no quotes, backslashes or control
+       characters (it goes into the service's messages as it is) */
+    char n[33]; size_t k = 0;
+    for (const unsigned char *p = (const unsigned char *)(name ? name : ""); *p && k < 32; p++) {
+        if (*p >= 0x80 && (*p & 0xC0) != 0x80) {   /* a character of several bytes: whole, or not at all */
+            size_t len = (*p & 0xE0) == 0xC0 ? 2 : (*p & 0xF0) == 0xE0 ? 3 : 4, i = 1;
+            while (i < len && (p[i] & 0xC0) == 0x80) i++;
+            if (i < len || k + len > 32) break;
+            memcpy(n + k, p, len); k += len; p += len - 1; continue;
+        }
+        if (*p >= 0x80) continue;   /* (a stray continuation byte) */
+        n[k++] = *p < 0x20 || *p == '"' || *p == '\\' || *p == 0x7f ? ' ' : (char)*p;
+    }
+    while (k && n[k - 1] == ' ') k--;
+    n[k] = 0;
+    pthread_mutex_lock(&N);
+    snprintf(room_name, sizeof room_name, "%s", n[0] ? n : "Player");
+    room_listed = listed != 0;
+    pthread_mutex_unlock(&N);
+}
+int coop_net_rooms(CoopNetRoom *out, int most) {
+    pthread_mutex_lock(&N);
+    int n = 0;
+    if (S.phase == NET_OFF && nr_available()) {
+        lobby_wanted = now_s();
+        if (!net_running) { net_running = 1; if (pthread_create(&net_thread, NULL, net_main, NULL)) net_running = 0; }
+        for (; n < nrooms && n < most; n++) out[n] = rooms[n];
+    }
+    pthread_mutex_unlock(&N);
+    return n;
+}
 int coop_net_busy(void) { return S.phase != NET_OFF || S.op != OP_NONE; }
 int coop_net_player(void) { return S.phase != NET_OFF && !S.host; }
 void coop_net_status(CoopNetStatus *o) {
@@ -701,8 +787,21 @@ static void tests(void) {
     }
     if (host_at < 0 && join_at < 0) return;
     const double t = nl_test_clock(0);
-    if (host_at >= 0 && t >= host_at && !(done & 1)) { done |= 1; coop_net_host(); }
-    if (join_at >= 0 && t >= join_at && !(done & 2)) {
+    if (host_at >= 0 && t >= host_at && !(done & 1)) {
+        done |= 1;
+        const char *pub = getenv("PWR_NET_PUBLIC");
+        if (pub && *pub) coop_net_set_room(pub, 1);
+        coop_net_host();
+    }
+    const char *by_name = getenv("PWR_NET_JOIN_LIST");
+    if (join_at >= 0 && t >= join_at && !(done & 2) && by_name && *by_name) {   /* from the public list, as the menu does */
+        CoopNetRoom r[20]; const int n = coop_net_rooms(r, 20);
+        for (int i = 0; i < n; i++) if (!strcmp(r[i].name, by_name)) {
+            done |= 2; fprintf(stderr, "[net] (a test) the room \"%s\" found in the public list (%d there)\n", by_name, n);
+            coop_net_join(r[i].code); break;
+        }
+    }
+    if (join_at >= 0 && t >= join_at && !(done & 2) && !(by_name && *by_name)) {
         const char *p = getenv("PWR_NET_CODE_FILE"); char c[16] = ""; FILE *f = p ? fopen(p, "r") : NULL;
         if (f) { if (!fgets(c, sizeof c, f)) c[0] = 0; fclose(f); }
         if (strlen(c) >= 6) { done |= 2; coop_net_join(c); }

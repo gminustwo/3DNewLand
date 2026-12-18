@@ -90,6 +90,8 @@ struct PlayerSettings {
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
     int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
     bool online_direct = false; ///< 3dnewland: online co-op straight when a path works (else the private relay alone)
+    std::string online_name;    ///< 3dnewland: the name a hosted room has (the public list shows it; "Player" when empty)
+    bool online_public = false; ///< 3dnewland: rooms hosted here are in the public list
     bool two_players = false; ///< 3dnewland: a second player in the courses (runtime/nl/coop.cpp), on a second controller
     bool discord_presence = true; ///< 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp)
     /// 3dnewland (a PC): a Randovania seed's game connection (runtime/soc.c) takes other devices' connections, not

@@ -23,6 +23,10 @@ void coop_net_host(void);                 /* opens a room: a friend joins with i
 void coop_net_join(const char *code);
 void coop_net_leave(void);                /* ends the session, or the attempt */
 void coop_net_set_direct(int on);         /* 1: straight when a path works, else through the relay; 0: the relay alone */
+void coop_net_set_room(const char *name, int listed);   /* the rooms hosted here: the host's name, in the public list */
+typedef struct { char code[8]; char name[36]; int players, max; } CoopNetRoom;
+int  coop_net_rooms(CoopNetRoom *out, int most);   /* the public list's rooms a copy like this one can join (asked for
+                                                      while this is called, every few seconds); with no session only */
 int  coop_net_busy(void);                 /* a session or an attempt is on: no save states of the player's */
 
 void coop_net_frame(void);                /* the main loop, every pass: what must be done on its thread */

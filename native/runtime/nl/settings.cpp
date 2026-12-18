@@ -97,6 +97,8 @@ void PlayerSettings::Load(const std::string& path) {
     }
     flag("two_players", two_players);
     flag("online_direct", online_direct);
+    online_name = file.String("General", "online_name", online_name);
+    flag("online_public", online_public);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
@@ -172,6 +174,8 @@ void PlayerSettings::Save(const std::string& path) const {
     number("language", language);
     flag("two_players", two_players);
     flag("online_direct", online_direct);
+    file.SetString("General", "online_name", online_name);
+    flag("online_public", online_public);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
