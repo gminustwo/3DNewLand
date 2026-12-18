@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.2.0a")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.2.0b")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -209,8 +209,6 @@ if (ANDROID)
     add_library(3dnewland SHARED ${NL_NATIVE_SOURCES} runtime/android.c)
     set_target_properties(3dnewland PROPERTIES OUTPUT_NAME main)
     target_link_libraries(3dnewland PRIVATE android log)
-    # The guest's floating point as the 3DS computes it: no fused multiply-adds (AArch64 compilers fuse by default)
-    target_compile_options(3dnewland PRIVATE -ffp-contract=off)
     # its own functions and variables without a table lookup for each use (the game's library still finds them)
     target_link_options(3dnewland PRIVATE "LINKER:-Bsymbolic")
 else()
@@ -220,11 +218,10 @@ else()
     foreach(f mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs)
         configure_file(${CMAKE_CURRENT_SOURCE_DIR}/../externals/open_source_archives/${f} ${CMAKE_BINARY_DIR}/sysdata/${f} COPYONLY)
     endforeach()
-    if (NL_A64 AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # AArch64 Linux: the guest's floating point without fused multiply-adds, as on Android
-        target_compile_options(3dnewland PRIVATE -ffp-contract=off)
-    endif()
 endif()
+# The guest's floating point as the 3DS computes it, and the same on every computer (online co-op compares the games'
+# memory): no fused multiply-adds anywhere, which AArch64 compilers make by default (clang on macOS too)
+target_compile_options(3dnewland PRIVATE -ffp-contract=off)
 if (NL_VOLK)
     # Every source sees volk's function pointers in place of the Vulkan library's functions (a later vulkan.h adds
     # nothing); vk_load.c loads them, and Vulkan 1.3's from the device under their extensions' names where needed
