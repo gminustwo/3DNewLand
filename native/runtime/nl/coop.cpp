@@ -380,6 +380,26 @@ void Warp() {
     std::fprintf(stderr, "[coop] frame %u: %s put at %.0f %.0f %.0f\n", frame, only == 1 ? "player 1" : only == 2 ? "player 2" : "both",
                  at[0], at[1], at[2]);
 }
+// In the bubble his movement still runs, with nothing pressed, and he is put back where the bubble is, at rest: with it
+// skipped, his model stayed where he had been (the user saw Luigi's bubble not float over Mario, 2026-12-17: his place
+// was right, his picture was not). What would reach him, hits and items, does not (PlayerHook); a death there is undone.
+void HeldStill(CPU* c, int p, uint32_t pad) {
+    const uint32_t at = Trans(S().p[p].actor);
+    float spot[3] = {0.0f, 0.0f, 0.0f};
+    for (uint32_t k = 0; at && k < 3; ++k) spot[k] = Float(at + 4 * k);
+    uint8_t kept[PadBytes];
+    const bool quiet = Valid(pad) && Valid(pad + PadBytes - 4);
+    if (quiet) {
+        std::memcpy(kept, g_mem + pad, PadBytes);
+        for (const uint32_t o : {PadTrigger, PadRelease, PadHold, PadStick, PadStick + 4}) wr32(pad + o, 0);
+    }
+    who = p; moving = true;
+    RunThis(c);
+    who = 0; moving = false;
+    if (quiet) std::memcpy(g_mem + pad, kept, PadBytes);
+    if (Answer(c, p, Dying)) ToNormal(c, p);
+    if (at) Place(p, spot);
+}
 void MovementHook(CPU* c) {
     if (!On() || who || moving) return;
     const uint32_t self = c->r[0];
@@ -398,7 +418,7 @@ void MovementHook(CPU* c) {
     if (me.bubble) {
         const uint32_t pad = p || script ? me.pad : FirstPad();
         BubbleFrame(p, pad ? rd32(pad + PadTrigger) : 0);
-        if (me.bubble) return Answered(c, 0);
+        if (me.bubble) return HeldStill(c, p, pad);
     }
     who = p; moving = true;
     RunThis(c);
@@ -427,7 +447,9 @@ void PlayerHook(CPU* c) {
     const uint32_t self = c->r[0];
     const int p = self == S().p[1].actor ? 1 : self == S().p[0].actor ? 0 : -1;
     if (p < 0) return;
-    if (S().p[p].bubble) return Answered(c, 0);
+    // (in the bubble his own control still runs as his movement goes on, HeldStill: it moves his model; hits and
+    // messages never reach him)
+    if (S().p[p].bubble && !(c->r[15] == Control && moving && who == p)) return Answered(c, 0);
     if (p == who) return;
     const int before = who;
     who = p;
