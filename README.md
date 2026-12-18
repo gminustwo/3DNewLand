@@ -94,9 +94,10 @@ the PC.
 ## Playing together
 
 The menu's **CO-OP** tab (F1, or Back + Start). Mario and Luigi play every course together; each has his own power-ups.
-Who falls, or is left far behind, loses a life and floats in a bubble beside the other: jump to come back. The course
-starts again only when both are out, and either one ends it at its goal pole. The camera follows both and widens as they
-part. With two players the picture is 16:9. In Toad Houses and on the maps, player 1 is alone.
+Who falls loses a life and floats in a bubble beside the other; who is left far behind, or stays behind when the other
+goes down a pipe or through a warp, floats along in one too. The top of the screen says when jumping brings him back.
+The course starts again only when both are out, and either one ends it at its goal pole. The camera follows both and
+widens as they part. With two players the picture is 16:9. In Toad Houses and on the maps, player 1 is alone.
 
 - **On one computer:** turn on **Two players here**. The second player has the second controller. With a single
   controller, the second player has it and the first one plays on the keyboard. It starts with the next course you enter.
@@ -107,7 +108,8 @@ part. With two players the picture is 16:9. In Toad Houses and on the maps, play
   back when you leave, and your saves are never touched (your friend's are kept apart, in `user/native-save-online`).
 
 Both players need the same version of 3DNewLand, the same game file and the same game mods (texture packs don't matter).
-The host's computer and the guest's play at the speed of the slower one. Save states wait until the session ends.
+The host's computer and the guest's play at the speed of the slower one. Save states wait until the session ends. The
+host's cheats count for both, and the camera zoom is 1.00 while you play online.
 
 **Private relay only** (on by default) sends everything through Cloudflare's relay, encrypted from one computer to the
 other, so neither player sees the other's internet address. Turn it off, on both computers, to connect straight when

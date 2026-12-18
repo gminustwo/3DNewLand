@@ -77,6 +77,9 @@ struct State {
     uint32_t frames, apart;      // the course's frames; how many of them the two have been far apart
     float share, widen;          // how much of the point between is the second player's; the camera's view, 1 the game's
     uint32_t buttons, circle;    // what the second player holds (HID's bits; the circle pad, x and y as 16 bits each)
+    float last[2][3];            // where each player was as the frame before began (a pipe or a warp moves one far at once)
+    uint32_t seen;               // last holds them
+    uint32_t brothers;           // 1: the first player is Mario, 2: he is Luigi, 3: both the same (a test); 0: not known
 };
 constexpr uint32_t StateAt = 0x3e0e60, StateEnd = 0x3e1000, Magic = 0x504F4F43;   // "COOP"
 static_assert(StateAt + sizeof(State) <= StateEnd);
@@ -233,7 +236,9 @@ void ScriptFrame() {
 
 // ---- out of play: the bubble ----
 constexpr uint32_t JumpButtons = 0x3;   // A and B
+constexpr uint32_t BubbleWait = 45;     // frames in a bubble before jumping brings him back
 constexpr float FarApart = 1700.0f, TooFar = 2600.0f;
+constexpr float WarpStep = 1200.0f;     // farther in one frame than anyone runs, jumps or falls: a pipe, a door, a warp box
 bool Answer(CPU* c, int p, uint32_t question) {
     const uint32_t status = rd32(S().p[p].actor + StatusAt), table = Valid(status) ? rd32(status) : 0;
     if (!Valid(table) || !Code(rd32(table + 4 * question))) return false;
@@ -296,7 +301,7 @@ void BubbleFrame(int p, uint32_t pressed) {   // in place of his movement
         at[k] = Float(mine + 4 * k) + (to - Float(mine + 4 * k)) * pull;
     }
     Place(p, at);
-    if (gone < 45 || !(pressed & JumpButtons)) return;
+    if (gone < BubbleWait || !(pressed & JumpButtons)) return;
     S().p[p].bubble = 0;
     S().p[p].back = S().frames;
     std::fprintf(stderr, "[coop] frame %u: %s back in play\n", S().frames, Name(p));
@@ -308,6 +313,27 @@ void FrameStart(CPU* c) {   // once, before the first player moves: the point be
     ++s.frames;
     const uint32_t a = Trans(s.p[0].actor), b = Trans(s.p[1].actor);
     if (!a || !b || !Valid(s.between)) return;
+    // A pipe, a door or a warp box takes one player far in one frame: the other comes along, in a bubble above him (found
+    // on 2-Airship, 2026-12-17: Luigi went down the pipe to the boss's room, and Mario stayed in the room before it)
+    const uint32_t at[2] = {a, b};
+    float jump[2] = {0.0f, 0.0f};
+    for (int p = 0; p < 2 && s.seen; ++p)
+        for (uint32_t k = 0; k < 3; ++k) { const float d = Float(at[p] + 4 * k) - s.last[p][k]; jump[p] += d * d; }
+    for (int p = 0; p < 2; ++p) {
+        constexpr float Far = WarpStep * WarpStep;
+        if (!(jump[p] > Far && jump[1 - p] < Far && InPlay(p) && !s.p[1 - p].dying)) continue;
+        if (!s.p[1 - p].bubble) ToBubble(c, 1 - p, "brought along", false);
+        if (s.p[1 - p].bubble) {
+            const float above[3] = {Float(at[p]), Float(at[p] + 4) + 260.0f, Float(at[p] + 8)};
+            Place(1 - p, above);
+            s.p[1 - p].since = s.frames;
+            std::fprintf(stderr, "[coop] frame %u: %s went far at once (%.0f): %s with him\n", s.frames, Name(p), std::sqrt(jump[p]), Name(1 - p));
+        }
+        s.apart = 0;
+        break;
+    }
+    for (int p = 0; p < 2; ++p) for (uint32_t k = 0; k < 3; ++k) s.last[p][k] = Float(at[p] + 4 * k);
+    s.seen = 1;
     const bool both = InPlay(0) && InPlay(1);
     const float far = both ? std::sqrt(Apart(s.p[0].actor, s.p[1].actor)) : 0.0f;
     s.share += std::clamp((both ? 0.5f : Lead() ? 1.0f : 0.0f) - s.share, -0.025f, 0.025f);
@@ -337,19 +363,22 @@ void SecondPad() {   // his buttons and circle pad (input.c's second pad, or wha
     const float fy = std::clamp(static_cast<float>(static_cast<int16_t>(S().circle >> 16)) / Rim, -1.0f, 1.0f);
     FillPad(S().p[1], from, PadBits(S().buttons, fx, fy), fx, fy);
 }
-// (a test) PWR_NL_COOP_WARP=<frame>:<x>,<y>,<z>: both players put there as that frame of the course comes
+// (a test) PWR_NL_COOP_WARP=<frame>:<x>,<y>,<z>[:<player>]: both players put there as that frame of the course comes (with
+// a player, 1 or 2, him alone)
 void Warp() {
     static uint32_t frame;
+    static int only;
     static float at[3];
     static const bool on = [] {
         const char* e = std::getenv("PWR_NL_COOP_WARP");
-        return e && std::sscanf(e, "%u:%f,%f,%f", &frame, &at[0], &at[1], &at[2]) == 4;
+        return e && std::sscanf(e, "%u:%f,%f,%f:%d", &frame, &at[0], &at[1], &at[2], &only) >= 4;
     }();
     if (!on || S().frames != frame) return;
     const float second[3] = {at[0] + 100.0f, at[1], at[2]};
-    Place(0, at);
-    Place(1, second);
-    std::fprintf(stderr, "[coop] frame %u: both put at %.0f %.0f %.0f\n", frame, at[0], at[1], at[2]);
+    if (only != 2) Place(0, at);
+    if (only != 1) Place(1, only == 2 ? at : second);
+    std::fprintf(stderr, "[coop] frame %u: %s put at %.0f %.0f %.0f\n", frame, only == 1 ? "player 1" : only == 2 ? "player 2" : "both",
+                 at[0], at[1], at[2]);
 }
 void MovementHook(CPU* c) {
     if (!On() || who || moving) return;
@@ -437,6 +466,7 @@ void RegisterHook(CPU* c) {   // a scene registers its player: in a course, a se
         std::fprintf(stderr, "[coop] no memory for a second player: this course has one\n");
         return;
     }
+    const bool first_luigi = Run(c, IsLuigi) & 0xff;   // (the file's brother: the first player's)
     const CPU at = *c;
     const uint32_t mine = (at.r[13] - 0x20) & ~7u;   // (12 bytes of the stack: what the player is set up with)
     c->r[13] = mine - 0x20;
@@ -446,6 +476,7 @@ void RegisterHook(CPU* c) {   // a scene registers its player: in a course, a se
     s.p[0].actor = first; s.p[1].actor = second;
     s.p[0].pad = pads[0]; s.p[1].pad = pads[1];
     s.between = between; s.share = 0.5f; s.widen = 1.0f;
+    s.brothers = twin ? 3 : first_luigi ? 2 : 1;
     s.magic = Magic;   // (from here on the accessor answers with him in his own setup)
     Run(c, rd32(rd32(second) + InitSpecial), second, info, mine);
     who = 0;
@@ -474,12 +505,31 @@ extern "C" void nl_coop_session(int on) {
     Want();
     if (!on) NL::GetOverlay().GetPlayerSettings().Publish();   // (the player's own cheats and view again)
 }
-extern "C" uint32_t nl_coop_rules(void) { return NL::Cheats::enabled.load(); }
+// The host's rules, as both copies play by them: the cheats (bits 0-23) and the damage settings (their choices' places:
+// taken at bit 24, dealt at bit 28)
+template <std::size_t N>
+uint32_t Choice(const std::array<int, N>& choices, int percent) {
+    for (std::size_t i = 0; i < N; ++i) if (choices[i] == percent) return static_cast<uint32_t>(i);
+    for (std::size_t i = 0; i < N; ++i) if (choices[i] == 100) return static_cast<uint32_t>(i);
+    return 0;
+}
+extern "C" uint32_t nl_coop_rules(void) {
+    namespace C = NL::Cheats;
+    return (C::enabled.load() & 0x00FFFFFFu) | Choice(C::DamageTakenChoices, C::damage_taken.load()) << 24 |
+           Choice(C::DamageDealtChoices, C::damage_dealt.load()) << 28;
+}
+// Held on both: from before the game across runs its first frame (coop_net.c), then each frame. What the player's own
+// settings would change in the game (the camera zoom, the culling) is the same for both too; the settings applied again
+// meanwhile leave these alone (overlay.cpp Publish, nl_coop_holding).
 extern "C" void nl_coop_rules_hold(uint32_t rules) {
-    NL::Cheats::enabled = rules;
+    namespace C = NL::Cheats;
+    C::enabled = rules & 0x00FFFFFFu;
+    C::damage_taken = C::DamageTakenChoices[std::min<std::size_t>(rules >> 24 & 7, C::DamageTakenChoices.size() - 1)];
+    C::damage_dealt = C::DamageDealtChoices[std::min<std::size_t>(rules >> 28 & 7, C::DamageDealtChoices.size() - 1)];
     NL::Presentation::zoom = 1.f;
     NL::Presentation::wide_culling = true;
 }
+extern "C" int nl_coop_holding(void) { return session.load(); }   // an online session is on: its rules, not the player's
 extern "C" int nl_coop_wanted(void) { return wanted.load(); }
 extern "C" void nl_coop_scene(int kind) {
     if (!installed || !On() || (kind != NL_SCENE_MAP && kind != NL_SCENE_TITLE)) return;
@@ -487,6 +537,14 @@ extern "C" void nl_coop_scene(int kind) {
     std::fprintf(stderr, "[coop] the course is over\n");
 }
 extern "C" int nl_coop_playing(void) { return installed && On(); }
+// A bubble, for the screen to say (the overlay): 0 player p is not in one; 1 he is; 2 jumping brings him back by now.
+// `name`: Mario or Luigi (Player 1 or 2 when not known).
+extern "C" int nl_coop_bubble(int p, const char** name) {
+    if (!installed || !On() || p < 0 || p > 1 || !S().p[p].bubble) return 0;
+    const uint32_t b = S().brothers;
+    if (name) *name = b == 1 ? (p ? "Luigi" : "Mario") : b == 2 ? (p ? "Mario" : "Luigi") : p ? "Player 2" : "Player 1";
+    return S().frames - S().p[p].since >= BubbleWait ? 2 : 1;
+}
 // The camera's view, 1 the game's: wider as the players part (nl/camera_fov.cpp)
 extern "C" float nl_coop_widen(void) { return installed && On() ? std::clamp(S().widen, 1.0f, 1.5f) : 1.0f; }
 extern "C" void nl_coop_loaded(void) {   // a save state was loaded: its own players are in it

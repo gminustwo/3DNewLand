@@ -239,9 +239,11 @@ void NoteWidened(float own_rad, float wide_rad) {
 }
 constexpr u32 MapObjViewSet = 0x24DDF8, MapObjViewCall = 0x1C5994;   // (the map objects' view: its set-up, the call)
 constexpr float MapObjFar = 3000.f;
+// 3DS mode keeps the game's own camera, except with two players, whose view is 16:9 for both (screen.cpp): online the
+// two games are made the same whatever each player's display
+bool Original() { return P::original.load(std::memory_order_relaxed) && !P::coop.load(std::memory_order_relaxed); }
 void MapObjViewHook(CPU* c) {
-    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed) ||
-        P::original.load(std::memory_order_relaxed)) return;
+    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed) || Original()) return;
     float far; std::memcpy(&far, &c->s[3], 4);
     if (far < MapObjFar) std::memcpy(&c->s[3], &MapObjFar, 4);
 }
@@ -253,7 +255,7 @@ void MapObjViewHook(CPU* c) {
 // view, and what lies beside the 3DS's comes into sight as it comes within it (the renderer: the aspect's gain across
 // only, pica_vk.c); a taller view keeps the 3DS's framing.
 void PerspectiveHook(CPU* c) {
-    if (c->r[14] != CameraUpdateReturn || P::original.load(std::memory_order_relaxed)) return;   // (3DS mode: the game's own)
+    if (c->r[14] != CameraUpdateReturn || Original()) return;   // (3DS mode: the game's own)
     float a; std::memcpy(&a, &c->s[3], 4);
     if (!(std::fabs(a - P::NativeAspect) < 1e-3f)) return;
     const bool widen = P::wide_culling.load(std::memory_order_relaxed);
@@ -296,6 +298,13 @@ void PerspectiveHook(CPU* c) {
         std::memcpy(&c->s[2], &other, 4);
     }
 }
+}
+// A save state was loaded (cheats.cpp nl_cheats_reset): the widenings noted are of the game before it. (Online both
+// copies load the host's game: each kept its own, and a field of view read back in the first frames went the game's way
+// on one and stayed widened on the other.)
+extern "C" void nl_camera_loaded(void) {
+    for (auto& p : fov_pairs) { p.wide.store(0.f, std::memory_order_relaxed); p.own.store(0.f, std::memory_order_relaxed); }
+    fov_next.store(0, std::memory_order_relaxed);
 }
 extern "C" void nl_camera_frame(double now) {
     {   // (a test) PWR_NL_PEEK=<hex address>,<bytes>,<every s>[,<from s>]: those words logged that often (from that long

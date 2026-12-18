@@ -75,6 +75,12 @@ grep -v '^#' "$root/tools/nl/recomp/bundle_files.txt" | tr -d '\r' | while read 
   mkdir -p "$c/Resources/recomp/$(dirname "$file")"
   cp "$root/$file" "$c/Resources/recomp/$file"
 done
+# the open-source 3DS system archives (native/runtime/sysdata.c: sysdata/ where SDL_GetBasePath points, an app's Resources/)
+# and their notes. Without them the Mac's game read none, and went its own way from a PC's online (2026-12-17).
+mkdir -p "$c/Resources/sysdata"
+for file in mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs README.md OFL-Montserrat.txt; do
+  cp "$root/externals/open_source_archives/$file" "$c/Resources/sysdata/$file"
+done
 cp "$root/tools/package/README.txt" "$c/Resources/doc/README.txt"
 cp "$root/native/LICENSE" "$c/Resources/doc/LICENSE-GPL-3.0.txt"
 cp "$root/license.txt" "$c/Resources/doc/LICENSE-GPL-2.0.txt"

@@ -63,6 +63,8 @@ void nl_coop_session(int on);                /* an online session is on: two pla
 uint32_t nl_coop_rules(void);                /* what of the host's settings changes how the game plays (the cheats) */
 void nl_coop_rules_hold(uint32_t rules);     /* both copies play by them (every frame of a session) */
 int nl_coop_playing(void);                   /* a course with two players is on */
+int nl_coop_holding(void);                   /* an online session is on: the host's rules (nl_coop_rules_hold), not the player's */
+int nl_coop_bubble(int p, const char **name); /* player p (0, 1) in a bubble: 1, 2 jumping brings him back now; 0 not */
 void nl_coop_scene(int kind);                /* the game reads a stage (NL_SCENE_*): a world map's or the title's ends the course */
 float nl_coop_widen(void);                   /* the camera's view, 1 the game's: wider as the players part */
 int nl_coop_second_input(uint32_t *buttons, int *x, int *y);   /* input.c: the second player's, as HID has the first's (0: as before) */
