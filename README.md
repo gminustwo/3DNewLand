@@ -25,8 +25,8 @@ shown: its menus are drawn over the game and its buttons are on your controller.
   instead of popping in ("Draw only the 3DS's view" turns this off), and the world maps fill the
   view at the game's own framing.
 - **Two players, here or online**: Mario and Luigi play the courses together, as in *Super Mario 3D World*, on two
-  controllers or with a friend over the internet by a room code, through a private relay. See
-  [Playing together](#playing-together).
+  controllers or over the internet, with a friend by a room code or with anyone from the list of public rooms, through a
+  private relay. See [Playing together](#playing-together).
 - **30 FPS as the game runs it, and 60, 90, 120 or 144 FPS** by frame interpolation (pictures
   between the game's frames, one frame behind). Or the game itself draws 60 frames a second
   with AlonBorodAHub's 60 FPS patch (a preview; the MODS tab installs it), its play still at 30.
@@ -106,10 +106,14 @@ widens as they part. With two players the picture is 16:9. In Toad Houses and on
   with your friend as player 2.
 - **Online, to join:** type the code and choose **Join my friend's game**. Your own game waits: your place in it comes
   back when you leave, and your saves are never touched (your friend's are kept apart, in `user/native-save-online`).
+- **Public rooms:** with **Show my room in the public list** on, the room you host is listed under **Your name**, and
+  anyone can join it without the code. To join one, pick it under **Public rooms**, or choose **Join any public room**.
+  The list shows the rooms of your own version of 3DNewLand, with the same game mods.
 
 Both players need the same version of 3DNewLand, the same game file and the same game mods (texture packs don't matter).
 The host's computer and the guest's play at the speed of the slower one. Save states wait until the session ends. The
-host's cheats count for both, and the camera zoom is 1.00 while you play online.
+host's cheats count for both, and the camera zoom is 1.00 while you play online. Windows, Linux and macOS play online
+with each other; the Android app has no online play yet.
 
 **Private relay only** (on by default) sends everything through Cloudflare's relay, encrypted from one computer to the
 other, so neither player sees the other's internet address. Turn it off, on both computers, to connect straight when
