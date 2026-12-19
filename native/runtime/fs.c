@@ -201,6 +201,7 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
     switch (id) {
     case 0x801: cmd[0] = HDR(0x801, 1, 0); cmd[1] = RES_OK; return;                                /* Initialize */
     case 0x839: cmd[0] = HDR(0x839, 1, 0); cmd[1] = RES_OK; return;                                /* InitializeWithSdkVersion */
+    case 0x861: cmd[0] = HDR(0x861, 1, 0); cmd[1] = RES_OK; return;                                /* InitializeWithSDKVersion (the Korean and Taiwanese games' newer SDK) */
     case 0x802: {                                                                                  /* OpenFile */
         Archive *a = arch(cmd[2]); uint32_t h = 0, r = a ? open_file(a, cmd[4], cmd[5], cmd[9], cmd[6], &h) : RES_ARCH_NOT_FOUND;
         cmd[0] = HDR(0x802, 1, 2); cmd[1] = r; cmd[2] = 0x10; cmd[3] = h; return;
@@ -375,6 +376,18 @@ static void file_handle(KThread *t, uint32_t *cmd, KObject *s) {
     }
     case 0x808: if (ff->f) fclose(ff->f); ff->f = NULL; ff->ropen = 0; cmd[0] = HDR(0x808, 1, 0); cmd[1] = RES_OK; return;   /* Close */
     case 0x809: if (ff->f) fflush(ff->f); cmd[0] = HDR(0x809, 1, 0); cmd[1] = RES_OK; return;                  /* Flush */
+    case 0x80A: cmd[0] = HDR(0x80A, 1, 0); cmd[1] = RES_OK; return;                                            /* SetPriority */
+    case 0x80C: {   /* OpenLinkFile -> another session of the same file (the Korean and Taiwanese games' newer SDK opens the
+                       RomFS so for its streams: answered without one, the game reported a fatal error on the first map) */
+        FsFile *copy = malloc(sizeof *copy); uint32_t h = 0;
+        if (copy) {
+            *copy = *ff;
+            if (ff->f) copy->f = fopen(ff->path, ff->write ? "r+b" : "rb");
+            if (ff->f && !copy->f) free(copy);
+            else { KObject *o = k_alloc(KO_SESSION); o->svc = &file_service; o->svc_state = copy; h = k_new_handle(o); }
+        }
+        cmd[0] = HDR(0x80C, 1, 2); cmd[1] = h ? RES_OK : RES_NOT_FOUND; cmd[2] = 0x10; cmd[3] = h; return;
+    }
     default:
         fprintf(stderr, "svc: unhandled fs file command %08x (replying success)\n", cmd[0]);
         cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK;

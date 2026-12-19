@@ -286,7 +286,7 @@ static void svc_message(const char *j) {
         free(v);
     } else if (!strcmp(t, "room") && !S.host && S.phase == NET_LOOKING) {
         char info[128] = "", want[64]; room_info(want);
-        if (!json_str(j, "info", info, sizeof info) || strcmp(info, want)) { finish("Your friend's game is another version, or has other game mods: both need the same.", 0); return; }
+        if (!json_str(j, "info", info, sizeof info) || strcmp(info, want)) { finish("Your friend's 3DNewLand is another version, or their game is another release (USA, Europe...) or has other game mods: both need the same.", 0); return; }
         if (strstr(j, "\"open\":false")) { finish(svc_why("full"), 0); return; }
         nr_ws_send(S.ws, "{\"t\":\"join\"}");
     } else if (!strcmp(t, "joined") && !S.host) {
@@ -518,7 +518,7 @@ static void got_ctrl(const uint8_t *d, int n) {
     case M_HELLO: {
         if (!S.host || S.phase != NET_CONNECTING) break;
         char info[64]; room_info(info);
-        if (n < 2 || d[n - 1] || strcmp((const char *)d + 1, info)) { finish("Your friend's game is another version, or has other game mods: both need the same.", 1); break; }
+        if (n < 2 || d[n - 1] || strcmp((const char *)d + 1, info)) { finish("Your friend's 3DNewLand is another version, or their game is another release (USA, Europe...) or has other game mods: both need the same.", 1); break; }
         S.pings = S.nrtt = 0; S.ping_at = 0;
         S.phase = NET_SENDING;   /* (the ping first: net_tick) */
         S.op = OP_NONE; drop_game();

@@ -113,7 +113,7 @@ launcher (src/citra_qt/nl_recomp.cpp)
        Linux:   the system's python3 (else python-build-standalone), Zig 0.15.2, capstone 5.0.9
      build_module.py --setup-kit unpacks Zig (other systems' C libraries removed) and capstone
   2. build_module.py --dump <rom> --user <user> --kit <kit>
-       check    title 00040000001BB200 (USA), 00040000001BFB00 (Europe) or 00040000001BFC00 (Japan), and the SHA-256 of the decompressed .code
+       check    the program id (RELEASES: USA, Europe, Japan, Korea, Taiwan), and the SHA-256 of the decompressed .code
        extract  ctr.py
        analyze  analyze.py + generate.py; ticks.cpp compiled with the kit's compiler
        compile  every shard with `zig c++` (-O1, x86-64-v2, no exceptions or RTTI), in parallel
@@ -140,18 +140,20 @@ game boot (src/core/arm/nl_aot/arm_aot.cpp, ARM_AOT::LoadModule)
 ## Other releases
 
 The tables here (`patchable.txt`, `extra_entries.txt`) and the port's own patches and hooks
-name the North American game's addresses. The European game's code is the same but for 22
-bytes, at none of them. The Japanese game is another build of the same code (its text 4260
-bytes longer, its data about 0x1000 higher), so its addresses come from
-`release_map_japan.inc`: ranges of North American addresses and how far each moved.
-`build_module.py` translates the tables through it, and 3dnewland
-(`native/runtime/release.c`, `nl_addr`) translates its own.
+name the North American game's addresses. The others are other builds of the same code, in two
+pairs: the European and Japanese games (revision 2, 3 words apart; nearly all of the code 8
+bytes further on, the data in place) and the Korean and Taiwanese ones (3 words apart; a later
+build, more of it changed). Each pair has its table, `release_map_europe.inc` and
+`release_map_korea.inc`: ranges of North American addresses and how far each moved.
+`build_module.py` translates the lists through it, and 3dnewland
+(`native/runtime/release.c`, `nl_addr`) translates its own. `extra_entries_korea.txt` lists the
+entry points only the Korean and Taiwanese games have, by their own addresses.
 
-`release_map.py` makes that table from both games' code (each `ctr.py`'s output; a
+`release_map.py` makes a table from both games' code (each `ctr.py`'s output; a
 developer's own dumps): functions matched by their instructions with branch targets left
-out, the code the Japanese game changed instruction by instruction, data from the matched
-functions' literal pools, and `release_map_manual.txt` over the rest. `--check <files>`
-lists the addresses in the port's sources that have no counterpart, or another instruction
+out, changed code instruction by instruction, what the analysis does not reach word by word,
+data from the matched functions' literal pools, and `release_map_manual_<name>.txt` over the
+rest. `--check <files>` lists the addresses in the port's sources that have no counterpart, or another instruction
 there. The table holds addresses only.
 
 ## Building a personal build with the code linked in

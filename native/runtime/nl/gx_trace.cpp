@@ -7,7 +7,7 @@
 #include <cstdlib>
 
 namespace {
-constexpr uint32_t State = 0x41cfa0;
+GameAddrOnce State{0x41cfa0};
 
 void Show(const char* what, CPU* c) {
     const uint32_t q = rd32(State + 0xa0);
@@ -22,13 +22,13 @@ void Show(const char* what, CPU* c) {
 
 extern "C" void nl_gx_trace_install(void) {
     if (!std::getenv("PWR_NL_GXQ_TRACE")) return;
-    rt_add_call_hook(0x28c638, [](CPU* c) { Show("issue", c); });
-    rt_add_call_hook(0x1072e8, [](CPU* c) { Show("PSC0", c); });
-    rt_add_call_hook(0x1072ec, [](CPU* c) { Show("PSC1", c); });
-    rt_add_call_hook(0x1072e4, [](CPU* c) { Show("PPF", c); });
-    rt_add_call_hook(0x107218, [](CPU* c) { Show("P3D", c); });
-    rt_add_call_hook(0x28aee8, [](CPU* c) { Show("DMA", c); });
-    rt_add_call_hook(0x28488c, [](CPU* c) { Show("run", c); });
+    rt_add_call_hook(Rel(0x28c638), [](CPU* c) { Show("issue", c); });
+    rt_add_call_hook(Rel(0x1072e8), [](CPU* c) { Show("PSC0", c); });
+    rt_add_call_hook(Rel(0x1072ec), [](CPU* c) { Show("PSC1", c); });
+    rt_add_call_hook(Rel(0x1072e4), [](CPU* c) { Show("PPF", c); });
+    rt_add_call_hook(Rel(0x107218), [](CPU* c) { Show("P3D", c); });
+    rt_add_call_hook(Rel(0x28aee8), [](CPU* c) { Show("DMA", c); });
+    rt_add_call_hook(Rel(0x28488c), [](CPU* c) { Show("run", c); });
     std::fprintf(stderr, "gxq: tracing the GPU request queue\n");
 }
 
@@ -61,7 +61,7 @@ extern "C" void nl_vsync_test_install(void) {
     const char* e = std::getenv("PWR_NL_VSYNC");
     if (!e) return;
     static uint32_t want = static_cast<uint32_t>(std::atoi(e));
-    rt_add_call_hook(0x1cee48, [](CPU* c) {
+    rt_add_call_hook(Rel(0x1cee48), [](CPU* c) {
         static bool told;
         const uint32_t obj = c->r[0];
         if (!told) { told = true; std::fprintf(stderr, "vsync: frame controller %08x, %u vblanks a frame -> %u\n", obj, rd32(obj + 0x5c), want); }

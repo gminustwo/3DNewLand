@@ -22,9 +22,12 @@ extern DumpFile *g_dump;   /* the game's (main.c): its RomFS for fs.c */
 int dump_ncch(DumpFile *d, uint8_t header[0x200], uint64_t *ncch_offset, int *plain);
 
 /* Super Mario 3D Land's releases, by the program id an NCCH header gives (0x118) */
-enum { NL_USA, NL_EUROPE, NL_JAPAN, NL_RELEASES };
+enum { NL_USA, NL_EUROPE, NL_JAPAN, NL_KOREA, NL_TAIWAN, NL_RELEASES };
 int dump_release_of(uint64_t program);         /* NL_USA..., -1 for another program */
-const char *dump_release_name(int release);    /* "USA", "Europe", "Japan" ("?" for another) */
+const char *dump_release_name(int release);    /* "USA", "Europe", "Japan", "Korea", "Taiwan" ("?" for another) */
+/* Which build of the game's code a release is, by where its functions and data are: "core" (USA), "europe" (Europe and
+   Japan) or "korea" (Korea and Taiwan): the address tables' names (release.c) and the entry lists' (main.c) */
+const char *dump_release_code(int release);
 uint64_t dump_release_program(int release);    /* 0x0004000000054000... */
 extern int g_release;                          /* the game's (main.c load_dump; NL_USA until then) */
 

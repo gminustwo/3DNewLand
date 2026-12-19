@@ -138,9 +138,9 @@ static int load_dump(const char *path) {
     if (dump_ncch(f, h, &ncch, &plain)) { fprintf(stderr, "native: %s is not a 3DS game dump, or cannot be read\n", path); dump_close(f); return -1; }
     if (!plain) { fprintf(stderr, "native: the dump is encrypted; decrypt it first\n"); dump_close(f); return -1; }
     if (!(h[0x188 + 7] & 4)) fprintf(stderr, "native: the dump is decrypted, though its NCCH header still says it is encrypted (its ExHeader matches the header's hash)\n");
-    {   /* which release: USA, Europe or Japan (dump.h) */
+    {   /* which release: USA, Europe, Japan, Korea or Taiwan (dump.h) */
         const int r = dump_release_of(le64(h + 0x118));
-        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Super Mario 3D Land (USA, revision 1)\n", (unsigned long long)le64(h + 0x118));
+        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Super Mario 3D Land\n", (unsigned long long)le64(h + 0x118));
         else g_release = r;
     }
     uint8_t ex[0x800];
@@ -190,8 +190,8 @@ code_done:;
     {   /* which game: its product code and region, title, version and code as loaded (the log's "game:" line) */
         char product[17]; memcpy(product, h + 0x150, 16); product[16] = 0;
         for (int i = 0; i < 16 && product[i]; i++) if (product[i] < 0x20 || product[i] > 0x7e) product[i] = '?';
-        const char r = strlen(product) >= 10 ? product[9] : 0;   /* CTR-P-A9AE: E USA, P Europe, J Japan... */
-        const char *region = r == 'E' ? "USA" : r == 'P' ? "Europe" : r == 'J' ? "Japan" : r == 'K' ? "Korea" : r == 'Z' ? "Europe (Z)" : "?";
+        const char r = strlen(product) >= 10 ? product[9] : 0;   /* CTR-P-AREE: E USA, P Europe, J Japan, K Korea, W Taiwan */
+        const char *region = r == 'E' ? "USA" : r == 'P' ? "Europe" : r == 'J' ? "Japan" : r == 'K' ? "Korea" : r == 'W' ? "Taiwan" : r == 'Z' ? "Europe (Z)" : "?";
         const char *file = strrchr(path, '/'), *bs = strrchr(path, '\\');
         if (bs && (!file || bs > file)) file = bs;
         fprintf(stderr, "game: %s (%s), program %016llx, remaster version %u, its code %016llx%s, from %s\n", product[0] ? product : "?", region,
@@ -936,7 +936,7 @@ int main(int argc, char **argv) {
                  game_path[strcspn(game_path, "\r\n")] = 0; if (game_path[0]) dump = game_path; }
     }
     if (!dump) { fprintf(stderr, "native: no dump (--dump <path>)\n"); return 2; }
-    {   /* the release (USA, Europe, Japan: dump.h) from the start: the game mods' folders and the native code's entry list
+    {   /* the release (dump.h) from the start: the game mods' folders and the native code's entry list
            follow it, and both come before the game is loaded (load_dump says the same again) */
         DumpFile *d = dump_open(dump); uint8_t h[0x200]; uint64_t at; int plain;
         if (d && !dump_ncch(d, h, &at, &plain) && dump_release_of(le64(h + 0x118)) >= 0) g_release = dump_release_of(le64(h + 0x118));
@@ -977,12 +977,12 @@ int main(int argc, char **argv) {
         if (base) SDL_free(base);
         nl_mods_boot(packs_given);
     }
-    {   /* code the module lacks goes beside the settings, where the launcher's next build of the native code reads it; the
-           Japanese game's addresses are its own, so its list too (the European game's are the North American game's) */
+    {   /* code the module lacks goes beside the settings, where the launcher's next build of the native code reads it; each
+           build of the game's code has its own addresses, so its own list (dump.h dump_release_code) */
         static char entries[4096]; const char *slash = strrchr(settings, '/'), *bslash = strrchr(settings, '\\');
         if (bslash && (!slash || bslash > slash)) slash = bslash;
         snprintf(entries, sizeof entries, "%.*srecomp-jit-entries-%s-native.txt", slash ? (int)(slash - settings + 1) : 0, settings,
-                 g_release == NL_JAPAN ? "japan" : "core");
+                 dump_release_code(g_release));
         rt_set_entries_file(entries);
     }
     if (!fps) fps = nl_settings_frame_rate();

@@ -8,8 +8,9 @@ screen fills yours, and the touch screen's menus are drawn over it.
 
 You need
 --------
-- A decrypted dump of Super Mario 3D Land, the USA release, revision 1: a .3ds, .cci or .cxi
-  file, or one compressed by Azahar (.zcci, .zcxi), which is read as it is.
+- A decrypted dump of Super Mario 3D Land: the USA release, revision 1; the European or the
+  Japanese one, revision 2; or the Korean or the Taiwanese one. A .3ds, .cci or .cxi file, or
+  one compressed by Azahar (.zcci, .zcxi), which is read as it is.
 - A graphics card with Vulkan 1.3.
 - About 1 GB of free space and an internet connection for the first build (it downloads
   the build tools: Zig, capstone and, on Windows, Python; about 105 MB).
@@ -90,7 +91,8 @@ Mario and Luigi can play the courses together. It is all on the menu's CO-OP tab
   Online (Windows, Linux and macOS): open the tab in the game. "Host: a friend joins my game"
   shows a room code; your friend types it on the same tab and chooses "Join my friend's
   game". "Show my room in the public list" lets anyone join, and "Join any public room" finds
-  such a room. Both need the same version of 3DNewLand, the same game file and the same mods.
+  such a room. Both need the same version of 3DNewLand, the same release of the game and the
+  same mods.
 Who falls, or is left behind, floats in a bubble beside the other: jump to come back.
 
 Licenses

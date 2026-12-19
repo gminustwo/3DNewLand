@@ -649,9 +649,11 @@ void gsp_gx_enqueue_hook(CPU *c) {   /* r0 -> pointer to the queue header, r1 = 
    hook; anything else there (another version) is left alone */
 void gsp_hook_enqueue(void) {
     const uint32_t pc = nl_addr(0x289464u);
-    if (!pc || rd32(pc) != 0xE92D41F0u || rd32(pc + 4) != 0xE5902000u || rd32(pc + 8) != 0xE3520000u ||
-        rd32(pc + 0x18) != 0xE5D23001u || rd32(pc + 0x1C) != 0xE353000Fu) {
-        fprintf(stderr, "gsp: the GX enqueue is not where Super Mario 3D Land (USA) has it: command lists run from guest memory\n");
+    /* (the Korean and Taiwanese games': compiled another way, push {r4-sl, lr} and the count a word sooner) */
+    const uint32_t count = pc + (rd32(pc) == 0xE92D47F0u ? 0x14u : 0x18u);
+    if (!pc || (rd32(pc) != 0xE92D41F0u && rd32(pc) != 0xE92D47F0u) || rd32(pc + 4) != 0xE5902000u || rd32(pc + 8) != 0xE3520000u ||
+        rd32(count) != 0xE5D23001u || rd32(count + 4) != 0xE353000Fu) {
+        fprintf(stderr, "gsp: the GX enqueue is not where Super Mario 3D Land has it: command lists run from guest memory\n");
         return;
     }
     rt_set_call_hook(pc, gsp_gx_enqueue_hook);

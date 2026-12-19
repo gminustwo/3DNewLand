@@ -12,12 +12,14 @@
 // Everything a frame's outcome depends on is in the game's own memory (State, in the spare end of its constants' last
 // page), so a save state has it, and two copies that start from one state and get the same inputs stay the same.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include "cpu.h"
 #include "nl.h"
 #include "same_math.h"
@@ -30,20 +32,21 @@ extern "C" {
 
 namespace {
 
-// ---- the game (USA, revision 1) ----
-constexpr uint32_t Register = 0x276868;
+// ---- the game (the North American game's addresses, the running release's wherever they are used: release.h) ----
+GameAddrOnce Register{0x276868};
 // Where a course's setup registers its player: the call returns there, r6 is the scene, and its stack's +0x38 is what the
 // player was set up with. (The title's returns to 0x125aa8, a Toad House's to 0x17f3b4; a third to 0x31b0f4: alone there.)
-constexpr uint32_t CourseRegisters = 0x12355c, CourseInfo = 0x38;
-constexpr uint32_t GetPlayerPos = 0x27a5c4, GetPlayer = 0x189158, IsLuigi = 0x277ce4;
-constexpr uint32_t New = 0x2932a8, Construct = 0x2768a4, InitInfo = 0x27687c;
-constexpr uint32_t PlayerSize = 0x15c, PlayerTable = 0x3c6828, InitSpecial = 0x60;   // (+InitSpecial in the class's table)
-constexpr uint32_t ActorMovement = 0x26df3c;   // what 258 of the 268 actor classes move by
-constexpr uint32_t Movement = 0x132a58, Control = 0x1326fc, AttackSensor = 0x130430, ReceiveMsg = 0x1302c4;
-constexpr uint32_t TakeLife = 0x138c38, FatalHitTable = 0x3cd9a8;
+GameAddrOnce CourseRegisters{0x12355c};
+constexpr uint32_t CourseInfo = 0x38;
+GameAddrOnce GetPlayerPos{0x27a5c4}, GetPlayer{0x189158}, IsLuigi{0x277ce4};
+GameAddrOnce New{0x2932a8}, Construct{0x2768a4}, InitInfo{0x27687c}, PlayerTable{0x3c6828};
+constexpr uint32_t PlayerSize = 0x15c, InitSpecial = 0x60;   // (+InitSpecial in the class's table)
+GameAddrOnce ActorMovement{0x26df3c};   // what 258 of the 268 actor classes move by
+GameAddrOnce Movement{0x132a58}, Control{0x1326fc}, AttackSensor{0x130430}, ReceiveMsg{0x1302c4};
+GameAddrOnce TakeLife{0x138c38}, FatalHitTable{0x3cd9a8};
 // A port's pad: GetPad answers with the recording the title's demo plays, and with none (0) in play, where the pad is the
 // controllers' first (+4). Its fields: pressed now, let go now, held, the left stick (two floats, up to 1).
-constexpr uint32_t GetPad = 0x24edd0, Controllers = 0x3e26bc;
+GameAddrOnce GetPad{0x24edd0}, Controllers{0x3e26bc};
 constexpr uint32_t PadTrigger = 0, PadRelease = 4, PadHold = 0x10c, PadStick = 0x118, PadBytes = 0x130;
 // A player's status object (+0x98) answers questions: the first, whether he is on the ground; the fifth, whether his death
 // has begun. Its +8 is his action graph: the node he is in, whose +4 is the action.
@@ -59,8 +62,8 @@ constexpr Room Rooms[] = {
     {0x3a952c, 8}, {0x3a953c, 8}, {0x3a954c, 32}, {0x3a955c, 8},
 };
 bool MoreRoom() {   // (again after a save state is loaded: the game's constants are in it, as they were when it was made)
-    for (const Room& r : Rooms) if (rd32(r.at) != r.had && rd32(r.at) != 2 * r.had) return false;
-    for (const Room& r : Rooms) wr32(r.at, 2 * r.had);
+    for (const Room& r : Rooms) if (!Rel(r.at) || (rd32(Rel(r.at)) != r.had && rd32(Rel(r.at)) != 2 * r.had)) return false;
+    for (const Room& r : Rooms) wr32(Rel(r.at), 2 * r.had);
     return true;
 }
 
@@ -81,6 +84,7 @@ struct State {
     uint32_t seen;               // last holds them
     uint32_t brothers;           // 1: the first player is Mario, 2: he is Luigi, 3: both the same (a test); 0: not known
 };
+// (every release's constants end before StateAt, in that same last page)
 constexpr uint32_t StateAt = 0x3e0e60, StateEnd = 0x3e1000, Magic = 0x504F4F43;   // "COOP"
 static_assert(StateAt + sizeof(State) <= StateEnd);
 State& S() { return *reinterpret_cast<State*>(g_mem + StateAt); }
@@ -93,7 +97,8 @@ bool installed, twin;            // (twin: a test, PWR_NL_COOP=2: the second pla
 std::atomic<bool> wanted{false}; // two players in the courses entered from now on
 
 // ---- memory and calls ----
-bool Code(uint32_t a) { return a >= 0x00100000 && a < 0x003a2000 && !(a & 3); }
+extern "C" uint32_t g_text_hi;   // main.c: where the game's code ends
+bool Code(uint32_t a) { return a >= 0x00100000 && a < g_text_hi && !(a & 3); }
 bool Valid(uint32_t a) { return a >= 0x00100000 && !(a & 3) && k_region_state(a) != 0; }
 float Float(uint32_t a) { const uint32_t v = rd32(a); float f; std::memcpy(&f, &v, 4); return f; }
 void SetFloat(uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); wr32(a, v); }
@@ -158,7 +163,12 @@ uint32_t Meant() {
 bool CameraAsks(uint32_t from) {
     struct Span { uint32_t lo, hi; };
     static constexpr Span Spans[] = {{0x25becc, 0x25c040}, {0x2529b4, 0x252ab0}, {0x2cfbb4, 0x2cfc10}, {0x36f9a0, 0x36fba0}, {0x263abc, 0x264040}};
-    for (const Span& s : Spans) if (from >= s.lo && from < s.hi) return true;
+    static const auto here = [] {   // (the running release's)
+        std::array<Span, std::size(Spans)> at{};
+        for (std::size_t i = 0; i < at.size(); ++i) at[i] = {Rel(Spans[i].lo), Rel(Spans[i].hi)};
+        return at;
+    }();
+    for (const Span& s : here) if (from >= s.lo && from < s.hi) return true;
     return false;
 }
 
@@ -467,7 +477,8 @@ void ActorHook(CPU* c) {   // any other actor moves: it is the one asking until 
 // The heap a course's files are in has a size of its own for each course (GameSystemDataTable, 7 to 11.5 MB), made for one
 // brother's files: the other's (1.3 MB) did not fit beside the largest courses'. The game has the memory for it (kernel.c:
 // 96 MB in place of 64).
-constexpr uint32_t MakeHeap = 0x2911e0, CourseFiles = 0x24f454, MoreFiles = 2u << 20;   // (the call for that heap returns there)
+GameAddrOnce MakeHeap{0x2911e0}, CourseFiles{0x24f454};
+constexpr uint32_t MoreFiles = 2u << 20;   // (the call for that heap returns there)
 void HeapHook(CPU* c) {   // (r1: its size)
     if (!wanted.load() || c->r[14] != CourseFiles) return;
     c->r[1] += MoreFiles;
@@ -584,7 +595,7 @@ extern "C" void nl_coop_install(void) {
         return;
     }
     bool ok = rt_add_call_hook(MakeHeap, HeapHook) && rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook) && rt_add_call_hook(ActorMovement, ActorHook);
-    for (const uint32_t f : {Control, AttackSensor, ReceiveMsg}) ok = ok && rt_add_call_hook(f, PlayerHook);
+    for (const uint32_t f : {Rel(Control.usa), Rel(AttackSensor.usa), Rel(ReceiveMsg.usa)}) ok = ok && rt_add_call_hook(f, PlayerHook);
     ok = ok && rt_add_call_hook(GetPlayer, [](CPU* c) { if (On()) Answered(c, Meant()); });
     ok = ok && rt_add_call_hook(GetPlayerPos, [](CPU* c) {
         if (On() && S().frames && !who && !moving && !asking && CameraAsks(c->r[14])) Answered(c, S().between);
