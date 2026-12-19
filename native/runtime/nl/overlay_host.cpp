@@ -847,6 +847,10 @@ extern "C" void nl_overlay_frame(void) {
         case Kind::LauncherImportConfirm:
         case Kind::LauncherImportCancel:
         case Kind::LauncherSavesFolder:
+        case Kind::LauncherKeepSaves:
+        case Kind::LauncherKeepConfirm:
+        case Kind::LauncherKeepCancel:
+        case Kind::LauncherKeepBack:
         case Kind::LauncherGpuDriver:
         case Kind::LauncherGpuDriverInstall:
         case Kind::LauncherGpuDriverRemove:

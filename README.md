@@ -195,7 +195,7 @@ The settings menu (F1, Back + Start) has these tabs:
   full time and never runs down).
 - **TEXTURES**: texture packs (in `user/mods/textures/`, each in its own folder; the first
   listed wins) and the dumping of the game's textures.
-- **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form). MODS lists
+- **CONTROLS** (on Android also the touch buttons' look, dark or white), **MODS** and **REPORT** (your session logs, and the bug report form). MODS lists
   the game mods (in `user/mods/game/`) and installs AlonBorodAHub's 60 FPS patch as one (made for the USA release, and
   offered with it only): it
   downloads the patch (3 KB) from its author's GitHub, checks it, and makes the executable
@@ -206,7 +206,16 @@ The settings menu (F1, Back + Start) has these tabs:
 Saves are in `user/native-save/savedata/GameData.bin` (the game's own file: its three files
 and its settings). **Import saves...** in the launcher brings them from a 3DS backup
 (Checkpoint, JKSM) or a 3DS emulator's folder (Azahar, Citra, Lime3DS); the saves it replaces
-go to `user/nl/save-backups/` first. Save states are in `user/states/` and load only into the
+go to `user/nl/save-backups/` first.
+
+**On several computers:** the launcher's **Saves folder** (GAME tab; not in the Android app) keeps the saves in a folder
+you choose instead, one that Dropbox, Google Drive, OneDrive or Syncthing keeps the same on all of them. Choose it on each
+computer: the first one's saves go there (in a `3DNewLand` folder), and the others ask whether to use them. Quit the game
+and let the folder finish syncing before you play on another computer. If the folder isn't there when you start, the
+game waits for it instead of beginning a new save. 3DNewLand needs no account for it: it only reads and
+writes the folder. Save states stay on each computer.
+
+Save states are in `user/states/` and load only into the
 build that made them, with the same game mods (a state made with the 60 FPS patch on loads only
 with it on).
 

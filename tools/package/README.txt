@@ -64,6 +64,9 @@ on a Mac (or a user folder you make beside 3dnewland.app). It holds your saves
 build tools. To bring saves from a 3DS or an emulator, use "Import saves..." and choose the
 folder they are in (a Checkpoint or JKSM backup, or the emulator's folder); your current
 saves are kept in nl/save-backups.
+To go on from the same saves on several computers, choose a "Saves folder" on each one's GAME
+tab: one that Dropbox, Google Drive, OneDrive or Syncthing keeps the same on all of them. Quit
+the game and let it finish syncing before you play on another computer.
 
 Controls
 --------

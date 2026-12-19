@@ -122,6 +122,7 @@ inline std::atomic<bool> fxaa{false};
 inline std::atomic<bool> fog{true};
 /// (#1) the touch controls on phones and tablets (nl/touch_controls.cpp)
 inline std::atomic<bool> touch_controls{true};
+inline std::atomic<bool> touch_white{false};   // their buttons white, the letters black (else dark, in the game's colors)
 /// Controller vibration (#17, nl/rumble.cpp) and its strength (1 = as the game shakes)
 inline std::atomic<bool> rumble{true};
 inline std::atomic<float> rumble_strength{1.f};

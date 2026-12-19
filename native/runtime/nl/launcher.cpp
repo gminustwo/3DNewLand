@@ -648,6 +648,10 @@ struct State {
     fs::path saves_from;          // the saves found, waiting for the player's confirmation
     std::string saves_detail, saves_note;
     std::thread saves_worker;     // the search
+    // the folder the saves are kept in (the saves folder section below)
+    fs::path keep_to;             // chosen, with saves in it already: waiting for the player's word
+    std::string keep_detail, keep_note;
+    bool keep_bad = false;
 #ifdef __ANDROID__
     // the game's GPU driver (the GPU driver section below)
     bool gpu_driver_option = false;       // an Adreno GPU: the choice is offered
@@ -1554,6 +1558,7 @@ std::string Browse(const std::string& current) {
 // thread: SDL's window thread, already a single-threaded apartment); macOS: AppleScript's choose folder; Linux: zenity
 // or kdialog, as Browse.
 std::string BrowseFolder(const char* title) {
+    if (const char* test = std::getenv("PWR_TEST_FOLDER")) return test;   // (a test: the folder chosen, without the dialog)
 #ifdef _WIN32
     std::string out;
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -1937,6 +1942,120 @@ void ConfirmSaves() {
     S.saves_detail.clear();
     S.dirty = true;
 }
+
+// ---- the saves folder (#38): the saves kept where the player wants them ----
+// A folder that Dropbox, Google Drive, OneDrive or Syncthing keeps the same on the player's computers: the saves are in
+// its 3DNewLand folder (savedata/, as in user/native-save), and user/nl/save-folder.txt names that. Both the launcher and the
+// game take it as $PWR_SAVE_DIR (nl_save_folder_apply), so everything that asks where the saves are gets it. Choosing a
+// folder without saves copies this computer's there; with saves, the player is asked, and they are used as they are. The
+// user folder's own stay where they are, and going back copies the folder's over them (they go to nl/save-backups first).
+// A folder that is not there (a drive not connected, a service that has not synced yet) stops the game from starting: it
+// would find no save and begin a new one, which would then be synced over the player's. An online host's saves
+// (PWR_SAVE_ONLINE) stay in the user folder.
+void SetVariable(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());   // (empty: removed)
+#else
+    if (value.empty()) unsetenv(name); else setenv(name, value.c_str(), 1);
+#endif
+}
+
+std::string KeptFolder() {   // the folder chosen; empty: the user folder
+    const char* ours = std::getenv("PWR_SAVE_CHOSEN");
+    const char* dir = std::getenv("PWR_SAVE_DIR");
+    return ours && *ours && dir ? dir : "";
+}
+bool KeptLost() {
+    std::error_code e;
+    return !KeptFolder().empty() && !fs::is_directory(SaveFolder(), e);
+}
+
+void KeepStatus(const std::string& note, bool failed) {
+    std::scoped_lock lock{S.lock};
+    S.keep_to.clear();
+    S.keep_detail.clear();
+    S.keep_note = note;
+    S.keep_bad = failed;
+    S.dirty = true;
+    if (!note.empty()) std::fprintf(stderr, "launcher: saves folder: %s\n", HideHome(note).c_str());
+}
+
+#ifndef __ANDROID__   // (the app may not read another app's folders)
+// The saves in `to` from now on; `copy`: this computer's put there first
+void KeepIn(const fs::path& to, bool copy) {
+    const fs::path here = SaveFolder(), there = to / "savedata";
+    std::error_code e;
+    fs::create_directories(there, e);
+    if (!e && copy && fs::is_directory(here, e)) {
+        e.clear();
+        fs::copy(here, there, fs::copy_options::recursive | fs::copy_options::overwrite_existing, e);
+    }
+    const std::string shown = Utf8(fs::path(to).make_preferred());
+    if (e) return KeepStatus("The saves could not be put in " + shown + " (" + e.message() + "). They are where they were.", true);
+    if (!WriteText(S.user / "nl" / "save-folder.txt", Utf8(to) + "\n")) return KeepStatus("The choice could not be saved in the user folder.", true);
+    nl_save_folder_apply(Utf8(S.user).c_str());
+    KeepStatus(copy ? "Your saves are in " + shown + " now." : "The saves in " + shown + " are used now.", false);
+}
+
+void ChooseSaveFolder() {
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing || S.saves == Snapshot::Saves::Searching) return;
+    }
+    const std::string chosen = BrowseFolder("Select the folder to keep your Super Mario 3D Land saves in");
+    if (chosen.empty()) return;
+    std::error_code e;
+    fs::path to = fs::absolute(FromUtf8(chosen), e).lexically_normal();
+    if (!to.has_filename()) to = to.parent_path();   // (a separator at the end)
+    if (Lower(Utf8(to.filename())) == "savedata") to = to.parent_path();
+    else if (Lower(Utf8(to.filename())) != "3dnewland" && !SaveAt(to / "savedata").files) to /= "3DNewLand";
+    if (Inside(to, S.user)) return KeepStatus("That folder is in the user folder: choose one outside it.", true);
+    if (PathKey(to / "savedata") == PathKey(SaveFolder())) return KeepStatus("Your saves are kept there already.", false);
+    if (const FoundSave save = SaveAt(to / "savedata"); save.files > 0) {
+        std::scoped_lock lock{S.lock};
+        S.keep_to = to;
+        S.keep_note.clear();
+        S.keep_detail = "There are saves in " + Utf8(fs::path(to).make_preferred()) + " already, last saved " +
+                        LocalTime(TimeOf(save.modified), "%Y-%m-%d %H:%M") + ".";
+        S.dirty = true;
+        return;
+    }
+    KeepIn(to, true);
+}
+
+void ConfirmSaveFolder() {
+    fs::path to;
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing) return;
+        to = S.keep_to;
+    }
+    if (!to.empty()) KeepIn(to, false);
+}
+
+void BackToUserFolder() {
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing) return;
+    }
+    const fs::path from = SaveFolder(), file = S.user / "nl" / "save-folder.txt";
+    const std::string was = KeptFolder();
+    if (was.empty()) return;
+    const bool there = SaveAt(from).files > 0;
+    std::error_code e;
+    fs::remove(file, e);
+    if (e) return KeepStatus("The choice could not be changed (" + e.message() + ").", true);
+    nl_save_folder_apply(Utf8(S.user).c_str());
+    fs::path backup;
+    if (const std::string error = there ? ImportSaves(from, backup) : std::string{}; !error.empty()) {
+        WriteText(file, was + "\n");
+        nl_save_folder_apply(Utf8(S.user).c_str());
+        return KeepStatus(error, true);
+    }
+    KeepStatus(there ? "Your saves are in the user folder again, as they were in the other one, which keeps its copy."
+                     : "The user folder's own saves are used again: there were none in the other one.", false);
+}
+#endif
 
 void CancelSaves() {
     std::scoped_lock lock{S.lock};
@@ -3361,7 +3480,7 @@ void Publish() {
         s.code_note = S.code_note;
         s.progress = S.progress;
         s.can_play = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready && !S.building &&
-                     S.update != Snapshot::Update::Working;
+                     S.update != Snapshot::Update::Working && !KeptLost();
         s.folder = Utf8(S.user);
         s.update = S.update;
         s.update_version = S.update_version;
@@ -3397,6 +3516,12 @@ void Publish() {
         s.saves_detail = S.saves_detail;
         s.saves_note = S.saves_note;
         s.saves_folder = Utf8(SaveFolder().make_preferred());
+        s.keep_folder = KeptFolder().empty() ? std::string{} : Utf8(FromUtf8(KeptFolder()).make_preferred());
+        s.keep_lost = KeptLost();
+        s.keep_confirm = !S.keep_to.empty();
+        s.keep_detail = S.keep_detail;
+        s.keep_note = S.keep_note;
+        s.keep_bad = S.keep_bad;
         s.report_logs = S.report_logs;
         s.report = S.report;
         s.report_code = S.report_code;
@@ -3553,6 +3678,12 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
     case Kind::LauncherImportConfirm: ConfirmSaves(); break;
     case Kind::LauncherImportCancel: CancelSaves(); break;
     case Kind::LauncherSavesFolder: OpenFolder(SaveFolder()); break;
+#ifndef __ANDROID__
+    case Kind::LauncherKeepSaves: ChooseSaveFolder(); break;
+    case Kind::LauncherKeepConfirm: ConfirmSaveFolder(); break;
+    case Kind::LauncherKeepCancel: KeepStatus({}, false); break;
+    case Kind::LauncherKeepBack: BackToUserFolder(); break;
+#endif
     case Kind::LauncherUpdate: StartUpdate(); break;
 #ifdef __ANDROID__
     case Kind::LauncherGpuDriver: {
@@ -3724,6 +3855,8 @@ void Setup(bool own_log = true) {
     setenv("PYTHONUNBUFFERED", "1", 1); setenv("PYTHONUTF8", "1", 1); setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     unsetenv("PYTHONHOME"); unsetenv("PYTHONPATH");
 #endif
+    if (nl_save_folder_apply(Utf8(S.user).c_str()) < 0)
+        std::fprintf(stderr, "launcher: the folder the saves are kept in isn't there: %s\n", HideHome(KeptFolder()).c_str());
 }
 
 #ifdef __ANDROID__
@@ -3818,6 +3951,18 @@ int Launcher() {
             std::scoped_lock lock{S.lock};
             if (S.quit) break;
             playing = S.playing;
+        }
+        {   // the saves folder: there again, or gone, while the launcher is open
+            static auto looked = std::chrono::steady_clock::now();
+            static bool lost = KeptLost();
+            if (!playing && std::chrono::steady_clock::now() - looked > std::chrono::seconds(2)) {
+                looked = std::chrono::steady_clock::now();
+                if (const bool now = KeptLost(); now != lost) {
+                    lost = now;
+                    std::scoped_lock lock{S.lock};
+                    S.dirty = true;
+                }
+            }
         }
         if (playing) {   // the game runs: wait for it, the window hidden
             stage_set(0, nullptr);   // idle, not "drawing the frame" (the watchdog said so every 5 s of a game)
@@ -3928,10 +4073,10 @@ int PlayWithoutLauncher(const char* how) {
     bool ready;
     {
         std::scoped_lock lock{S.lock};
-        ready = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready;
+        ready = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready && !KeptLost();
     }
     if (!ready) {
-        std::fprintf(stderr, "launcher: the game cannot start yet (the game file or the native code): the launcher\n");
+        std::fprintf(stderr, "launcher: the game cannot start yet (the game file, the native code or the saves folder): the launcher\n");
         return Launcher();
     }
     const bool own_updates = !UnderRecompLauncher();   // (RecompLauncher brings each release itself)
@@ -3983,6 +4128,21 @@ bool SkipLauncher() {
 #endif
 
 } // namespace
+
+// (#38) the folder the player keeps the saves in (<user>/nl/save-folder.txt), as $PWR_SAVE_DIR for this process and the game
+// it starts: 1 when there is one, 0 when not (or PWR_SAVE_DIR was given from outside), -1 when it isn't there now
+extern "C" int nl_save_folder_apply(const char* user) {
+    const char* given = std::getenv("PWR_SAVE_DIR");
+    const char* ours = std::getenv("PWR_SAVE_CHOSEN");
+    if (given && *given && !(ours && *ours)) return 0;
+    const std::string to = Trim(ReadText(FromUtf8(user) / "nl" / "save-folder.txt"));
+    SetVariable("PWR_SAVE_DIR", to);
+    SetVariable("PWR_SAVE_CHOSEN", to.empty() ? "" : "1");
+    SetVariable("PWR_SAVE_ONLINE", to.empty() ? "" : "user/native-save-online");
+    if (to.empty()) return 0;
+    std::error_code e;
+    return fs::is_directory(FromUtf8(to) / "savedata", e) ? 1 : -1;
+}
 
 // main.c, when the program is started on its own: the launcher until it is closed (may_skip 0: --launcher, always),
 // or with Skip the launcher on, the game at once as the direct start plays it. 0 when closed normally.

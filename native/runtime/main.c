@@ -954,6 +954,13 @@ int main(int argc, char **argv) {
 #endif
         module = module_path;
     }
+    {   /* the folder the player keeps the saves in, when not the user folder (the launcher's Saves folder, #38) */
+        if (nl_save_folder_apply("user") < 0) {
+            fprintf(stderr, "native: the folder your saves are kept in (user/nl/save-folder.txt) isn't there: the game would start a new save. "
+                            "Connect or sync it, or choose another in the launcher\n");
+            return 2;
+        }
+    }
     if (!getenv("PWR_SAVE_DIR")) {
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
         putenv(save_path);
