@@ -74,6 +74,7 @@ void PlayerSettings::Load(const std::string& path) {
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
     flag("touch_controls", touch_controls);
+    flag("touch_white", touch_white);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     rumble_strength = std::clamp(rumble_strength, RumbleStrengthMin, RumbleStrengthMax);
@@ -155,6 +156,7 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
     flag("touch_controls", touch_controls);
+    flag("touch_white", touch_white);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     flag("unlock_galleries", unlock_galleries);
