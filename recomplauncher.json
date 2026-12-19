@@ -6,11 +6,11 @@
     "inputs": [
         {
             "id": "game",
-            "label": "Your decrypted dump of Super Mario 3D Land, USA release, revision 1 (.3ds, .cci, .cxi or .zcci)",
-            "help": "The game plays from this file, so keep it where it is. Other releases (Europe, Japan, the first USA printing) and encrypted dumps are refused.",
+            "label": "Your decrypted dump of Super Mario 3D Land (.3ds, .cci, .cxi or .zcci)",
+            "help": "The game plays from this file, so keep it where it is. The USA release (revision 1), the European and Japanese ones (revision 2), and the Korean and Taiwanese ones work. Other revisions and encrypted dumps are refused.",
             "role": "game",
             "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "zcci", "zcxi"] }],
-            "check": { "ids": ["0004000000054000"] }
+            "check": { "ids": ["0004000000054000", "0004000000053F00", "0004000000054100", "0004000000089D00", "0004000000089E00"] }
         }
     ],
     "prepare": {

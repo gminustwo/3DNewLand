@@ -485,12 +485,28 @@ bool ReadFile(const std::string& path, std::vector<std::uint8_t>& out) {
     return ok;
 }
 
+// The mod's code is another release's, by the program its exheader.bin names (AlonBorodAHub's 60 FPS patch: the USA
+// game's): an IPS patch says nothing of the code it fits, and would be written over this game's wherever it falls. Such a
+// mod's exheader and code are left out; its files (romfs) are used.
+bool OtherRelease(const std::string& mod) {
+    std::vector<std::uint8_t> ex;
+    if (!ReadFile(mod + "exheader.bin", ex) || ex.size() < 0x208) return false;
+    std::uint64_t program = 0;
+    for (int i = 7; i >= 0; --i) program = program << 8 | ex[0x200 + static_cast<std::size_t>(i)];
+    const int release = dump_release_of(program);
+    return release >= 0 && release != g_release;
+}
+
 } // namespace
 
 // The exheader.bin of the first enabled mod that has one: its first `size` bytes over `ex`. 1 when replaced.
 extern "C" int nl_mods_exheader(uint8_t* ex, size_t size) {
     for (const std::string& mod : NativeMods::BootedMods()) {
         std::vector<std::uint8_t> data;
+        if (OtherRelease(mod)) {
+            std::fprintf(stderr, "nl: %s: its code is another release's, left out\n", mod.c_str());
+            continue;
+        }
         if (!ReadFile(mod + "exheader.bin", data) || data.size() < 0x200) continue;
         std::memcpy(ex, data.data(), std::min(size, data.size()));
         std::fprintf(stderr, "nl: exheader from %s\n", mod.c_str());
@@ -505,7 +521,8 @@ extern "C" int nl_mods_exheader(uint8_t* ex, size_t size) {
 // bytes, `room` bytes allocated: the code and the .bss pages) is replaced when a mod changes it. 1 when changed,
 // 0 when no mod touches the code, -1 when a patch does not fit.
 extern "C" int nl_mods_code(uint8_t** code, uint32_t* size, uint32_t room) {
-    const auto& mods = NativeMods::BootedMods();
+    std::vector<std::string> mods = NativeMods::BootedMods();
+    std::erase_if(mods, OtherRelease);
     std::vector<std::uint8_t> buffer(*code, *code + room);
     std::size_t used = *size;
     bool changed = false;

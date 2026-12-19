@@ -412,21 +412,29 @@ tests). Tested on Windows with an RTX 5090 at 1x-10x internal resolution (4K = 9
   installation's `native-save/savedata`. The game's title folder comes first, then saves in use before a launcher's
   `save-backups`, then the newest; the saves here are never offered. Once confirmed, the folder is copied beside the
   saves, the current ones are copied to `user/nl/save-backups/<date-time>/savedata`, and the copy takes their place
-  (a failure leaves them as they were). Azahar's `00000001.metadata` is not needed. Open saves folder shows
+  (a failure leaves them as they were). An emulator's `00000001.metadata` (the save's format, beside the folder)
+  becomes `savedata/.format`; saves without one get the game's own format from `fs.c` when the game first asks (#31:
+  without it the game took them as never formatted and started a new save over them). Open saves folder shows
   `user/native-save/savedata`.
 - Code the module lacks (reached only through pointers computed at run time): `interp_full.c` interprets it (ARMv6K
   ARM and Thumb, VFPv2) until the module's code is reached, where the emulator build uses its JIT. Each such address
-  is logged once and added to `user/nl/recomp-jit-entries-core-native.txt`, which the launcher's next build of the
+  is logged once and added to `user/nl/recomp-jit-entries-core-native.txt` (`-europe-` for the European and Japanese games, `-korea-` for the
+  Korean and Taiwanese ones: their addresses are their own), which the launcher's next build of the
   native code takes.
 - Command lists are copied as the game queues them: the runtime's hook (from Woohoo! Flight School) on Samus Returns'
   GX enqueue (0x1AE170), called by the dispatcher on entry. Run late from guest memory at a higher internal resolution,
   the little set-up lists the game builds in a scratch buffer had been rewritten: the bottom screen drew into the wrong
   target or not at all, and the file select flashed black or shifted in about one frame of four.
 - Shaders preloaded (`pica_vk.c`, the emulator build's shader seed): `pwr_shaders.bin` keeps every generated vertex
-  shader (key and SPIR-V) and pipeline key the game has used, and at start-up they are all built again on four threads
-  (with `pwr_pipelines.bin`, the driver's cache, about 15 ms), so an effect seen in an earlier session no longer waits
-  for its shaders. A file from another build of the shader generators is dropped and written again;
-  `--preload-shaders=off` (the launcher's "Preload shaders") leaves it alone.
+  shader (key and SPIR-V) and pipeline key the game has used, and at start-up they are all built again on 4 to 8
+  threads (the processor's threads less one; `PWR_VK_PRELOAD_THREADS=<n>`) (with `pwr_pipelines.bin`, the driver's
+  cache, about 15 ms), so an effect seen in an earlier session no longer waits for its shaders. A file from another
+  build of the shader generators is dropped and written again; `--preload-shaders=off` (the launcher's "Preload
+  shaders") leaves it alone. A build whose shaders changed misses the driver's cache once and compiles them all (#32:
+  17 s on a GTX 650, over a minute on a Mali-G52 phone, with only black on the screen): a box at the bottom shows how
+  far it is once it has taken a second (`overlay.cpp` DrawPreload), the log says so every 10 s, and the driver's cache
+  is saved as often, so closing the program meanwhile keeps what was built. `PWR_VK_PRELOAD_DELAY=<ms>` (a test) slows
+  each pipeline by that much, to see it on a PC.
 
 **The internal resolution** (1x-10x; 9x = 2160p/4K) reaches the screen: the game renders its scene into a 240x400
 target and TextureCopies it into a 256x512 texture its final composite samples. `pica_vk_texture_copy` makes that copy

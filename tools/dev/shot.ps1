@@ -9,6 +9,7 @@
 #   waitN             sleep N ms
 #   loaded            wait (up to 60 s) for the quick load (PWR_QUICK_LOAD_AT; with PWR_TEST_FROM_LOAD=1 the test pad's and
 #                     touches' times count from it)
+#   until:text        wait (up to 60 s) until the log has that text
 #   shot              screenshot test\shots\<tag>_<n>.png (client area: coordinates as the mouse steps take them)
 #   click:x:y[:ms]    left click at client x,y
 #   ldown|lup|rdown|rup:x:y[:wParam]   mouse buttons (wParam = the buttons still held: 1 left, 2 right)
@@ -108,6 +109,7 @@ if ($Keys -ne '' -and -not $p.HasExited) {
     $h = Target
     if ($k -like 'wait*') { Start-Sleep -Milliseconds ([int]$k.Substring(4)); continue }
     if ($k -eq 'loaded') { $log = Join-Path $run 'shot.log'; for ($n = 0; $n -lt 600; $n++) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'state: Loaded' -SimpleMatch -Quiet)) { break }; Start-Sleep -Milliseconds 100 }; continue }
+    if ($k -like 'until:*') { $log = Join-Path $run 'shot.log'; $text = $k.Substring(6); for ($n = 0; $n -lt 600 -and -not $p.HasExited; $n++) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern $text -SimpleMatch -Quiet)) { break }; Start-Sleep -Milliseconds 100 }; if ($n -ge 600 -or $p.HasExited) { "never logged: $text"; break }; continue }
     if ($k -eq 'shot') { Grab "${Shot}_$i"; $i++; continue }
     if ($k -eq 'close') { [ShotWin]::PostMessage($h, 0x0010, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 100; continue }
     if ($k -like 'down:*' -or $k -like 'up:*') { $c = $k.Split(':'); Key ([Convert]::ToInt32($c[1], 16)) ($c[0] -eq 'down'); Start-Sleep -Milliseconds 100; continue }

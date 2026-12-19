@@ -1,6 +1,6 @@
 // 3dnewland's launcher: what the program shows when it is started on its own (no options). It is the settings menu
 // (src/nl/overlay.cpp, the same as in play) with Play, the game file and the native code on its Game tab:
-//   - the game file: the player's decrypted Super Mario 3D Land dump (USA, revision 1), typed in or chosen with the system's file dialog,
+//   - the game file: the player's decrypted Super Mario 3D Land dump (dump.h's releases), typed in or chosen with the system's file dialog,
 //     kept in user/nl/game-path.txt;
 //   - the native code: the game's code recompiled from that dump (tools/nl/recomp/build_module.py, shipped in recomp/),
 //     built once into user/nl/recomp/. The build tools (Python on Windows, or on Linux when the system has none; Zig;
@@ -79,9 +79,6 @@
 #include "nl.h"
 #include "nl/overlay.h"
 #include "recomp_saves/recomp_saves_c.h"
-#ifdef NL_HAVE_ZLIB
-#include <zlib.h>   // (the 4K texture pack's zip)
-#endif
 
 #ifndef NL_NATIVE_VERSION
 #define NL_NATIVE_VERSION "dev"
@@ -661,6 +658,10 @@ struct State {
     fs::path saves_from;          // the saves found, waiting for the player's confirmation
     std::string saves_detail, saves_note;
     std::thread saves_worker;     // the search
+    // the folder the saves are kept in (the saves folder section below)
+    fs::path keep_to;             // chosen, with saves in it already: waiting for the player's word
+    std::string keep_detail, keep_note;
+    bool keep_bad = false;
 #ifdef __ANDROID__
     // the game's GPU driver (the GPU driver section below)
     bool gpu_driver_option = false;       // an Adreno GPU: the choice is offered
@@ -766,7 +767,7 @@ std::string CheckGame(const std::string& path) {
     std::uint64_t program = 0;
     for (int i = 7; i >= 0; i--) program = program << 8 | h[0x118 + i];
     const int release = dump_release_of(program);
-    if (release < 0) return "This is another 3DS game, or another release of it: 3DNewLand takes Super Mario 3D Land (USA, revision 1).";
+    if (release < 0) return "This is another 3DS game: 3DNewLand takes Super Mario 3D Land (USA, Europe, Japan, Korea or Taiwan).";
     if (!plain) return "This game file is encrypted: decrypt it first (the readme says how).";
     g_release = release;   // (the native code must be built from this release: CheckCode)
     return {};
@@ -864,7 +865,7 @@ void CheckCode() {
         const std::string runtime = JsonValue(json, "runtime_sha256"), built = JsonValue(json, "built");
         code = runtime == NL_AOT_RUNTIME_SHA256 ? Code::Ready : Code::Outdated;
         if (!built.empty()) note = "Built " + built + (code == Code::Ready ? "." : " for another version of 3dnewland.");
-        // made from the game file's release (USA, Europe, Japan): another's code does not fit it (the game refuses it,
+        // made from the game file's release (dump.h): another's code does not fit it (the game refuses it,
         // dispatch.cpp). Built before 3dnewland knew more than one: the USA release's
         const std::string made = JsonValue(json, "program_id");
         const int made_for = made.empty() ? NL_USA : dump_release_of(std::strtoull(made.c_str(), nullptr, 16));
@@ -1412,8 +1413,8 @@ std::string Build(const std::string& game, bool android) {
     }
     for (const auto& entry : fs::directory_iterator(S.user / "nl", e)) {   // code an earlier run had to interpret
         const std::string name = Utf8(entry.path().filename());
-        if (name.rfind(g_release == NL_JAPAN ? "recomp-jit-entries-japan" : "recomp-jit-entries-core", 0) == 0 && name.size() > 4 &&
-            name.compare(name.size() - 4, 4, ".txt") == 0) {   // (the release's own: main.c)
+        if (name.rfind(std::string("recomp-jit-entries-") + dump_release_code(g_release), 0) == 0 && name.size() > 4 &&
+            name.compare(name.size() - 4, 4, ".txt") == 0) {   // (the release's own addresses: main.c)
             args.push_back("--extra");
             args.push_back(Utf8(entry.path()));
         }
@@ -1509,7 +1510,7 @@ HWND DialogOwner() {   // the launcher's window, so the dialog stays in front of
 #endif
 
 // the file dialog's title: the releases 3dnewland runs
-#define DUMP_TITLE "Super Mario 3D Land (USA, revision 1), decrypted"
+#define DUMP_TITLE "Super Mario 3D Land, decrypted"
 constexpr const char* DumpTitle = DUMP_TITLE;
 
 std::string Browse(const std::string& current) {
@@ -1570,6 +1571,7 @@ std::string Browse(const std::string& current) {
 // thread: SDL's window thread, already a single-threaded apartment); macOS: AppleScript's choose folder; Linux: zenity
 // or kdialog, as Browse.
 std::string BrowseFolder(const char* title) {
+    if (const char* test = std::getenv("PWR_TEST_FOLDER")) return test;   // (a test: the folder chosen, without the dialog)
 #ifdef _WIN32
     std::string out;
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -1645,7 +1647,7 @@ void OpenFolder(const fs::path& dir) {
 // Super Mario 3D Land keeps its files in one save archive: GameData.bin (its three files and the game's own settings),
 // the game's own file, kept as it is everywhere: Azahar, Citra and Lime3DS in
 // sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/00054000/data/00000001/ (beside a 00000001.metadata, the archive's
-// format, which is not needed here), Checkpoint and JKSM in their backups' folders, and the game here in
+// format, which becomes the .format here: ImportSaves), Checkpoint and JKSM in their backups' folders, and the game here in
 // <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
 // holding GameData.bin, 12 folders deep at most (a worker thread), and offers the first: this game's title folder
 // first, then an installation's saves before its save-backups, then the newest; when there are none there, the user
@@ -1657,7 +1659,7 @@ struct FoundSave {
     int files = 0;                   // the game's save files there (GameData.bin: 1)
     fs::file_time_type modified = fs::file_time_type::min();   // the newest file (libstdc++'s file_clock starts in
                                                                // 2174: today is negative, below a zero time_point)
-    bool this_game = false;          // under the game's title folder (an emulator's 00054000, Checkpoint's 0x00540; Europe 00053f00, 0x0053F; Japan 00054100, 0x00541)
+    bool this_game = false;          // under the game's title folder (an emulator's 00054000, Checkpoint's 0x00540; each release's: FindSaves)
     bool backup = false;             // in a launcher's save-backups folder: saves an import replaced
 };
 
@@ -1724,7 +1726,8 @@ std::vector<FoundSave> FindSaves(const fs::path& start) {
         if (Inside(save.folder, own)) return;
         const std::string where = Lower(Utf8(save.folder));
         save.this_game = false;
-        for (const char* id : {"00054000", "0x00540", "00053f00", "0x0053f", "00054100", "0x00541"})   // each release's
+        for (const char* id : {"00054000", "0x00540", "00053f00", "0x0053f", "00054100", "0x00541", "00089d00", "0x0089d",
+                               "00089e00", "0x0089e"})   // each release's
             save.this_game = save.this_game || where.find(id) != std::string::npos;
         save.backup = where.find("save-backups") != std::string::npos;
         found.push_back(std::move(save));
@@ -1806,6 +1809,22 @@ std::string ImportSaves(const fs::path& from, fs::path& backup) {
         const std::string why = e.message();
         fs::remove_all(staging, e);
         return "Could not copy the saves (" + why + ").";
+    }
+    // (#31) the save's format (.format: fs.c's GetFormatInfo; without it the game took the save as never formatted and
+    // started a new one over it): an emulator keeps it beside the save's folder, as <folder>.metadata (Citra's
+    // ArchiveFormatInfo: total size, folders, files, duplicate data, 16 bytes, as .format has them). A backup without one
+    // gets the game's own from fs.c when the game first asks.
+    if (std::error_code f; !fs::exists(staging / ".format", f)) {
+        fs::path metadata = from.has_filename() ? from : from.parent_path();   // (a path that ends with a separator)
+        metadata += ".metadata";
+        std::error_code m;
+        if (fs::is_regular_file(metadata, m) && fs::file_size(metadata, m) == 16) {
+            fs::copy_file(metadata, staging / ".format", m);
+            std::fprintf(stderr, "launcher: saves: their format from %s%s\n", Utf8(metadata.filename()).c_str(),
+                         m ? " could not be copied: the game gives them its own" : "");
+        } else {
+            std::fprintf(stderr, "launcher: saves: no format with them: the game gives them its own\n");
+        }
     }
     bool current = false;   // saves here (the folder may be there, empty)
     if (fs::is_directory(target, e)) current = fs::directory_iterator(target, e) != fs::directory_iterator();
@@ -1939,6 +1958,120 @@ void ConfirmSaves() {
     S.saves_detail.clear();
     S.dirty = true;
 }
+
+// ---- the saves folder (#38): the saves kept where the player wants them ----
+// A folder that Dropbox, Google Drive, OneDrive or Syncthing keeps the same on the player's computers: the saves are in
+// its 3DNewLand folder (savedata/, as in user/native-save), and user/nl/save-folder.txt names that. Both the launcher and the
+// game take it as $PWR_SAVE_DIR (nl_save_folder_apply), so everything that asks where the saves are gets it. Choosing a
+// folder without saves copies this computer's there; with saves, the player is asked, and they are used as they are. The
+// user folder's own stay where they are, and going back copies the folder's over them (they go to nl/save-backups first).
+// A folder that is not there (a drive not connected, a service that has not synced yet) stops the game from starting: it
+// would find no save and begin a new one, which would then be synced over the player's. An online host's saves
+// (PWR_SAVE_ONLINE) stay in the user folder.
+void SetVariable(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());   // (empty: removed)
+#else
+    if (value.empty()) unsetenv(name); else setenv(name, value.c_str(), 1);
+#endif
+}
+
+std::string KeptFolder() {   // the folder chosen; empty: the user folder
+    const char* ours = std::getenv("PWR_SAVE_CHOSEN");
+    const char* dir = std::getenv("PWR_SAVE_DIR");
+    return ours && *ours && dir ? dir : "";
+}
+bool KeptLost() {
+    std::error_code e;
+    return !KeptFolder().empty() && !fs::is_directory(SaveFolder(), e);
+}
+
+void KeepStatus(const std::string& note, bool failed) {
+    std::scoped_lock lock{S.lock};
+    S.keep_to.clear();
+    S.keep_detail.clear();
+    S.keep_note = note;
+    S.keep_bad = failed;
+    S.dirty = true;
+    if (!note.empty()) std::fprintf(stderr, "launcher: saves folder: %s\n", HideHome(note).c_str());
+}
+
+#ifndef __ANDROID__   // (the app may not read another app's folders)
+// The saves in `to` from now on; `copy`: this computer's put there first
+void KeepIn(const fs::path& to, bool copy) {
+    const fs::path here = SaveFolder(), there = to / "savedata";
+    std::error_code e;
+    fs::create_directories(there, e);
+    if (!e && copy && fs::is_directory(here, e)) {
+        e.clear();
+        fs::copy(here, there, fs::copy_options::recursive | fs::copy_options::overwrite_existing, e);
+    }
+    const std::string shown = Utf8(fs::path(to).make_preferred());
+    if (e) return KeepStatus("The saves could not be put in " + shown + " (" + e.message() + "). They are where they were.", true);
+    if (!WriteText(S.user / "nl" / "save-folder.txt", Utf8(to) + "\n")) return KeepStatus("The choice could not be saved in the user folder.", true);
+    nl_save_folder_apply(Utf8(S.user).c_str());
+    KeepStatus(copy ? "Your saves are in " + shown + " now." : "The saves in " + shown + " are used now.", false);
+}
+
+void ChooseSaveFolder() {
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing || S.saves == Snapshot::Saves::Searching) return;
+    }
+    const std::string chosen = BrowseFolder("Select the folder to keep your Super Mario 3D Land saves in");
+    if (chosen.empty()) return;
+    std::error_code e;
+    fs::path to = fs::absolute(FromUtf8(chosen), e).lexically_normal();
+    if (!to.has_filename()) to = to.parent_path();   // (a separator at the end)
+    if (Lower(Utf8(to.filename())) == "savedata") to = to.parent_path();
+    else if (Lower(Utf8(to.filename())) != "3dnewland" && !SaveAt(to / "savedata").files) to /= "3DNewLand";
+    if (Inside(to, S.user)) return KeepStatus("That folder is in the user folder: choose one outside it.", true);
+    if (PathKey(to / "savedata") == PathKey(SaveFolder())) return KeepStatus("Your saves are kept there already.", false);
+    if (const FoundSave save = SaveAt(to / "savedata"); save.files > 0) {
+        std::scoped_lock lock{S.lock};
+        S.keep_to = to;
+        S.keep_note.clear();
+        S.keep_detail = "There are saves in " + Utf8(fs::path(to).make_preferred()) + " already, last saved " +
+                        LocalTime(TimeOf(save.modified), "%Y-%m-%d %H:%M") + ".";
+        S.dirty = true;
+        return;
+    }
+    KeepIn(to, true);
+}
+
+void ConfirmSaveFolder() {
+    fs::path to;
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing) return;
+        to = S.keep_to;
+    }
+    if (!to.empty()) KeepIn(to, false);
+}
+
+void BackToUserFolder() {
+    {
+        std::scoped_lock lock{S.lock};
+        if (S.playing) return;
+    }
+    const fs::path from = SaveFolder(), file = S.user / "nl" / "save-folder.txt";
+    const std::string was = KeptFolder();
+    if (was.empty()) return;
+    const bool there = SaveAt(from).files > 0;
+    std::error_code e;
+    fs::remove(file, e);
+    if (e) return KeepStatus("The choice could not be changed (" + e.message() + ").", true);
+    nl_save_folder_apply(Utf8(S.user).c_str());
+    fs::path backup;
+    if (const std::string error = there ? ImportSaves(from, backup) : std::string{}; !error.empty()) {
+        WriteText(file, was + "\n");
+        nl_save_folder_apply(Utf8(S.user).c_str());
+        return KeepStatus(error, true);
+    }
+    KeepStatus(there ? "Your saves are in the user folder again, as they were in the other one, which keeps its copy."
+                     : "The user folder's own saves are used again: there were none in the other one.", false);
+}
+#endif
 
 void CancelSaves() {
     std::scoped_lock lock{S.lock};
@@ -2492,284 +2625,9 @@ void OpenPage(const std::string& url) {
 #endif
 }
 
-// ---- Henriko Magnifico's SM3DL 4K texture pack, downloaded from the Textures tab (the launcher's and the game's) ----
-// 2026-12-05, the user: "add a texture pack install link in the launcher/menu". Its zip holds ReShade files and an
-// emulator's user/load/textures/<title ID>/ folder: only the USA game's title folder is unpacked (zlib, each file's
-// CRC checked), beside the download, and becomes mods/textures/SM3DL 4K/ once it is whole. A folder of that name the
-// player put there is never replaced: only one this made (its marker file). Where this can't download (Android, a
-// build without zlib), the button opens the download in the browser instead.
-constexpr const char* PackUrl = "https://download.henrikomagnifico.dev/SM3DL_4K/SM3DL%204K%201.2.0b%20(4K).zip";
-constexpr std::uint64_t PackSize = 183771391;   // (1.2.0b's, for the progress when the server does not say)
-constexpr const char* PackName = "SM3DL 4K";
-constexpr const char* PackTitle = "/textures/0004000000054000/";   // the USA game's, the one 3dnewland plays
-constexpr const char* PackMarker = ".3dnewland-download";
-
-struct PackJob {
-    std::mutex lock;
-    std::thread worker;
-    Child tool;          // curl, while it runs
-    bool cancel = false;
-    int state = 0;       // 0 none, 1 under way, 2 installed, 3 failed
-    std::string note;
-    float progress = -1.f;
-};
-PackJob& PJ() {
-    static PackJob* job = new PackJob;   // (never freed: no static destructor meets a running worker at exit)
-    return *job;
-}
-
-fs::path PackDownloads() { return FromUtf8(NativeMods::UserFolder()) / "nl" / "download"; }
-fs::path PackFolder() { return FromUtf8(NativeMods::TexturePackFolder()) / FromUtf8(PackName); }
-
-void PackStatus(int state, const std::string& note, float progress = -1.f) {
-    std::scoped_lock lock{PJ().lock};
-    PJ().state = state;
-    PJ().note = note;
-    PJ().progress = progress;
-}
-bool PackCanceled() {
-    std::scoped_lock lock{PJ().lock};
-    return PJ().cancel;
-}
-
-// curl, waited for: its output to `out`, or with `file` the file's growth against `total` as the progress
-bool PackTool(const std::vector<std::string>& argv, const fs::path& file, std::uint64_t total, std::string* out = nullptr) {
-    Child c;
-    if (!Spawn(argv, {}, out != nullptr, {}, true, c)) return false;
-    {
-        std::scoped_lock lock{PJ().lock};
-        if (PJ().cancel) Kill(c);
-        PJ().tool = c;
-    }
-    if (out) ReadLines(c, [out](const std::string& line) { *out += line + "\n"; });
-    int code;
-    while ((code = Poll(c, false)) == -1) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (file.empty() || !total) continue;
-        std::error_code e;
-        const std::uint64_t size = fs::exists(file, e) ? fs::file_size(file, e) : 0;
-        PackStatus(1, "Downloading: " + Megabytes(size) + " of " + Megabytes(total),
-                   std::min(1.f, static_cast<float>(size) / static_cast<float>(total)));
-    }
-    {
-        std::scoped_lock lock{PJ().lock};
-        PJ().tool = Child{};
-    }
-    Close(c);
-    return code == 0;
-}
-
-#ifdef NL_HAVE_ZLIB
-// The zip's files under PackTitle, into `to`: "" when all are there and whole, else what went wrong
-std::string UnpackPack(const fs::path& zip, const fs::path& to) {
-    const std::string damaged = "The download is damaged. Try again.";
-    std::ifstream f(zip, std::ios::binary);
-    if (!f) return "The download could not be opened.";
-    f.seekg(0, std::ios::end);
-    const std::uint64_t size = static_cast<std::uint64_t>(f.tellg());
-    const auto u16 = [](const unsigned char* p) { return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8; };
-    const auto u32 = [](const unsigned char* p) {
-        return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8 | std::uint32_t{p[2]} << 16 | std::uint32_t{p[3]} << 24;
-    };
-    // the end of the central directory: in the last 22 bytes, or before a comment of up to 64 KiB
-    const std::uint64_t tail = std::min<std::uint64_t>(size, 22 + 65535);
-    if (tail < 22) return "The download is not a zip file.";
-    std::vector<unsigned char> end(static_cast<std::size_t>(tail));
-    f.seekg(static_cast<std::streamoff>(size - tail));
-    f.read(reinterpret_cast<char*>(end.data()), static_cast<std::streamsize>(tail));
-    if (!f) return "The download could not be read.";
-    std::size_t eocd = end.size();
-    for (std::size_t i = end.size() - 22 + 1; i-- > 0;) {
-        if (u32(&end[i]) == 0x06054b50) { eocd = i; break; }
-    }
-    if (eocd == end.size()) return "The download is not a zip file.";
-    const std::uint32_t count = u16(&end[eocd + 10]), dir_size = u32(&end[eocd + 12]), dir_at = u32(&end[eocd + 16]);
-    if (count == 0xFFFF || dir_at == 0xFFFFFFFF || std::uint64_t{dir_at} + dir_size > size) return damaged;
-    std::vector<unsigned char> dir(dir_size);
-    f.seekg(dir_at);
-    f.read(reinterpret_cast<char*>(dir.data()), dir_size);
-    if (!f) return "The download could not be read.";
-    struct Entry {
-        std::string rel;
-        std::uint32_t method, crc, packed, size, at;
-    };
-    std::vector<Entry> files;
-    std::uint64_t total = 0;
-    for (std::size_t p = 0, i = 0; i < count; ++i) {
-        if (p + 46 > dir.size() || u32(&dir[p]) != 0x02014b50) return damaged;
-        const std::uint32_t method = u16(&dir[p + 10]), crc = u32(&dir[p + 16]), packed = u32(&dir[p + 20]),
-                            unpacked = u32(&dir[p + 24]), name_size = u16(&dir[p + 28]), at = u32(&dir[p + 42]);
-        if (p + 46 + name_size > dir.size()) return damaged;
-        const std::string name(reinterpret_cast<const char*>(&dir[p + 46]), name_size);
-        p += 46 + name_size + u16(&dir[p + 30]) + u16(&dir[p + 32]);
-        const std::size_t title = name.find(PackTitle);
-        if (title == std::string::npos || name.back() == '/') continue;
-        const std::string rel = name.substr(title + std::strlen(PackTitle));
-        bool safe = !rel.empty() && rel.find_first_of("\\:") == std::string::npos;   // never out of the pack's folder
-        for (std::size_t s = 0; safe && s <= rel.size();) {
-            std::size_t e = rel.find('/', s);
-            if (e == std::string::npos) e = rel.size();
-            const std::string part = rel.substr(s, e - s);
-            safe = !part.empty() && part != "." && part != "..";
-            s = e + 1;
-        }
-        if (!safe) {
-            std::fprintf(stderr, "[textures] SM3DL 4K: left out of the pack: %s\n", name.c_str());
-            continue;
-        }
-        if (method != 0 && method != 8) return "The download's zip uses a compression this can't unpack.";
-        files.push_back({rel, method, crc, packed, unpacked, at});
-        total += unpacked;
-    }
-    if (files.empty()) return "The download holds no textures for this game.";
-    std::uint64_t done = 0;
-    std::vector<unsigned char> in(1 << 18), out(1 << 18);
-    for (std::size_t n = 0; n < files.size(); ++n) {
-        const Entry& entry = files[n];
-        if (PackCanceled()) return "Canceled.";
-        unsigned char local[30];
-        f.seekg(entry.at);
-        f.read(reinterpret_cast<char*>(local), sizeof local);
-        if (!f || u32(local) != 0x04034b50) return damaged;
-        const std::uint64_t data = std::uint64_t{entry.at} + 30 + u16(local + 26) + u16(local + 28);
-        if (data + entry.packed > size) return damaged;
-        f.seekg(static_cast<std::streamoff>(data));
-        const fs::path path = to / FromUtf8(entry.rel);
-        std::error_code e;
-        fs::create_directories(path.parent_path(), e);
-        std::ofstream o(path, std::ios::binary | std::ios::trunc);
-        if (!o) return "A file of the pack could not be written: " + entry.rel;
-        z_stream z{};
-        if (entry.method == 8 && inflateInit2(&z, -MAX_WBITS) != Z_OK) return "The download could not be unpacked.";
-        uLong crc = crc32(0L, Z_NULL, 0);
-        std::uint64_t left = entry.packed, written = 0;
-        int result = Z_OK;
-        bool bad = false;
-        while (!bad && (left > 0 || (entry.method == 8 && result != Z_STREAM_END))) {
-            const std::size_t got = static_cast<std::size_t>(std::min<std::uint64_t>(left, in.size()));
-            if (got) {
-                f.read(reinterpret_cast<char*>(in.data()), static_cast<std::streamsize>(got));
-                if (!f) { bad = true; break; }
-                left -= got;
-            }
-            if (entry.method == 0) {   // stored
-                o.write(reinterpret_cast<const char*>(in.data()), static_cast<std::streamsize>(got));
-                crc = crc32(crc, in.data(), static_cast<uInt>(got));
-                written += got;
-                continue;
-            }
-            z.next_in = in.data();
-            z.avail_in = static_cast<uInt>(got);
-            do {
-                z.next_out = out.data();
-                z.avail_out = static_cast<uInt>(out.size());
-                result = inflate(&z, Z_NO_FLUSH);
-                if (result != Z_OK && result != Z_STREAM_END && result != Z_BUF_ERROR) { bad = true; break; }
-                const std::size_t made = out.size() - z.avail_out;
-                o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(made));
-                crc = crc32(crc, out.data(), static_cast<uInt>(made));
-                written += made;
-            } while (z.avail_out == 0 && result != Z_STREAM_END);
-            if (!got && result != Z_STREAM_END) bad = true;   // its data ended before its stream
-        }
-        if (entry.method == 8) inflateEnd(&z);
-        o.close();
-        if (bad || written != entry.size || crc != entry.crc) return damaged;
-        if (!o) return "A file of the pack could not be written: " + entry.rel;
-        done += entry.size;
-        PackStatus(1, "Unpacking: " + std::to_string(n + 1) + " of " + std::to_string(files.size()) + " files",
-                   total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.f);
-    }
-    std::ofstream(to / PackMarker, std::ios::binary) << PackUrl << "\n";
-    return {};
-}
-#endif
-
-void StartPackDownload() {
-    PackJob& job = PJ();
-    {
-        std::scoped_lock lock{job.lock};
-        if (job.state == 1) return;
-        job.state = 1;
-        job.note = "Starting the download";
-        job.progress = 0.f;
-        job.cancel = false;
-    }
-    if (job.worker.joinable()) job.worker.join();
-    job.worker = std::thread([] {
-        const auto started = std::chrono::steady_clock::now();
-        const fs::path dir = PackDownloads(), zip = dir / "sm3dl-4k.zip", unpacked = dir / "sm3dl-4k";
-        std::error_code e;
-        const std::string error = [&]() -> std::string {
-#ifndef NL_HAVE_ZLIB
-            return "This build can't unpack zip files.";
-#else
-            const std::string curl = SystemTool("curl");
-            if (curl.empty()) return "Downloading needs curl, which this system does not have.";
-            if (fs::exists(PackFolder(), e) && !fs::exists(PackFolder() / PackMarker, e)) {
-                return "A folder named \"" + std::string(PackName) + "\" is already in the texture packs folder.";
-            }
-            fs::create_directories(dir, e);
-            fs::remove(zip, e);
-            fs::remove_all(unpacked, e);
-            std::uint64_t total = PackSize;   // the server's size, the last one after any redirect
-            std::string head;
-            if (PackTool({curl, "-sSIL", "--connect-timeout", "15", "--max-time", "30", PackUrl}, {}, 0, &head)) {
-                std::size_t at = 0;
-                while ((at = Lower(head).find("content-length:", at)) != std::string::npos) {
-                    at += 15;
-                    const unsigned long long n = std::strtoull(head.c_str() + at, nullptr, 10);
-                    if (n) total = n;
-                }
-            }
-            std::fprintf(stderr, "[textures] SM3DL 4K: downloading %s from download.henrikomagnifico.dev\n",
-                         Megabytes(total).c_str());
-            if (!PackTool({curl, "-sSfL", "--retry", "2", "--connect-timeout", "30", "-o", Utf8(zip), PackUrl}, zip, total)) {
-                return PackCanceled() ? "Canceled." : "The download failed. Check the internet connection.";
-            }
-            std::fprintf(stderr, "[textures] SM3DL 4K: downloaded %s, unpacking\n",
-                         Megabytes(fs::file_size(zip, e)).c_str());
-            PackStatus(1, "Unpacking", 0.f);
-            if (const std::string why = UnpackPack(zip, unpacked); !why.empty()) return why;
-            fs::remove_all(PackFolder(), e);   // this button's earlier copy (its marker: checked above)
-            fs::rename(unpacked, PackFolder(), e);
-            if (e) return "The pack could not be put in the texture packs folder.";
-            return {};
-#endif
-        }();
-        fs::remove(zip, e);
-        fs::remove_all(unpacked, e);
-        const long seconds = static_cast<long>(
-            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count());
-        if (error == "Canceled.") {
-            std::fprintf(stderr, "[textures] SM3DL 4K: canceled after %ld s\n", seconds);
-            PackStatus(0, "");
-        } else if (!error.empty()) {
-            std::fprintf(stderr, "[textures] SM3DL 4K: not installed (%ld s): %s\n", seconds, error.c_str());
-            PackStatus(3, error);
-        } else {
-            std::fprintf(stderr, "[textures] SM3DL 4K: installed in mods/textures/%s/ (%ld s)\n", PackName, seconds);
-            PackStatus(2, "Installed: it's in the list above.");
-        }
-    });
-}
-
-void CancelPackDownload() {
-    std::scoped_lock lock{PJ().lock};
-    if (PJ().state != 1) return;
-    PJ().cancel = true;
-    Kill(PJ().tool);
-}
-
-// The launcher or the game closing: a download under way stopped, its worker joined
-void StopPackDownload() {
-    CancelPackDownload();
-    if (PJ().worker.joinable()) PJ().worker.join();
-}
-
 // ---- AlonBorodAHub's 60 FPS patch (github.com/AlonBorodAHub/mario-3d-land-60fps), made a game mod from the Mods tab ----
-// 2026-12-06, the user (asked whether to use it, as Okxmir's port does: "sure"). For the USA game, revision 1, the one
-// 3dnewland plays: its code.ips from the commit that added it, checked by SHA-256, and the executable header from the
+// 2026-12-06, the user (asked whether to use it, as Okxmir's port does: "sure"). For the USA game, revision 1, alone
+// (the menu offers it for that release only): its code.ips from the commit that added it, checked by SHA-256, and the executable header from the
 // player's own game file with the larger .bss the patch's added state needs (0x3C: 0x7e684), checked before and after
 // against the hashes its own installer uses (patch/manifest.json). Written as mods/game/60 FPS (AlonBorodAHub)/: the
 // mod list switches it on and off, and the game runs the patch's code on its interpreter. Nothing of it is in the
@@ -2794,6 +2652,7 @@ Fps60Job& FJ() {
     return *job;
 }
 fs::path Fps60Folder() { return FromUtf8(NativeMods::GameModFolder()) / FromUtf8(Fps60Name); }
+fs::path Fps60Downloads() { return FromUtf8(NativeMods::UserFolder()) / "nl" / "download"; }
 void Fps60Status(int state, const std::string& note) {
     std::scoped_lock lock{FJ().lock};
     FJ().state = state;
@@ -2840,7 +2699,7 @@ void StartFps60Install() {
         game = S.game;
     }
     FJ().worker = std::thread([game] {
-        const fs::path dir = PackDownloads(), ips = dir / "60fps-code.ips";
+        const fs::path dir = Fps60Downloads(), ips = dir / "60fps-code.ips";
         std::error_code e;
         const std::string error = [&]() -> std::string {
             if (game.empty()) return "Set up the game first: the patch needs your game file.";
@@ -3281,7 +3140,7 @@ std::string IssueBody(const ReportFields& f, const std::vector<std::string>& lin
     body += "\n### Your setup\n\n" + or_none(f.setup) +
             "\n\n### Screenshots or video\n\n" + or_none(f.media) +
             "\n\n### Before you send it\n\n"
-            "- [x] I'm playing my own decrypted dump of the USA, European or Japanese release (CTR-P-A9AE, A9AP, A9AJ)\n"
+            "- [x] I'm playing my own decrypted dump of Super Mario 3D Land\n"
             "- [x] The log I attached is from the play session where the problem happened, not from a later start of "
             "the game (I checked its date and time)\n\n"
             "<sub>Sent from 3DNewLand's REPORT tab, in " + std::string(S.in_game ? "the game's menu" : "the launcher") +
@@ -3637,7 +3496,7 @@ void Publish() {
         s.code_note = S.code_note;
         s.progress = S.progress;
         s.can_play = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready && !S.building &&
-                     S.update != Snapshot::Update::Working;
+                     S.update != Snapshot::Update::Working && !KeptLost();
         s.folder = Utf8(S.user);
         s.update = S.update;
         s.update_version = S.update_version;
@@ -3673,6 +3532,12 @@ void Publish() {
         s.saves_detail = S.saves_detail;
         s.saves_note = S.saves_note;
         s.saves_folder = Utf8(SaveFolder().make_preferred());
+        s.keep_folder = KeptFolder().empty() ? std::string{} : Utf8(FromUtf8(KeptFolder()).make_preferred());
+        s.keep_lost = KeptLost();
+        s.keep_confirm = !S.keep_to.empty();
+        s.keep_detail = S.keep_detail;
+        s.keep_note = S.keep_note;
+        s.keep_bad = S.keep_bad;
         s.report_logs = S.report_logs;
         s.report = S.report;
         s.report_code = S.report_code;
@@ -3748,7 +3613,6 @@ extern "C" void nl_report_tick(void) {
 // The game closing (main.c): a report under way stopped, its request (curl) ended. Windows returns from main, and a
 // worker left running would end the program there (a joinable std::thread); the others leave with _exit.
 extern "C" void nl_report_stop(void) {
-    StopPackDownload();   // (the 4K texture pack's download, if the game's menu started one)
     StopFps60Install();
     {
         std::scoped_lock lock{S.lock};
@@ -3761,43 +3625,12 @@ extern "C" void nl_report_stop(void) {
 #endif
 }
 
-// The 4K texture pack's download (the Textures tab, overlay_host.cpp): 1 here, 2 in the browser (its page)
-extern "C" int nl_pack_download_option(void) {
-#if defined(__ANDROID__) || !defined(NL_HAVE_ZLIB)
-    return 2;
-#elif defined(_WIN32)
-    static const int option = SystemTool("curl").empty() ? 2 : 1;
-    return option;
-#else
-    return 1;
-#endif
-}
-extern "C" int nl_pack_download_installed(void) {
-    std::error_code e;
-    return fs::exists(PackFolder() / PackMarker, e) ? 1 : 0;
-}
-/// 0 none, 1 under way, 2 installed, 3 failed; its note and progress (0..1, or -1)
-extern "C" int nl_pack_download_state(char* note, int size, float* progress) {
-    std::scoped_lock lock{PJ().lock};
-    if (note && size > 0) std::snprintf(note, static_cast<std::size_t>(size), "%s", PJ().note.c_str());
-    if (progress) *progress = PJ().progress;
-    return PJ().state;
-}
-extern "C" void nl_pack_download(int start) {
-    if (!start) { CancelPackDownload(); return; }
-    if (nl_pack_download_option() == 2) {
-        std::fprintf(stderr, "[textures] SM3DL 4K: its download opened in the browser\n");
-        OpenPage(PackUrl);
-        return;
-    }
-    StartPackDownload();
-}
-/// AlonBorodAHub's 60 FPS patch as a game mod (StartFps60Install): offered where curl is, as the pack's download
+/// AlonBorodAHub's 60 FPS patch as a game mod (StartFps60Install): offered where curl is
 extern "C" int nl_fps60_option(void) {
 #ifdef __ANDROID__
     return 0;
 #else
-    return SystemTool("curl").empty() ? 0 : 1;
+    return g_release != NL_USA || SystemTool("curl").empty() ? 0 : 1;   // (made for the USA game alone)
 #endif
 }
 extern "C" int nl_fps60_installed(void) {
@@ -3861,6 +3694,12 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
     case Kind::LauncherImportConfirm: ConfirmSaves(); break;
     case Kind::LauncherImportCancel: CancelSaves(); break;
     case Kind::LauncherSavesFolder: OpenFolder(SaveFolder()); break;
+#ifndef __ANDROID__
+    case Kind::LauncherKeepSaves: ChooseSaveFolder(); break;
+    case Kind::LauncherKeepConfirm: ConfirmSaveFolder(); break;
+    case Kind::LauncherKeepCancel: KeepStatus({}, false); break;
+    case Kind::LauncherKeepBack: BackToUserFolder(); break;
+#endif
     case Kind::LauncherUpdate: StartUpdate(); break;
 #ifdef __ANDROID__
     case Kind::LauncherGpuDriver: {
@@ -4032,6 +3871,8 @@ void Setup(bool own_log = true) {
     setenv("PYTHONUNBUFFERED", "1", 1); setenv("PYTHONUTF8", "1", 1); setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     unsetenv("PYTHONHOME"); unsetenv("PYTHONPATH");
 #endif
+    if (nl_save_folder_apply(Utf8(S.user).c_str()) < 0)
+        std::fprintf(stderr, "launcher: the folder the saves are kept in isn't there: %s\n", HideHome(KeptFolder()).c_str());
 }
 
 #ifdef __ANDROID__
@@ -4127,6 +3968,18 @@ int Launcher() {
             if (S.quit) break;
             playing = S.playing;
         }
+        {   // the saves folder: there again, or gone, while the launcher is open
+            static auto looked = std::chrono::steady_clock::now();
+            static bool lost = KeptLost();
+            if (!playing && std::chrono::steady_clock::now() - looked > std::chrono::seconds(2)) {
+                looked = std::chrono::steady_clock::now();
+                if (const bool now = KeptLost(); now != lost) {
+                    lost = now;
+                    std::scoped_lock lock{S.lock};
+                    S.dirty = true;
+                }
+            }
+        }
         if (playing) {   // the game runs: wait for it, the window hidden
             stage_set(0, nullptr);   // idle, not "drawing the frame" (the watchdog said so every 5 s of a game)
             SDL_PumpEvents();
@@ -4187,7 +4040,6 @@ int Launcher() {
     }
     if (S.update_checker.joinable()) S.update_checker.join();
     if (S.update_worker.joinable()) S.update_worker.join();
-    StopPackDownload();   // the 4K texture pack's download, if one is under way
     {   // a report under way: stopped (its sign-in waits for the player; an upload ends with its request)
         std::scoped_lock lock{S.lock};
         S.report_cancel = true;
@@ -4239,10 +4091,10 @@ int PlayWithoutLauncher(const char* how) {
     bool ready;
     {
         std::scoped_lock lock{S.lock};
-        ready = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready;
+        ready = !S.game.empty() && S.game_note.empty() && S.code == Code::Ready && !KeptLost();
     }
     if (!ready) {
-        std::fprintf(stderr, "launcher: the game cannot start yet (the game file or the native code): the launcher\n");
+        std::fprintf(stderr, "launcher: the game cannot start yet (the game file, the native code or the saves folder): the launcher\n");
         return Launcher();
     }
     const bool own_updates = !UnderRecompLauncher();   // (RecompLauncher brings each release itself)
@@ -4294,6 +4146,21 @@ bool SkipLauncher() {
 #endif
 
 } // namespace
+
+// (#38) the folder the player keeps the saves in (<user>/nl/save-folder.txt), as $PWR_SAVE_DIR for this process and the game
+// it starts: 1 when there is one, 0 when not (or PWR_SAVE_DIR was given from outside), -1 when it isn't there now
+extern "C" int nl_save_folder_apply(const char* user) {
+    const char* given = std::getenv("PWR_SAVE_DIR");
+    const char* ours = std::getenv("PWR_SAVE_CHOSEN");
+    if (given && *given && !(ours && *ours)) return 0;
+    const std::string to = Trim(ReadText(FromUtf8(user) / "nl" / "save-folder.txt"));
+    SetVariable("PWR_SAVE_DIR", to);
+    SetVariable("PWR_SAVE_CHOSEN", to.empty() ? "" : "1");
+    SetVariable("PWR_SAVE_ONLINE", to.empty() ? "" : "user/native-save-online");
+    if (to.empty()) return 0;
+    std::error_code e;
+    return fs::is_directory(FromUtf8(to) / "savedata", e) ? 1 : -1;
+}
 
 // main.c, when the program is started on its own: the launcher until it is closed (may_skip 0: --launcher, always),
 // or with Skip the launcher on, the game at once as the direct start plays it. 0 when closed normally.
@@ -4356,7 +4223,7 @@ extern "C" int nl_launcher_prepare(const char* game, const char* done) {
     };
     const std::string path = Trim(game && *game ? std::string(game) : ReadText(S.user / "nl" / "game-path.txt"));
     if (path.empty()) {
-        say("wrong-input game Choose your decrypted dump of Super Mario 3D Land (USA, revision 1).");
+        say("wrong-input game Choose your decrypted dump of Super Mario 3D Land.");
         return 1;
     }
     Status("Checking your game file");

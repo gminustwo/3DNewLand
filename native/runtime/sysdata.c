@@ -19,8 +19,8 @@ static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
-/* A system file by its name: the player's own in user/sysdata/, else the copy shipped in sysdata/ beside the program
-   (externals/open_source_archives). Its path in out and 1, 0 when neither is there. */
+/* A system file by its name: the player's own in user/sysdata/, else the copy shipped in sysdata/ beside the program (the
+   macOS app: in its Resources/) (externals/open_source_archives). Its path in out and 1, 0 when neither is there. */
 int sysdata_path(const char *name, char *out, size_t n) {
     snprintf(out, n, "user/sysdata/%s", name);
     FILE *f = fopen(out, "rb");

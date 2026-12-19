@@ -15,8 +15,8 @@ extern "C" {
 int nl_settings_load(const char *path);
 /* Game frame rate the settings ask for (30, 60, 90, 120 or 144). */
 int nl_settings_frame_rate(void);
-/* The game's language (a 3DS system language: 1 English, 2 French, 5 Spanish, 3 German, 4 Italian, 8 Dutch) and the
-   console region it needs (1 USA, 2 Europe: the game shows German, Italian and Dutch only there) */
+/* The game's language (a 3DS system language, one the running release has: overlay.h LanguagesOf) and the console's
+   region, the release's own (cfg's codes: 0 Japan, 1 USA, 2 Europe, 5 Korea, 6 Taiwan) */
 int nl_settings_language(void);
 int nl_settings_region(void);
 int nl_settings_wide_culling(void);          /* the game draws all of a wider view (the menu's "Draw only the 3DS's view" off) */
@@ -55,6 +55,19 @@ const char *nl_settings_file(void);    /* settings.ini */
 void nl_discord_start(int launcher);         /* the connection to the Discord app: the launcher's ("In the launcher") or the game's */
 void nl_discord_hold(int held);              /* the launcher while the game runs: its presence cleared, its connection closed */
 int  nl_credits_showing(void);               /* patches.cpp: the credits are on (their update ran in the last half second) */
+/* Two players (nl/coop.cpp) */
+void nl_coop_install(void);
+void nl_coop_want(int on);                   /* a second player in the courses entered from now on */
+int nl_coop_wanted(void);
+void nl_coop_session(int on);                /* an online session is on: two players, whatever the setting */
+uint32_t nl_coop_rules(void);                /* what of the host's settings changes how the game plays (the cheats) */
+void nl_coop_rules_hold(uint32_t rules);     /* both copies play by them (every frame of a session) */
+int nl_coop_playing(void);                   /* a course with two players is on */
+int nl_coop_holding(void);                   /* an online session is on: the host's rules (nl_coop_rules_hold), not the player's */
+int nl_coop_bubble(int p, const char **name); /* player p (0, 1) in a bubble: 1, 2 jumping brings him back now; 0 not */
+void nl_coop_scene(int kind);                /* the game reads a stage (NL_SCENE_*): a world map's or the title's ends the course */
+float nl_coop_widen(void);                   /* the camera's view, 1 the game's: wider as the players part */
+int nl_coop_second_input(uint32_t *buttons, int *x, int *y);   /* input.c: the second player's, as HID has the first's (0: as before) */
 void nl_discord_tick(void);                  /* main.c, every 2 s on the main thread: the course or world map, the Star Medals (and the log's "[state] place:") */
 void nl_discord_stop(void);                  /* the end: the presence cleared */
 /* Bug reports from the game's menu (launcher.cpp, the REPORT tab): its user folder at the start, each frame's news
@@ -222,13 +235,7 @@ struct CPU;
 int nl_game_hook(struct CPU *c);
 
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */
-/* Henriko Magnifico's SM3DL 4K pack, from the Textures tab (launcher.cpp): downloaded here (1) or its page opened (2);
-   installed by it; its download's state (0 none, 1 under way, 2 installed, 3 failed) with a note and progress (0..1,
-   -1); started (1) or canceled (0) */
-int  nl_pack_download_option(void);
-int  nl_pack_download_installed(void);
-int  nl_pack_download_state(char *note, int size, float *progress);
-void nl_pack_download(int start);
+int  nl_save_folder_apply(const char *user);   /* (#38) the folder the saves are kept in, when chosen (launcher.cpp): 1, 0 none, -1 it isn't there */
 int  nl_fps60_option(void);                    /* AlonBorodAHub's 60 FPS patch made a game mod (launcher.cpp): offered */
 int  nl_fps60_installed(void);                 /* its mod folder is there */
 int  nl_fps60_state(char *note, int size);     /* 0 none, 1 under way, 2 installed, 3 failed */

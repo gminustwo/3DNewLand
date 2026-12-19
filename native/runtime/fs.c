@@ -46,7 +46,55 @@ typedef struct { FILE *f; int romfs, write; char path[1600]; int ropen; int save
     open; save: a SaveData file (its changes marked for save sync) */
 typedef struct { DIR *d; char path[1200]; } FsDir;
 
-static const char *save_root(void) { const char *s = getenv("PWR_SAVE_DIR"); return s ? s : "save"; }
+/* Online co-op's guest (nl/coop_net.c): the host's game saves into a folder beside the player's own saves */
+static char online_root[1100];
+int g_fs_foreign;
+static const char *own_root(void) { const char *s = getenv("PWR_SAVE_DIR"); return s ? s : "save"; }
+static const char *save_root(void) { return online_root[0] ? online_root : own_root(); }
+
+/* A host path as a save state has it: "@save/..." under the saves' folder, "@system/<file>" one of the port's own
+   system files, so a state names no folder of the computer it was made on and loads on another. */
+extern int sysdata_path(const char *name, char *out, size_t n);
+static void path_out(const char *path, char *out, size_t n) {
+    const char *root = save_root(); const size_t len = strlen(root);
+    memset(out, 0, n);
+    if (!strncmp(path, root, len) && path[len] == '/') { snprintf(out, n, "@save%s", path + len); return; }
+    const char *base = strrchr(path, '/'), *back = strrchr(path, '\\');
+    if (back && (!base || back > base)) base = back;
+    if (base && strlen(base) > 11 && !strcmp(base + strlen(base) - 10, ".app.romfs")) { snprintf(out, n, "@system/%s", base + 1); return; }
+    snprintf(out, n, "%s", path);
+}
+static void path_in(char *path, size_t n) {
+    char p[1700];
+    path[n - 1] = 0;
+    if (!path[0]) return;
+    const int dots = strstr(path, "..") != NULL || strchr(path, ':') != NULL;
+    if (!strncmp(path, "@save/", 6) && !dots) { snprintf(p, sizeof p, "%s%s", save_root(), path + 5); snprintf(path, n, "%s", p); return; }
+    if (!strncmp(path, "@system/", 8) && !strchr(path + 8, '/') && !strchr(path + 8, '\\') && sysdata_path(path + 8, p, sizeof p)) { snprintf(path, n, "%s", p); return; }
+    if (g_fs_foreign) { fprintf(stderr, "svc: fs: a path in the other computer's game left out\n"); path[0] = 0; }
+}
+
+/* (#31) Save data with files in it but no .format (`format`: its path) was brought in without one: a 3DS emulator keeps
+   it beside the save's folder (00000001.metadata), a Checkpoint or JKSM backup has none, and a GameData.bin can be
+   copied in by hand. GetFormatInfo would call it never formatted, and the game would format it, starting a new save in
+   place of the one brought in. It gets the format the game gives its save data instead (Super Mario 3D Land's
+   FormatSaveData: 512 blocks, no folders, 1 file, duplicate data; written as FormatSaveData writes it below). */
+static void save_format_missing(const char *format) {
+    char dir[1100]; snprintf(dir, sizeof dir, "%s/savedata", save_root());
+    DIR *d = opendir(dir); struct dirent *e; int files = 0;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char q[1400]; struct stat st; snprintf(q, sizeof q, "%s/%s", dir, e->d_name);
+        if (!stat(q, &st) && S_ISREG(st.st_mode)) files++;
+    }
+    if (d) closedir(d);
+    if (!files) return;   /* (none: a first start, which the game formats itself) */
+    static const uint32_t info[4] = { 512 * 0x200u, 0, 1, 1 };
+    recomp_saves_write_begin();
+    FILE *f = fopen(format, "wb"); if (f) { fwrite(info, sizeof info, 1, f); fclose(f); }
+    recomp_saves_write_end();
+    fprintf(stderr, "svc: fs: the save data had no format (brought in without it): given the game's own, so it is kept\n");
+}
 
 static void mkdirs(const char *p) {
     char tmp[1200]; snprintf(tmp, sizeof tmp, "%s", p);
@@ -125,7 +173,7 @@ static uint32_t open_file(Archive *a, uint32_t ptype, uint32_t psize, uint32_t p
         snprintf(p, sizeof p, "%s%s", a->root, rel);
         int create = flags & 4, write = flags & 2;
         size_t pl = strlen(p);
-        ff->save = a->id == 4;
+        ff->save = a->id == 4 && !online_root[0];   /* (an online host's saves are not the player's: no save sync) */
         ff->f = fopen(p, write ? "r+b" : "rb");
         if (!ff->f && create) {   /* (a save file made: marked for save sync, as each change below) */
             if (ff->save) recomp_saves_write_begin();
@@ -153,6 +201,7 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
     switch (id) {
     case 0x801: cmd[0] = HDR(0x801, 1, 0); cmd[1] = RES_OK; return;                                /* Initialize */
     case 0x839: cmd[0] = HDR(0x839, 1, 0); cmd[1] = RES_OK; return;                                /* InitializeWithSdkVersion */
+    case 0x861: cmd[0] = HDR(0x861, 1, 0); cmd[1] = RES_OK; return;                                /* InitializeWithSDKVersion (the Korean and Taiwanese games' newer SDK) */
     case 0x802: {                                                                                  /* OpenFile */
         Archive *a = arch(cmd[2]); uint32_t h = 0, r = a ? open_file(a, cmd[4], cmd[5], cmd[9], cmd[6], &h) : RES_ARCH_NOT_FOUND;
         cmd[0] = HDR(0x802, 1, 2); cmd[1] = r; cmd[2] = 0x10; cmd[3] = h; return;
@@ -165,7 +214,7 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
     }
     case 0x804: {                                                                                  /* DeleteFile */
         Archive *a = arch(cmd[2]); char p[1600]; if (a) host_path(a, cmd[4], cmd[5], cmd[7], p, sizeof p);
-        const int save = a && a->id == 4;
+        const int save = a && a->id == 4 && !online_root[0];
         if (save) recomp_saves_write_begin();
         const int ok = a && !remove(p);
         if (save) recomp_saves_write_end();
@@ -183,9 +232,9 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
             FILE *f = fopen(p, "rb");
             if (f) { fclose(f); r = RES_EXISTS; }
             else {
-                if (a->id == 4) recomp_saves_write_begin();
+                if (a->id == 4 && !online_root[0]) recomp_saves_write_begin();
                 if ((f = fopen(p, "wb"))) { uint64_t sz = cmd[7] | ((uint64_t)cmd[8] << 32); if (sz) { fseek(f, (long)sz - 1, SEEK_SET); fputc(0, f); } fclose(f); r = RES_OK; }
-                if (a->id == 4) recomp_saves_write_end();
+                if (a->id == 4 && !online_root[0]) recomp_saves_write_end();
             }
             k_trace("fs: CreateFile %s -> %x", p, r);
         }
@@ -217,6 +266,8 @@ void fs_user_handle(KThread *t, uint32_t *cmd, KObject *s) {
                        FormatSaveData left them (savedata/.format), else "not formatted" and the game formats it */
         char p[1100]; uint32_t info[4] = {0}; FILE *f;
         snprintf(p, sizeof p, "%s/savedata/.format", save_root());
+        if (cmd[1] == 4 && !(f = fopen(p, "rb"))) save_format_missing(p);
+        else if (cmd[1] == 4) fclose(f);
         if (cmd[1] != 4 || !(f = fopen(p, "rb"))) { cmd[0] = HDR(0x845, 1, 0); cmd[1] = RES_NOT_FORMATTED; return; }
         const size_t got = fread(info, sizeof info, 1, f); fclose(f);
         cmd[0] = HDR(0x845, 5, 0); cmd[1] = got ? RES_OK : RES_NOT_FORMATTED;
@@ -325,6 +376,18 @@ static void file_handle(KThread *t, uint32_t *cmd, KObject *s) {
     }
     case 0x808: if (ff->f) fclose(ff->f); ff->f = NULL; ff->ropen = 0; cmd[0] = HDR(0x808, 1, 0); cmd[1] = RES_OK; return;   /* Close */
     case 0x809: if (ff->f) fflush(ff->f); cmd[0] = HDR(0x809, 1, 0); cmd[1] = RES_OK; return;                  /* Flush */
+    case 0x80A: cmd[0] = HDR(0x80A, 1, 0); cmd[1] = RES_OK; return;                                            /* SetPriority */
+    case 0x80C: {   /* OpenLinkFile -> another session of the same file (the Korean and Taiwanese games' newer SDK opens the
+                       RomFS so for its streams: answered without one, the game reported a fatal error on the first map) */
+        FsFile *copy = malloc(sizeof *copy); uint32_t h = 0;
+        if (copy) {
+            *copy = *ff;
+            if (ff->f) copy->f = fopen(ff->path, ff->write ? "r+b" : "rb");
+            if (ff->f && !copy->f) free(copy);
+            else { KObject *o = k_alloc(KO_SESSION); o->svc = &file_service; o->svc_state = copy; h = k_new_handle(o); }
+        }
+        cmd[0] = HDR(0x80C, 1, 2); cmd[1] = h ? RES_OK : RES_NOT_FOUND; cmd[2] = 0x10; cmd[3] = h; return;
+    }
     default:
         fprintf(stderr, "svc: unhandled fs file command %08x (replying success)\n", cmd[0]);
         cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK;
@@ -355,17 +418,86 @@ static void dir_handle(KThread *t, uint32_t *cmd, KObject *s) {
 const Service *fs_service_find(const char *name) {
     return !strcmp(name, file_service.name) ? &file_service : !strcmp(name, dir_service.name) ? &dir_service : NULL;
 }
-void fs_state_save(SBuf *b) { sb_put(b, archives, sizeof archives); }
-void fs_state_load(SRd *r) { sr_get(r, archives, sizeof archives); }
+void fs_state_save(SBuf *b) {
+    for (int i = 0; i < MAX_ARCH; i++) { Archive a; a.id = archives[i].id; path_out(archives[i].root, a.root, sizeof a.root); sb_put(b, &a, sizeof a); }
+}
+void fs_state_load(SRd *r) {
+    sr_get(r, archives, sizeof archives);
+    for (int i = 0; i < MAX_ARCH; i++) path_in(archives[i].root, sizeof archives[i].root);
+}
+
+/* the saves as bytes: each file's name under the folder (its length first), its size and itself */
+static void pack_folder(SBuf *b, const char *rel, int deep) {
+    char dir[1300]; snprintf(dir, sizeof dir, "%s/%s", save_root(), rel);
+    DIR *d = opendir(dir); struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char sub[700], p[2000]; struct stat st;
+        if ((size_t)snprintf(sub, sizeof sub, "%s/%s", rel, e->d_name) >= sizeof sub) continue;
+        snprintf(p, sizeof p, "%s/%s", save_root(), sub);
+        if (stat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (deep < 6) pack_folder(b, sub, deep + 1); continue; }
+        if (!S_ISREG(st.st_mode) || st.st_size > (16 << 20) || b->n > (64u << 20)) continue;
+        FILE *f = fopen(p, "rb"); uint8_t *data = malloc(st.st_size ? (size_t)st.st_size : 1);
+        if (f && data) {
+            const uint32_t size = (uint32_t)fread(data, 1, (size_t)st.st_size, f);
+            sb_u32(b, (uint32_t)strlen(sub)); sb_put(b, sub, strlen(sub)); sb_u32(b, size); sb_put(b, data, size);
+        }
+        if (f) fclose(f);
+        free(data);
+    }
+    if (d) closedir(d);
+}
+void fs_saves_pack(SBuf *b) { pack_folder(b, "savedata", 0); pack_folder(b, "extdata", 0); }
+static void clear_folder(const char *dir, int deep) {   /* (the online folder's files alone) */
+    DIR *d = opendir(dir); struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[2000]; struct stat st; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (stat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (deep < 8) { clear_folder(p, deep + 1); rmdir(p); } } else remove(p);
+    }
+    if (d) closedir(d);
+}
+void fs_online_saves(int on) {
+    const char *at = getenv("PWR_SAVE_ONLINE");   /* (the saves in a folder the player chose, one a cloud service syncs: the host's not there) */
+    if (!on) online_root[0] = 0;
+    else if (at && *at) snprintf(online_root, sizeof online_root, "%s", at);
+    else snprintf(online_root, sizeof online_root, "%s-online", own_root());
+}
+int fs_saves_unpack(const uint8_t *d, size_t n) {
+    if (!online_root[0]) return -1;
+    clear_folder(online_root, 0);
+    SRd r = { d, n, 0, 0 };
+    while (r.off < n) {
+        char name[512]; const uint32_t len = sr_u32(&r);
+        if (r.bad || !len || len >= sizeof name || r.off + len > n) return -1;
+        sr_get(&r, name, len); name[len] = 0;
+        const uint32_t size = sr_u32(&r);
+        if (r.bad || size > n - r.off) return -1;
+        for (const char *q = name; *q; q++) if (!(*q >= 'a' && *q <= 'z') && !(*q >= 'A' && *q <= 'Z') && !(*q >= '0' && *q <= '9') && !strchr("._-/ ", *q)) return -1;
+        if ((strncmp(name, "savedata/", 9) && strncmp(name, "extdata/", 8)) || strstr(name, "..")) return -1;
+        char p[1700]; snprintf(p, sizeof p, "%s/%s", online_root, name);
+        char *slash = strrchr(p, '/'); *slash = 0; mkdirs(p); *slash = '/';
+        FILE *f = fopen(p, "wb");
+        const int ok = f && fwrite(d + r.off, 1, size, f) == size;
+        if (f) fclose(f);
+        if (!ok) return -1;
+        r.off += size;
+    }
+    return 0;
+}
 int fs_session_save(KObject *o, SBuf *b) {
     if (o->svc == &file_service) {
         FsFile *ff = o->svc_state; uint32_t kind = 1, open = ff->romfs ? ff->ropen != 0 : ff->f != NULL;
-        sb_u32(b, kind); sb_u32(b, (uint32_t)ff->romfs); sb_u32(b, (uint32_t)ff->write); sb_u32(b, open); sb_put(b, ff->path, sizeof ff->path);
+        sb_u32(b, kind); sb_u32(b, (uint32_t)ff->romfs); sb_u32(b, (uint32_t)ff->write); sb_u32(b, open);
+        { char p[sizeof ff->path]; path_out(ff->path, p, sizeof p); sb_put(b, p, sizeof p); }
         return 1;
     }
     if (o->svc == &dir_service) {
         FsDir *fd = o->svc_state; uint32_t kind = 2, open = fd->d != NULL;
-        sb_u32(b, kind); sb_u32(b, 0); sb_u32(b, 0); sb_u32(b, open); sb_put(b, fd->path, sizeof fd->path);
+        sb_u32(b, kind); sb_u32(b, 0); sb_u32(b, 0); sb_u32(b, open);
+        { char p[sizeof fd->path]; path_out(fd->path, p, sizeof p); sb_put(b, p, sizeof p); }
         return 1;
     }
     return 0;
@@ -374,14 +506,14 @@ void fs_session_load(KObject *o, const char *name, SRd *r) {
     (void)name;
     uint32_t kind = sr_u32(r), romfs = sr_u32(r), write = sr_u32(r), open = sr_u32(r);
     if (kind == 1) {
-        FsFile *ff = calloc(1, sizeof *ff); sr_get(r, ff->path, sizeof ff->path); ff->path[sizeof ff->path - 1] = 0;
+        FsFile *ff = calloc(1, sizeof *ff); sr_get(r, ff->path, sizeof ff->path); path_in(ff->path, sizeof ff->path);
         ff->romfs = (int)romfs; ff->write = (int)write;
         if (romfs) ff->ropen = (int)open;   /* it reads through g_dump */
-        else if (open) ff->f = fopen(ff->path, write ? "r+b" : "rb");
+        else if (open && ff->path[0]) ff->f = fopen(ff->path, write ? "r+b" : "rb");
         if (open && (romfs ? !g_dump : !ff->f)) fprintf(stderr, "state: %s could not be opened again\n", romfs ? "the RomFS" : ff->path);
         o->svc = &file_service; o->svc_state = ff;
     } else if (kind == 2) {
-        FsDir *fd = calloc(1, sizeof *fd); sr_get(r, fd->path, sizeof fd->path); fd->path[sizeof fd->path - 1] = 0;
+        FsDir *fd = calloc(1, sizeof *fd); sr_get(r, fd->path, sizeof fd->path); path_in(fd->path, sizeof fd->path);
         if (open) fd->d = opendir(fd->path);
         o->svc = &dir_service; o->svc_state = fd;
     }

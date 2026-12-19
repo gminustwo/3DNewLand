@@ -11,6 +11,7 @@
 #include "frame_interp.h"
 #include "pica_int.h"
 #include "runtime.h"
+#include "step.h"
 #include "release.h"
 #include "state.h"
 #include "nl/nl.h"
@@ -430,6 +431,14 @@ void gsp_vblank(void) {
     pthread_mutex_unlock(&G);
 }
 
+void gsp_step_vblank(void) {   /* step mode (step.h): the VBlank, no GX command under way (each is done as it is asked for) */
+    g_lock();
+    gxs_vb++; g_gsp_vblanks++;
+    if (!gx_busy) pica_vk_sync_ready();
+    deliver_vblank();
+    pthread_mutex_unlock(&G);
+}
+
 int gsp_screens(ScreenSource *top, ScreenSource *bottom) {
     g_lock();
     if (screen_from_regs) { screen_from_lcd_regs(0); screen_from_lcd_regs(1); }
@@ -618,6 +627,7 @@ void gsp_gx_enqueue_hook(CPU *c) {   /* r0 -> pointer to the queue header, r1 = 
     if (snaps[t][slot].data) { free(snaps[t][slot].data); snap_n--; }   /* an enqueue that failed, or a command never taken */
     snaps[t][slot].va = va; snaps[t][slot].size = size; snaps[t][slot].data = d; snap_n++;
     pthread_mutex_unlock(&G);
+    if (k_step()) return;   /* (run as the queue is triggered) */
     /* PWR_GX_ENQ_LAG=<n>: hold the game here while more than n commands are queued or running, so it cannot rewrite the vertex
        and texture memory of the lists in flight (Pilotwings' face library builds many small lists back to back); at most
        ~100 ms. Off by default for Samus Returns (-1), whose lists only need the copy. */
@@ -639,9 +649,11 @@ void gsp_gx_enqueue_hook(CPU *c) {   /* r0 -> pointer to the queue header, r1 = 
    hook; anything else there (another version) is left alone */
 void gsp_hook_enqueue(void) {
     const uint32_t pc = nl_addr(0x289464u);
-    if (!pc || rd32(pc) != 0xE92D41F0u || rd32(pc + 4) != 0xE5902000u || rd32(pc + 8) != 0xE3520000u ||
-        rd32(pc + 0x18) != 0xE5D23001u || rd32(pc + 0x1C) != 0xE353000Fu) {
-        fprintf(stderr, "gsp: the GX enqueue is not where Super Mario 3D Land (USA) has it: command lists run from guest memory\n");
+    /* (the Korean and Taiwanese games': compiled another way, push {r4-sl, lr} and the count a word sooner) */
+    const uint32_t count = pc + (rd32(pc) == 0xE92D47F0u ? 0x14u : 0x18u);
+    if (!pc || (rd32(pc) != 0xE92D41F0u && rd32(pc) != 0xE92D47F0u) || rd32(pc + 4) != 0xE5902000u || rd32(pc + 8) != 0xE3520000u ||
+        rd32(count) != 0xE5D23001u || rd32(count + 4) != 0xE353000Fu) {
+        fprintf(stderr, "gsp: the GX enqueue is not where Super Mario 3D Land has it: command lists run from guest memory\n");
         return;
     }
     rt_set_call_hook(pc, gsp_gx_enqueue_hook);
@@ -1017,6 +1029,25 @@ static void gx_inline(void) {
     if (own0) { g_gsp_frame_gx_ns += gxl_end - own0; g_k_frame_at = was; }
 }
 
+/* step mode (step.h): the commands queued are run and done here, whatever their size, their interrupts given once all are */
+static void gx_step(void) {   /* under G */
+    irq_hold++;
+    if (video_gl()) {   /* (its renderer's context is the worker's) */
+        gx_pending = 1; pthread_cond_signal(&gx_wake);
+        for (;;) {
+            int lag = gx_busy || gx_pending;
+            for (int q = 0; shmem && shmem->addr && q < nthreads; q++) lag += rd8(sh() + 0x801u + 0x200u * (uint32_t)q);
+            if (!lag) break;
+            pthread_cond_wait(&gx_idle, &G); g_holder = k_who();
+        }
+    } else {
+        while (gx_busy) { pthread_cond_wait(&gx_idle, &G); g_holder = k_who(); }   /* (frame interpolation's picture) */
+        gx_inline();
+    }
+    gxl_trig = 0;
+    if (--irq_hold == 0) { for (int i = 0; i < nheld; i++) push_irq_now(held[i]); nheld = 0; }
+}
+
 void gsp_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
     uint32_t id = cmd[0] >> 16;
@@ -1074,6 +1105,7 @@ void gsp_handle(KThread *t, uint32_t *cmd, KObject *s) {
         }
         GXT("trigger by k%d\n", k_current_index());
         { uint64_t n = gxs_now(); if (gxl_end) { gxl_et += n - gxl_end; gxl_etn++; gxl_end = 0; } if (!gx_busy) gxl_trig = n; }
+        if (k_step()) { gx_step(); cmd[0] = HDR(0xC, 1, 0); cmd[1] = RES_OK; break; }
         {   /* PWR_GX_SYNC_MAX=<bytes>: the 3DS GPU finishes a small command list before the CPU gets far, and the game then reuses
                the vertex and texture memory (the face library builds a Mii face from many tiny lists in one work buffer). Our GPU
                thread runs behind, so wait here until it has finished when every queued list is that small. Big scene lists keep

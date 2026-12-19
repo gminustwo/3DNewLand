@@ -74,6 +74,7 @@ void PlayerSettings::Load(const std::string& path) {
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
     flag("touch_controls", touch_controls);
+    flag("touch_white", touch_white);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     rumble_strength = std::clamp(rumble_strength, RumbleStrengthMin, RumbleStrengthMax);
@@ -92,9 +93,11 @@ void PlayerSettings::Load(const std::string& path) {
     damage_dealt = Cheats::DamageChoice(Cheats::DamageDealtChoices,
                                         static_cast<int>(file.Number("General", "damage_dealt", damage_dealt)));
     language = static_cast<int>(file.Number("General", "language", language));
-    if (std::none_of(Languages.begin(), Languages.end(), [&](const Language& l) { return l.value == language; })) {
-        language = 1;   // English
-    }
+    if (language < -1 || language > 11) language = -1;   // (the release's own: LanguageFor)
+    flag("two_players", two_players);
+    flag("online_direct", online_direct);
+    online_name = file.String("General", "online_name", online_name);
+    flag("online_public", online_public);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
@@ -153,6 +156,7 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("stereo_swap", stereo_swap);
     flag("fog", fog);
     flag("touch_controls", touch_controls);
+    flag("touch_white", touch_white);
     flag("rumble", rumble);
     number("rumble_strength", rumble_strength);
     flag("unlock_galleries", unlock_galleries);
@@ -168,6 +172,10 @@ void PlayerSettings::Save(const std::string& path) const {
     number("damage_taken", damage_taken);
     number("damage_dealt", damage_dealt);
     number("language", language);
+    flag("two_players", two_players);
+    flag("online_direct", online_direct);
+    file.SetString("General", "online_name", online_name);
+    flag("online_public", online_public);
     flag("discord_presence", discord_presence);
     flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
@@ -233,18 +241,17 @@ extern "C" int nl_original_3ds_start(void) {
 }
 
 extern "C" int nl_settings_language(void) {
-    if (g_release == NL_JAPAN) return 0;   // the Japanese game: Japanese, its one language (the setting is the others')
-    return NL::GetOverlay().GetPlayerSettings().language;
+    return NL::LanguageFor(g_release, NL::GetOverlay().GetPlayerSettings().language);
 }
 
 extern "C" int nl_settings_region(void) {
-    if (g_release == NL_EUROPE) return 2;   // the European and Japanese games: their own region (cfg's codes)
-    if (g_release == NL_JAPAN) return 0;
-    const int language = nl_settings_language();
-    for (const auto& l : NL::Languages) {
-        if (l.value == language) return l.european ? 2 : 1;   // Europe, else the game's own (USA)
+    switch (g_release) {   // each game's own region (cfg's codes)
+    case NL_JAPAN: return 0;
+    case NL_EUROPE: return 2;
+    case NL_KOREA: return 5;
+    case NL_TAIWAN: return 6;
+    default: return 1;
     }
-    return 1;
 }
 
 extern "C" int nl_settings_save(void) {

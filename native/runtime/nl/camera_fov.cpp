@@ -26,6 +26,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <thread>
+#include "same_math.h"
 #include "nl.h"
 #include "common/common_types.h"
 #include "nl/presentation.h"
@@ -208,8 +209,8 @@ void HookLog(CPU* c) {
 // the way. Just after those three reads (the dispatcher looks up returns too), the widened value becomes the game's own.
 // The rest keep the widened one: the game culls with it (given the game's own, it hid the Goombas and blocks at the view's sides again),
 // and the effects' camera is made from it (0x27B22C), as the world's.
-constexpr u32 PerspectiveSet = 0x265BC0, CameraUpdateReturn = 0x27463C, FovRead = 0x2684B0;
-constexpr std::array<u32, 3> FovCopies{{0x158CB8, 0x324338, 0x2CDD84}};   // (the return addresses of those reads)
+GameAddrOnce PerspectiveSet{0x265BC0}, CameraUpdateReturn{0x27463C}, FovRead{0x2684B0};
+constexpr std::array<GameAddr, 3> FovCopies{{{0x158CB8}, {0x324338}, {0x2CDD84}}};   // (the return addresses of those reads)
 constexpr float Deg = 180.f / 3.14159265f;
 struct FovPair { std::atomic<float> wide{0.f}, own{0.f}; };   // in degrees, as the read returns them
 FovPair fov_pairs[4];   // (the latest widenings: a camera switch blends between two cameras)
@@ -236,11 +237,13 @@ void NoteWidened(float own_rad, float wide_rad) {
     p.own.store(own, std::memory_order_relaxed);
     p.wide.store(wide, std::memory_order_release);
 }
-constexpr u32 MapObjViewSet = 0x24DDF8, MapObjViewCall = 0x1C5994;   // (the map objects' view: its set-up, the call)
+GameAddrOnce MapObjViewSet{0x24DDF8}, MapObjViewCall{0x1C5994};   // (the map objects' view: its set-up, the call)
 constexpr float MapObjFar = 3000.f;
+// 3DS mode keeps the game's own camera, except with two players, whose view is 16:9 for both (screen.cpp): online the
+// two games are made the same whatever each player's display
+bool Original() { return P::original.load(std::memory_order_relaxed) && !P::coop.load(std::memory_order_relaxed); }
 void MapObjViewHook(CPU* c) {
-    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed) ||
-        P::original.load(std::memory_order_relaxed)) return;
+    if (c->r[14] != MapObjViewCall + 4 || !P::wide_culling.load(std::memory_order_relaxed) || Original()) return;
     float far; std::memcpy(&far, &c->s[3], 4);
     if (far < MapObjFar) std::memcpy(&c->s[3], &MapObjFar, 4);
 }
@@ -252,7 +255,7 @@ void MapObjViewHook(CPU* c) {
 // view, and what lies beside the 3DS's comes into sight as it comes within it (the renderer: the aspect's gain across
 // only, pica_vk.c); a taller view keeps the 3DS's framing.
 void PerspectiveHook(CPU* c) {
-    if (c->r[14] != CameraUpdateReturn || P::original.load(std::memory_order_relaxed)) return;   // (3DS mode: the game's own)
+    if (c->r[14] != CameraUpdateReturn || Original()) return;   // (3DS mode: the game's own)
     float a; std::memcpy(&a, &c->s[3], 4);
     if (!(std::fabs(a - P::NativeAspect) < 1e-3f)) return;
     const bool widen = P::wide_culling.load(std::memory_order_relaxed);
@@ -263,38 +266,45 @@ void PerspectiveHook(CPU* c) {
     // (#13) the player's Camera zoom (Samus Returns' setting, 0.70 to 1.50: below 1 wider): the game's field of view
     // (its tangent) times f = 1 / zoom, up and across alike, on top of what a wider or taller view adds; noted like the
     // widening, so the game's own readers of it get the game's back (FovCopyHook)
-    const float f = 1.f / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
+    const float f = nl_coop_widen() / std::clamp(P::zoom.load(std::memory_order_relaxed), .7f, 1.5f);   // (overlay.h CameraZoomMin, Max)
     const bool own = std::fabs(f - 1.f) < 1e-3f;
     if (want > a + 1e-3f && want < 8.f) {   // wider
         if (!widen) {
             std::memcpy(&c->s[3], &want, 4);
             if (own) return;
-            const float wider = 2.f * std::atan(std::tan(fov * .5f) * f);
+            const float wider = SameMath::Widened(fov, f);
             if (!(wider < 3.f)) return;
             NoteWidened(fov, wider);
             std::memcpy(&c->s[2], &wider, 4);
             return;
         }
-        const float g = want / a, wide = 2.f * std::atan(std::tan(fov * .5f) * g * f);
+        const float g = want / a, wide = SameMath::Widened(fov, g * f);
         if (!(wide < 3.f)) return;
         NoteWidened(fov, wide);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &wide, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
     } else if (want < a - 1e-3f && want > 1.f && widen) {   // taller
-        const float v = P::ViewFloor() / want, tall = 2.f * std::atan(std::tan(fov * .5f) * v * f);
+        const float v = P::ViewFloor() / want, tall = SameMath::Widened(fov, v * f);
         if (!(v > 1.f && tall < 3.f)) return;
         NoteWidened(fov, tall);
         std::memcpy(&c->s[3], &want, 4);
         std::memcpy(&c->s[2], &tall, 4);
         wide_camera_calls.fetch_add(1, std::memory_order_relaxed);
     } else if (!own) {   // the 3DS's own shape (5:3, or 16:9 without Widescreen): the player's field of view alone
-        const float other = 2.f * std::atan(std::tan(fov * .5f) * f);
+        const float other = SameMath::Widened(fov, f);
         if (!(other < 3.f)) return;
         NoteWidened(fov, other);
         std::memcpy(&c->s[2], &other, 4);
     }
 }
+}
+// A save state was loaded (cheats.cpp nl_cheats_reset): the widenings noted are of the game before it. (Online both
+// copies load the host's game: each kept its own, and a field of view read back in the first frames went the game's way
+// on one and stayed widened on the other.)
+extern "C" void nl_camera_loaded(void) {
+    for (auto& p : fov_pairs) { p.wide.store(0.f, std::memory_order_relaxed); p.own.store(0.f, std::memory_order_relaxed); }
+    fov_next.store(0, std::memory_order_relaxed);
 }
 extern "C" void nl_camera_frame(double now) {
     {   // (a test) PWR_NL_PEEK=<hex address>,<bytes>,<every s>[,<from s>]: those words logged that often (from that long
@@ -322,16 +332,16 @@ extern "C" void nl_camera_frame(double now) {
                 const u32 call = rd32(CameraUpdateReturn - 4);
                 const u32 bl = 0xEB000000u | (((PerspectiveSet - (CameraUpdateReturn - 4 + 8)) >> 2) & 0xFFFFFFu);
                 const char* off = std::getenv("PWR_NL_WIDE_CAMERA");
-                if ((rd32(PerspectiveSet) & 0xFFFF0000u) == 0xE92D0000u && call == bl && !(off && *off == '0') &&
+                if (PerspectiveSet && CameraUpdateReturn && (rd32(PerspectiveSet) & 0xFFFF0000u) == 0xE92D0000u && call == bl && !(off && *off == '0') &&
                     rt_add_call_hook(PerspectiveSet, PerspectiveHook)) {
-                    std::fprintf(stderr, "nl: the world's camera set up for the whole view (0x%06X)\n", PerspectiveSet);
+                    std::fprintf(stderr, "nl: the world's camera set up for the whole view (0x%06X)\n", static_cast<u32>(PerspectiveSet));
                     // the reads that copy it into a camera or measure by it: a bl to the read just before each return address
                     // (PWR_NL_OWN_FOV=0: left widened, a test)
                     const char* own = std::getenv("PWR_NL_OWN_FOV");
                     int copies = 0;
                     for (const u32 back : FovCopies) {
                         const u32 read = 0xEB000000u | (((FovRead - (back - 4 + 8)) >> 2) & 0xFFFFFFu);
-                        if (rd32(back - 4) == read && !(own && *own == '0') && rt_add_call_hook(back, FovCopyHook)) copies++;
+                        if (back && rd32(back - 4) == read && !(own && *own == '0') && rt_add_call_hook(back, FovCopyHook)) copies++;
                     }
                     if (copies != static_cast<int>(FovCopies.size()))
                         std::fprintf(stderr, "nl: %d of the camera's copies of its field of view see the game's own (%s)\n", copies,
@@ -342,16 +352,16 @@ extern "C" void nl_camera_frame(double now) {
                     // game's other two views: at 9x internal resolution and 120 FPS that drew 40% more and frame
                     // interpolation's pictures took 0.8 ms more, late more often; 3000 takes about 0.3 ms. With "Draw only
                     // the 3DS's view" (wide_culling off) its own 2000.
-                    if (rd32(MapObjViewCall) == (0xEB000000u | (((MapObjViewSet - (MapObjViewCall + 8)) >> 2) & 0xFFFFFFu)) &&
-                        rd32(0x1C59C0) == 0x44FA0000u /* 2000.f */ && rt_add_call_hook(MapObjViewSet, MapObjViewHook))
-                        std::fprintf(stderr, "nl: the map objects drawn to 3000 from the camera (0x%06X)\n", MapObjViewCall);
+                    if (MapObjViewCall && rd32(MapObjViewCall) == (0xEB000000u | (((MapObjViewSet - (MapObjViewCall + 8)) >> 2) & 0xFFFFFFu)) &&
+                        rd32(Rel(0x1C59C0)) == 0x44FA0000u /* 2000.f */ && rt_add_call_hook(MapObjViewSet, MapObjViewHook))
+                        std::fprintf(stderr, "nl: the map objects drawn to 3000 from the camera (0x%06X)\n", static_cast<u32>(MapObjViewCall));
                     // (a test) PWR_NL_FAR_AT=<hex return address>:<factor>: the frustum set up there (0x24DDF8, s2 near,
                     // s3 far) made that much deeper
                     if (const char* e = std::getenv("PWR_NL_FAR_AT")) {
                         static u32 far_back; static float far_k;
                         far_back = static_cast<u32>(std::strtoul(e, nullptr, 16));
                         const char* k = std::strchr(e, ':'); far_k = k ? std::strtof(k + 1, nullptr) : 1.f;
-                        rt_add_call_hook(0x24DDF8, [](CPU* c) {
+                        rt_add_call_hook(MapObjViewSet, [](CPU* c) {
                             if (c->r[14] != far_back) return;
                             float f; std::memcpy(&f, &c->s[3], 4);
                             static int told; if (told++ < 3) std::fprintf(stderr, "farat: near %g far %g -> %g\n", [&] { float n; std::memcpy(&n, &c->s[2], 4); return n; }(), f, f * far_k);

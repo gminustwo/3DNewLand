@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX)
-set(NL_NATIVE_VERSION "0.1.7")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "0.2.1")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -12,7 +12,7 @@ set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose r
 # and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). Both are plain
 # variables, not cache entries, so a build folder configured before they were set (with "") still gets them.
 set(NL_DISCORD_APP_ID "1580288426840817666")
-set(NL_DISCORD_INVITE "https://discord.gg/capWGeHNm4")
+set(NL_DISCORD_INVITE "https://discord.gg/AxmxK2dmRR")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on NL_UPDATE_REPO and makes the log's gist). Empty: the
 # REPORT tab opens the repository's bug report form instead.
@@ -212,12 +212,12 @@ set(NL_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
-  runtime/log.c runtime/release.c runtime/soc.c
+  runtime/log.c runtime/release.c runtime/soc.c runtime/step.c runtime/netrelay.cpp runtime/nl/coop_net.c
   runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/rumble.cpp runtime/nl/touch_controls.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
   runtime/nl/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/nl/ini.cpp runtime/nl/user_move.cpp runtime/nl/mods.cpp runtime/nl/patch.cpp runtime/nl/layered_fs.cpp runtime/nl/overlay_host.cpp
   runtime/nl/music.cpp runtime/nl/music_decoders.c
-  runtime/nl/launcher.cpp runtime/nl/discord.cpp
+  runtime/nl/launcher.cpp runtime/nl/discord.cpp runtime/nl/coop.cpp
   runtime/nl/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/nl/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
@@ -231,8 +231,6 @@ if (ANDROID)
     add_library(3dnewland SHARED ${NL_NATIVE_SOURCES} runtime/android.c)
     set_target_properties(3dnewland PROPERTIES OUTPUT_NAME main)
     target_link_libraries(3dnewland PRIVATE android log)
-    # The guest's floating point as the 3DS computes it: no fused multiply-adds (AArch64 compilers fuse by default)
-    target_compile_options(3dnewland PRIVATE -ffp-contract=off)
     # its own functions and variables without a table lookup for each use (the game's library still finds them)
     target_link_options(3dnewland PRIVATE "LINKER:-Bsymbolic")
 elseif (NINTENDO_SWITCH)
@@ -255,11 +253,10 @@ else()
     foreach(f mii.app.romfs bad_word_list.app.romfs shared_font.app.romfs)
         configure_file(${CMAKE_CURRENT_SOURCE_DIR}/../externals/open_source_archives/${f} ${CMAKE_BINARY_DIR}/sysdata/${f} COPYONLY)
     endforeach()
-    if (NL_A64 AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # AArch64 Linux: the guest's floating point without fused multiply-adds, as on Android
-        target_compile_options(3dnewland PRIVATE -ffp-contract=off)
-    endif()
 endif()
+# The guest's floating point as the 3DS computes it, and the same on every computer (online co-op compares the games'
+# memory): no fused multiply-adds anywhere, which AArch64 compilers make by default (clang on macOS too)
+target_compile_options(3dnewland PRIVATE -ffp-contract=off)
 if (NL_VOLK)
     # Every source sees volk's function pointers in place of the Vulkan library's functions (a later vulkan.h adds
     # nothing); vk_load.c loads them, and Vulkan 1.3's from the device under their extensions' names where needed
@@ -452,4 +449,25 @@ if(WIN32)
   target_sources(3dnewland PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/direct_embed.rc)
   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/direct_embed.rc PROPERTIES OBJECT_DEPENDS ${NL_DIRECT_EXE})
   add_dependencies(3dnewland 3dnewland-direct)
+endif()
+
+# Online co-op (runtime/nl/coop_net.c, netrelay.cpp): libdatachannel over Mbed TLS, static, built by tools/build_netdeps.sh
+# into NL_NETDEPS. Without them the program still builds: online play is left out (the menu says so).
+set(NL_NETDEPS "" CACHE STRING "tools/build_netdeps.sh's prefix: online co-op (empty: left out)")
+get_filename_component(NL_NETDEPS "${NL_NETDEPS}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}/..")   # (a relative one: from the repository)
+if(NL_NETDEPS AND EXISTS "${NL_NETDEPS}/lib/libdatachannel.a")
+  set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
+                              INCLUDE_DIRECTORIES "${NL_NETDEPS}/include")
+  set(NL_NET_LIBS ${NL_NETDEPS}/lib/libdatachannel.a ${NL_NETDEPS}/lib/libjuice.a ${NL_NETDEPS}/lib/libusrsctp.a
+                  ${NL_NETDEPS}/lib/libmbedtls.a ${NL_NETDEPS}/lib/libmbedx509.a ${NL_NETDEPS}/lib/libmbedcrypto.a)
+  if(WIN32)
+    list(APPEND NL_NET_LIBS ws2_32 iphlpapi bcrypt crypt32)
+  endif()
+  target_link_libraries(3dnewland PRIVATE ${NL_NET_LIBS})
+  message(STATUS "online co-op: yes (${NL_NETDEPS})")
+else()
+  message(STATUS "online co-op: no (no NL_NETDEPS: tools/build_netdeps.sh)")
+  if(WIN32)
+    target_link_libraries(3dnewland PRIVATE ws2_32)
+  endif()
 endif()

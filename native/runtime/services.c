@@ -190,17 +190,23 @@ static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
 }
 
 /* ---- cfg:u: system configuration blocks ---- */
-/* the console's country (cfg's codes): the USA for the North American game (as the emulator-based 1.x left it, its
-   European languages included), Japan for the Japanese one, and for the European one the language's own */
+/* the console's country (cfg's codes): each release's own, and for the European one the language's */
 static int country(void) {
-    if (g_release == NL_JAPAN) return 1;
-    if (g_release != NL_EUROPE) return 49;
+    switch (g_release) {
+    case NL_JAPAN: return 1;
+    case NL_KOREA: return 136;
+    case NL_TAIWAN: return 128;
+    case NL_EUROPE: break;
+    default: return 49;   /* the USA */
+    }
     switch (nl_settings_language()) {
     case 2: return 77;    /* French: France */
     case 3: return 78;    /* German: Germany */
     case 4: return 83;    /* Italian: Italy */
     case 5: return 105;   /* Spanish: Spain */
     case 8: return 94;    /* Dutch: the Netherlands */
+    case 9: return 98;    /* Portuguese: Portugal */
+    case 10: return 100;  /* Russian: Russia */
     default: return 110;  /* English: the United Kingdom */
     }
 }
@@ -235,8 +241,7 @@ static void cfg_handle(KThread *t, uint32_t *cmd, KObject *s) {
         cfg_block(blk, g_mem + ptr, size);
         k_trace("cfg: GetConfigInfoBlk2 %08x size %u", blk, size);
         cmd[0] = HDR(1, 1, 2); cmd[1] = RES_OK; cmd[2] = (size << 4) | 0xC; cmd[3] = ptr; return; }
-    /* the region: the game's own; for the North American game Europe with German, Italian and Dutch, the languages it
-       shows only there (nl_settings_region) */
+    /* the region: the game's own (nl_settings_region) */
     case 0x02: cmd[0] = HDR(2, 2, 0); cmd[1] = RES_OK; cmd[2] = (uint32_t)nl_settings_region(); return;   /* SecureInfoGetRegion */
     case 0x03: cmd[0] = HDR(3, 3, 0); cmd[1] = RES_OK; cmd[2] = 0x12345678; cmd[3] = 0x9abcdef0 & 0xffff; return;   /* GenHashConsoleUnique */
     case 0x04: cmd[0] = HDR(4, 2, 0); cmd[1] = RES_OK; cmd[2] = nl_settings_region() == 1; return;   /* GetRegionCanadaUSA */

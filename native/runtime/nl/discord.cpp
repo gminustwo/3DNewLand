@@ -81,7 +81,7 @@ std::string CourseName(int world, int course) {
     }
 }
 
-// ---- where the player is, from the game's memory (the USA release, revision 1, as everything that names addresses) ----
+// ---- where the player is, from the game's memory (the North American game's addresses, the running release's: release.h) ----
 // The game's data (its getter: 0x25BB58's first two calls): +0x8 -> +0x148 the place chosen (+0x4 the world, +0x8 the
 // course on its map, from 0), +0x20 the files (+0x4 their records, 0x60 bytes each, +0x8 the one played; a record's
 // +0x40 its Star Medals, counted again by 0x138F90), +0x24 the course (+0x20 its stage's name, +0x24 its number:
@@ -95,11 +95,12 @@ bool Valid(uint32_t address) { return address >= 0x00100000 && !(address & 3) &&
 uint32_t At(uint32_t object, uint32_t offset) { return Valid(object) && Valid(object + offset) ? rd32(object + offset) : 0; }
 
 Place ReadPlace() {
-    constexpr uint32_t System = 0x3E23C4, DataVtable = 0x3C47A8, ChosenVtable = 0x3D059C;
+    static GameAddrOnce System{0x3E23C4}, DataVtable{0x3C47A8}, ChosenVtable{0x3D059C};
     Place place;
     const uint32_t data = At(At(At(At(At(System, 0), 0x14), 0x1C), 0x90), 0x1B0);
     if (At(data, 0) != DataVtable) return place;
-    const uint32_t chosen = At(At(data, 8), 0x148), files = At(data, 0x20), course = At(data, 0x24);
+    // (the Korean and Taiwanese games' object is a word longer before it)
+    const uint32_t chosen = At(At(data, 8), g_release == NL_KOREA || g_release == NL_TAIWAN ? 0x14C : 0x148), files = At(data, 0x20), course = At(data, 0x24);
     if (At(chosen, 0) != ChosenVtable || !Valid(course + 0x24)) return place;
 
     char scene[64];   // the stage read last: the opening and the ending play with the map's or the last course's data

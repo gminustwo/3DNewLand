@@ -25,6 +25,8 @@
 #ifndef _WIN32
 #define _GNU_SOURCE   /* glibc's dladdr, Dl_info and REG_RIP (the crash report, crash_report) */
 #endif
+#include "step.h"
+#include "nl/coop_net.h"
 #include "frame_interp.h"
 #include "gpu.h"
 #include "runtime.h"
@@ -140,9 +142,9 @@ static int load_dump(const char *path) {
     if (dump_ncch(f, h, &ncch, &plain)) { fprintf(stderr, "native: %s is not a 3DS game dump, or cannot be read\n", path); dump_close(f); return -1; }
     if (!plain) { fprintf(stderr, "native: the dump is encrypted; decrypt it first\n"); dump_close(f); return -1; }
     if (!(h[0x188 + 7] & 4)) fprintf(stderr, "native: the dump is decrypted, though its NCCH header still says it is encrypted (its ExHeader matches the header's hash)\n");
-    {   /* which release: USA, Europe or Japan (dump.h) */
+    {   /* which release: USA, Europe, Japan, Korea or Taiwan (dump.h) */
         const int r = dump_release_of(le64(h + 0x118));
-        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Super Mario 3D Land (USA, revision 1)\n", (unsigned long long)le64(h + 0x118));
+        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Super Mario 3D Land\n", (unsigned long long)le64(h + 0x118));
         else g_release = r;
     }
     uint8_t ex[0x800];
@@ -192,8 +194,8 @@ code_done:;
     {   /* which game: its product code and region, title, version and code as loaded (the log's "game:" line) */
         char product[17]; memcpy(product, h + 0x150, 16); product[16] = 0;
         for (int i = 0; i < 16 && product[i]; i++) if (product[i] < 0x20 || product[i] > 0x7e) product[i] = '?';
-        const char r = strlen(product) >= 10 ? product[9] : 0;   /* CTR-P-A9AE: E USA, P Europe, J Japan... */
-        const char *region = r == 'E' ? "USA" : r == 'P' ? "Europe" : r == 'J' ? "Japan" : r == 'K' ? "Korea" : r == 'Z' ? "Europe (Z)" : "?";
+        const char r = strlen(product) >= 10 ? product[9] : 0;   /* CTR-P-AREE: E USA, P Europe, J Japan, K Korea, W Taiwan */
+        const char *region = r == 'E' ? "USA" : r == 'P' ? "Europe" : r == 'J' ? "Japan" : r == 'K' ? "Korea" : r == 'W' ? "Taiwan" : r == 'Z' ? "Europe (Z)" : "?";
         const char *file = strrchr(path, '/'), *bs = strrchr(path, '\\');
         if (bs && (!file || bs > file)) file = bs;
         fprintf(stderr, "game: %s (%s), program %016llx, remaster version %u, its code %016llx%s, from %s\n", product[0] ? product : "?", region,
@@ -985,7 +987,7 @@ int main(int argc, char **argv) {
                  game_path[strcspn(game_path, "\r\n")] = 0; if (game_path[0]) dump = game_path; }
     }
     if (!dump) { fprintf(stderr, "native: no dump (--dump <path>)\n"); return 2; }
-    {   /* the release (USA, Europe, Japan: dump.h) from the start: the game mods' folders and the native code's entry list
+    {   /* the release (dump.h) from the start: the game mods' folders and the native code's entry list
            follow it, and both come before the game is loaded (load_dump says the same again) */
         DumpFile *d = dump_open(dump); uint8_t h[0x200]; uint64_t at; int plain;
         if (d && !dump_ncch(d, h, &at, &plain) && dump_release_of(le64(h + 0x118)) >= 0) g_release = dump_release_of(le64(h + 0x118));
@@ -1002,6 +1004,13 @@ int main(int argc, char **argv) {
         snprintf(module_path, sizeof module_path, "user/nl/recomp/libnl_aot.so");
 #endif
         module = module_path;
+    }
+    {   /* the folder the player keeps the saves in, when not the user folder (the launcher's Saves folder, #38) */
+        if (nl_save_folder_apply("user") < 0) {
+            fprintf(stderr, "native: the folder your saves are kept in (user/nl/save-folder.txt) isn't there: the game would start a new save. "
+                            "Connect or sync it, or choose another in the launcher\n");
+            return 2;
+        }
     }
     if (!getenv("PWR_SAVE_DIR")) {
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
@@ -1026,12 +1035,12 @@ int main(int argc, char **argv) {
         if (base) SDL_free(base);
         nl_mods_boot(packs_given);
     }
-    {   /* code the module lacks goes beside the settings, where the launcher's next build of the native code reads it; the
-           Japanese game's addresses are its own, so its list too (the European game's are the North American game's) */
+    {   /* code the module lacks goes beside the settings, where the launcher's next build of the native code reads it; each
+           build of the game's code has its own addresses, so its own list (dump.h dump_release_code) */
         static char entries[4096]; const char *slash = strrchr(settings, '/'), *bslash = strrchr(settings, '\\');
         if (bslash && (!slash || bslash > slash)) slash = bslash;
         snprintf(entries, sizeof entries, "%.*srecomp-jit-entries-%s-native.txt", slash ? (int)(slash - settings + 1) : 0, settings,
-                 g_release == NL_JAPAN ? "japan" : "core");
+                 dump_release_code(g_release));
         rt_set_entries_file(entries);
     }
     if (!fps) fps = nl_settings_frame_rate();
@@ -1063,6 +1072,7 @@ int main(int argc, char **argv) {
     { extern void nl_sm3dl_cheats_install(void); nl_sm3dl_cheats_install(); }   /* the CHEATS tab's (nl/screen.cpp) */
     { extern void nl_sm3dl_rumble_install(void); nl_sm3dl_rumble_install(); }   /* vibration at Mario's death (#17) */
     { extern void nl_sm3dl_fixes_install(void); nl_sm3dl_fixes_install(); }   /* a job request queued twice mended (nl/screen.cpp) */
+    nl_coop_install();   /* two players (nl/coop.cpp) */
     { extern void nl_vsync_test_install(void); nl_vsync_test_install(); }   /* PWR_NL_VSYNC (nl/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
@@ -1106,7 +1116,9 @@ int main(int argc, char **argv) {
         { extern double g_gsp_frame_period_ms; g_gsp_frame_period_ms = fps <= 30 ? 1000.0 / 30 : 1000.0 / fps; }   /* (gsp.c: frames that missed their VBlank) */
         extern double g_main_part_max[5]; double pt0 = now_s(), pt1, pt2, pt3, pt4;   /* PWR_HITCH: each part's longest */
         stage_set(STAGE_MAIN, "reading input");
-        input_update(); pt1 = now_s();
+        coop_net_frame();   /* online co-op: holding and loading the game */
+        if (k_step()) step_input(); else input_update();   /* (step mode: given to the game VBlank by VBlank, step.c) */
+        pt1 = now_s();
         extern int video_fast_forward(void);
         const int fast_forward = video_fast_forward();   /* held: the right stick's click, G (video.c) */
         stage_set(STAGE_MAIN, "giving the game its VBlank");
@@ -1143,16 +1155,16 @@ int main(int argc, char **argv) {
                 const double late = now_s() - next;
                 k_vblank_mark((uint64_t)(step * 1e9), late > 0 ? (uint64_t)(late * 1e9) : 0);
                 if (late > 0 && late < 0.25) g_main_tick_late_ns += (uint64_t)(late * 1e9);   /* (gsp.c: frames that missed their VBlank) */
-                gsp_vblank();
+                if (k_step()) step_tick(); else gsp_vblank();
             }
         }
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
-        nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
-        { extern void nl_font_glyphs_frame(void); nl_font_glyphs_frame(); }   /* the pad's symbols in the game's text (nl/font_glyphs.cpp) */
+        if (!k_step()) nl_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (nl/cheats.cpp) */
+        { extern void nl_font_glyphs_frame(void); if (!k_step()) nl_font_glyphs_frame(); }   /* the pad's symbols in the game's text (nl/font_glyphs.cpp) */
         { extern void nl_memscan_tick(void); nl_memscan_tick(); }   /* PWR_NL_MEMSCAN, PWR_NL_POKE: tests (state.c) */
         { extern void nl_watch_tick(void); nl_watch_tick(); }   /* PWR_NL_WATCH: a test (dispatch.cpp) */
-        nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
+        if (!k_step()) nl_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (nl/camera_fov.cpp) */
         pt3 = now_s();
         if (fi_enabled() && !video_stereo() && !fast_forward) {   /* frame interpolation: the picture for this moment, made by the GX worker
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
@@ -1322,6 +1334,7 @@ int main(int argc, char **argv) {
             {   /* no new top-screen frame for 6 s after the game had started drawing: say where everything waits, once */
                 static unsigned still; static int reported;
                 if (g_gsp_top_swaps == last_swaps && g_gsp_top_swaps) still++; else still = 0;
+                if (coop_net_busy()) still = 0;   /* (online: held while the game is sent, or waiting for the other player) */
                 if (still == 3 && !reported) { reported = 1; fprintf(stderr, "hang: no game frame for 6 s\n"); k_hang_report(); gsp_hang_report(); }
                 static double t0; if (!t0) t0 = t;   /* PWR_HANG_AT=<s>: the same report at that run time, frames or not */
                 if (getenv("PWR_HANG_AT") && !reported && t - t0 >= atof(getenv("PWR_HANG_AT"))) {
@@ -1360,6 +1373,7 @@ int main(int argc, char **argv) {
     { extern void pica_vk_saves_wait(void); pica_vk_saves_wait(); }   /* a shader cache save under way lands first */
     if (vk_diag_lost_where()) gpu_lost_end(how, 1);   /* (no shutdown: the driver may never let go of it) */
     video_shutdown();
+    coop_net_shutdown();   /* an online session left */
     nl_discord_stop();   /* the Discord presence cleared */
     nl_report_stop();    /* a bug report under way stopped (nl/launcher.cpp) */
     recomp_saves_finish();   /* save sync: a save not sent yet goes to the server (a few seconds at most, the window closed) */

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -20,6 +21,7 @@
 #ifndef NL_NATIVE
 #include <QString>
 #endif
+#include "dump.h"   // the game's releases (LanguagesOf)
 #include "nl/overlay_hook.h"
 
 struct ImGuiContext;
@@ -72,6 +74,7 @@ struct PlayerSettings {
     bool stereo_swap = false;   ///< The eyes swapped: the right eye's picture on the left
     bool fog = true;              ///< (#13) The game's distance fog (off: none, the far parts of a level clear)
     bool touch_controls = true;   ///< (#1) Android: the 3DS's buttons drawn over the picture (nl/touch_controls.cpp)
+    bool touch_white = false;     ///< (#39) those buttons white with black letters (else dark, the letters in the game's colors)
     bool rumble = true;           ///< Controller vibration from the game's shakes and hits (#17, nl/rumble.cpp)
     float rumble_strength = 1.f;  ///< Its strength (RumbleStrengthMin..RumbleStrengthMax, 1 = as the game shakes)
     // Extras otherwise given by amiibo (nl/cheats.h)
@@ -88,7 +91,11 @@ struct PlayerSettings {
     bool invincible = false;   ///< 3DNewLand: Mario is not hurt (Cheats::Invincible; #28)
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
-    int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
+    int language = -1; ///< The game's text: a 3DS system language (LanguagesOf); -1: the release's own (LanguageFor)
+    bool online_direct = false; ///< 3dnewland: online co-op straight when a path works (else the private relay alone)
+    std::string online_name;    ///< 3dnewland: the name a hosted room has (the public list shows it; "Player" when empty)
+    bool online_public = false; ///< 3dnewland: rooms hosted here are in the public list
+    bool two_players = false; ///< 3dnewland: a second player in the courses (runtime/nl/coop.cpp), on a second controller
     bool discord_presence = true; ///< 3dnewland: Discord Rich Presence (runtime/nl/discord.cpp)
     /// 3dnewland (a PC): a Randovania seed's game connection (runtime/soc.c) takes other devices' connections, not
     /// only this computer's. Off by default; the Android app always takes them.
@@ -125,18 +132,34 @@ struct PlayerSettings {
     PlayerSettings AsPlayed() const;
 };
 
-/// The languages the North American game (revision 1) has text for, by 3DS system language (cfg block 0x000A0002):
-/// English, French and Spanish (its LocalizedData: UsEnglish, UsFrench, UsSpanish).
+/// The languages each release has text for, by 3DS system language (cfg block 0x000A0002), its own first: what the game
+/// file's LocalizedData holds (UsEnglish, UsFrench, UsSpanish; EuEnglish to EuRussian; JpJapanese; KrKorean;
+/// TwTradChinese, TwEnglish). `release`: dump.h's NL_USA... (The names the menu's font has no letters for are in English.)
 struct Language {
     const char* name;
     int value;
-    bool european;
 };
-inline constexpr std::array<Language, 3> Languages{{
-    {"English", 1, false},
-    {"Fran\xC3\xA7" "ais", 2, false},
-    {"Espa\xC3\xB1" "ol", 5, false},
-}};
+inline std::span<const Language> LanguagesOf(int release) {
+    static constexpr Language Usa[] = {{"English", 1}, {"Fran\xC3\xA7" "ais", 2}, {"Espa\xC3\xB1" "ol", 5}};
+    static constexpr Language Europe[] = {{"English", 1}, {"Fran\xC3\xA7" "ais", 2}, {"Deutsch", 3}, {"Espa\xC3\xB1" "ol", 5},
+                                          {"Italiano", 4}, {"Nederlands", 8}, {"Portugu\xC3\xAA" "s", 9}, {"Russian", 10}};
+    static constexpr Language Japan[] = {{"Japanese", 0}};
+    static constexpr Language Korea[] = {{"Korean", 7}};
+    static constexpr Language Taiwan[] = {{"Traditional Chinese", 11}, {"English", 1}};
+    switch (release) {
+    case NL_EUROPE: return Europe;
+    case NL_JAPAN: return Japan;
+    case NL_KOREA: return Korea;
+    case NL_TAIWAN: return Taiwan;
+    default: return Usa;
+    }
+}
+/// The language a release plays in with that setting: the setting's when the release has it, else the release's own
+inline int LanguageFor(int release, int setting) {
+    const auto all = LanguagesOf(release);
+    for (const Language& l : all) if (l.value == setting) return setting;
+    return all.front().value;
+}
 
 /// Camera zoom range: the widest and the closest view in play (1 is the game's).
 inline constexpr float CameraZoomMin = .7f;
@@ -280,12 +303,6 @@ struct ModsSnapshot {
     bool dump_option = true;     ///< Dump can be changed (not on a 3dnewland without libpng)
     unsigned dumped = 0;         ///< 3dnewland: the textures dumped this session
     std::string dump_folder;     ///< 3dnewland: where they go
-    /// 3dnewland: Henriko Magnifico's SM3DL 4K pack: 0 not offered, 1 downloaded here, 2 its page opened
-    int download_option = 0;
-    bool download_installed = false; ///< The pack this downloaded is in the packs folder
-    int download_state = 0;          ///< 0 none, 1 under way, 2 installed, 3 failed
-    float download_progress = -1.f;  ///< 0..1, or -1
-    std::string download_note;       ///< The download's step, or what went wrong
     /// 3dnewland: AlonBorodAHub's 60 FPS patch, made into a game mod: 0 not offered, 1 installed from here
     int fps60_option = 0;
     bool fps60_installed = false;    ///< The mod this made is in the game mods folder
@@ -341,6 +358,14 @@ struct LauncherSnapshot {
     std::string saves_detail; ///< Confirm: how many files, when last saved, other save folders there
     std::string saves_note;   ///< Searching: where; Done: where the previous saves went; Failed: why
     std::string saves_folder; ///< Where the game keeps its saves
+    /// (#38) The saves kept in a folder the player chose, one a cloud service or Syncthing keeps the same on their
+    /// computers (launcher.cpp, the saves folder section)
+    std::string keep_folder;   ///< That folder; empty: the user folder
+    bool keep_lost = false;    ///< It isn't there now: the game waits for it
+    bool keep_confirm = false; ///< The folder just chosen has saves already: use those?
+    std::string keep_detail;   ///< Confirm: the folder and its saves
+    std::string keep_note;     ///< What the last change did, or what failed
+    bool keep_bad = false;     ///< It failed
     /// 3dnewland: save sync with the player's own save server (native/runtime/nl/save_sync.cpp), the launcher's and
     /// the game's "Save sync" row; Off (no row) unless the user folder has save_server.json. recomp_saves_c.h's order.
     enum class Sync { Off, Checking, Synced, Uploading, Downloading, Conflict, Offline, Failed };
@@ -432,6 +457,10 @@ struct OverlayAction {
         LauncherImportConfirm, ///< Import the saves found
         LauncherImportCancel,  ///< Leave the saves found
         LauncherSavesFolder,   ///< Open the saves folder
+        LauncherKeepSaves,     ///< (#38) Choose the folder the saves are kept in (a folder dialog)
+        LauncherKeepConfirm,   ///< Use the saves already in the folder chosen
+        LauncherKeepCancel,    ///< Leave them
+        LauncherKeepBack,      ///< The saves in the user folder again
         LauncherGpuDriver,        ///< 3dnewland (Android): the game's GPU driver, `text` its folder name ("": the system's)
         LauncherGpuDriverInstall, ///< 3dnewland (Android): install a GPU driver package (the system's file picker)
         LauncherGpuDriverRemove,  ///< 3dnewland (Android): remove the GPU driver `text`
@@ -451,7 +480,6 @@ struct OverlayAction {
         LauncherPlaceConfirm,     ///< 3dnewland (Android): the move confirmed
         LauncherPlaceCancel,      ///< 3dnewland (Android): the move not wanted
         QuitToLauncher,           ///< 3dnewland: end the game and open the launcher (a game started without it)
-        TexturePackDownload,      ///< 3dnewland: download the SM3DL 4K pack (`value` 1), or stop (0)
         Fps60Install,             ///< 3dnewland: make AlonBorodAHub's 60 FPS patch a game mod (`value` 1)
         LauncherSyncKeep,         ///< 3dnewland: save sync's conflict: this device's save goes to the server
         LauncherSyncUseServer,    ///< 3dnewland: save sync's conflict: the server's save in place of this device's
@@ -485,8 +513,6 @@ public:
     void SetPlayerSettings(const PlayerSettings& settings);
     void SetControls(const ControlsSnapshot& controls);
     void SetMods(const ModsSnapshot& mods);
-    /// 3dnewland: the 4K pack's download, each frame while it changes (the rest of the snapshot stays)
-    void SetDownload(int state, float progress, const std::string& note, bool installed);
     void SetFps60(int state, const std::string& note, bool installed);
     /// 3dnewland: the launcher's state; while it is active the menu stays open.
     void SetLauncher(const LauncherSnapshot& launcher);
@@ -563,6 +589,9 @@ private:
     void DrawControlHints(float width, float height);
     void DrawMenu(float scale, bool appearing);
     void DrawHint(float scale, float width, float height);
+    void DrawPreload(float scale, float width, float height);   ///< (#32) the start's pipeline preload, with a bar
+    bool DrawCoop(PlayerSettings& p, bool in_launcher, float label_width);
+    void DrawCoopState(float scale, float width, float height, bool menu);
     void DrawFps(float scale, float width);
     /// One frame of the menu up to ImGui::Render, after the backend's `new_frame`; the backend then draws it.
     void BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_frame)());

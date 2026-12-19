@@ -4,10 +4,10 @@ The launcher runs this (Game tab, "Recompiled code"): any build of the port, the
 included, can then run Samus Returns' code natively instead of on the JIT, while the package
 itself holds no code from the game. The steps, like Woohoo! Flight School's pipeline:
 
-  1. check    the dump: a decrypted Samus Returns (USA, Europe or Japan) whose game code has
-              the SHA-256 the recompiler's tables were made for (patchable.txt, extra_entries.txt,
-              the port's patches; the Japanese game's through release_map_japan.inc); anything
-              else is refused
+  1. check    the dump: a decrypted Super Mario 3D Land (USA, Europe, Japan, Korea or Taiwan)
+              whose game code has the SHA-256 the recompiler's tables were made for (patchable.txt,
+              extra_entries.txt, the port's patches; the others through release_map_*.inc);
+              anything else is refused
   2. extract  the decompressed ExeFS .code and the ExHeader (ctr.py)
   3. analyze  find the code and recompile it to C++ (analyze.py, generate.py), with the timing
               table built from the emulator's own ARM11 cycle model (ticks.cpp)
@@ -66,16 +66,35 @@ A64 = RUNTIME / 'a64'  # <emmintrin.h>/<xmmintrin.h> for AArch64 (nl_sse_a64.h)
 sys.path.insert(0, str(HERE))
 
 # The releases the recompiler's tables fit (patchable.txt, extra_entries.txt, the port's patches): by program id, the
-# release's name and the SHA-256 of its decompressed ExeFS .code. The tables name the North American game's addresses
-# (revision 1, the release sold since 2012).
+# release's name, the SHA-256 of its decompressed ExeFS .code and the revision that has it. The tables name the North
+# American game's addresses; the others are other builds of the same code, their addresses translated
+# (release_map_<name>.inc, release_map.py): Europe and Japan share theirs, and Korea and Taiwan.
 RELEASES = {
-    '0004000000054000': ('USA', 'c705711154b1c514d7a0b5d133fabff42834110b198bd4cf86397d0d1c1597e9'),
+    '0004000000054000': ('USA', 'c705711154b1c514d7a0b5d133fabff42834110b198bd4cf86397d0d1c1597e9', 'revision 1'),
+    '0004000000053F00': ('Europe', 'e1d7e188ff88467df776c17cec45c44857fadf5b699944baa8cddcae7d939e64', 'revision 2'),
+    '0004000000054100': ('Japan', '885dcaed5994076732b1f99e452a6f06493c23464ae0509ebbf44b8c6fd614a7', 'revision 2'),
+    '0004000000089D00': ('Korea', '820940dc19b86f8d47515973d9f1484c4efc0571a729c294e85b53e5097fda56', 'the first revision'),
+    '0004000000089E00': ('Taiwan', '6207415ee0c6d2dff53d65b39cc2b05318a3b25e62e39639ab2a7243d96357f0', 'the first revision'),
 }
+MAPS = {'0004000000053F00': 'europe', '0004000000054100': 'europe', '0004000000089D00': 'korea', '0004000000089E00': 'korea'}
 
 
 def translator(program_id):
-    """The North American game's address -> this release's: None, the same addresses (one release so far)."""
-    return None
+    """The North American game's address -> this release's (None: none), for the tables; None: the same addresses."""
+    if program_id not in MAPS:
+        return None
+    import bisect
+    import re
+    rows = [(int(a, 16), int(b, 16), int(c)) for a, b, c in re.findall(
+        r'\{0x([0-9A-F]+)u, 0x([0-9A-F]+)u, (-?\d+)\}', (HERE / ('release_map_%s.inc' % MAPS[program_id])).read_text())]
+    starts = [r[0] for r in rows]
+
+    def translate(address):
+        i = bisect.bisect_right(starts, address) - 1
+        return address + rows[i][2] if i >= 0 and address < rows[i][1] else None
+    return translate
+
+
 STEPS = 5
 WINDOWS = os.name == 'nt'
 MACOS = sys.platform == 'darwin'
@@ -122,7 +141,7 @@ def runtime_sha256(target='host'):
 def recipe_sha256(target='host'):
     """Everything besides the dump that decides the library's contents."""
     digest = hashlib.sha256()
-    files = sorted(HERE.glob('*.py')) + sorted(HERE.glob('*.txt')) + [HERE / 'ticks.cpp'] + \
+    files = sorted(HERE.glob('*.py')) + sorted(HERE.glob('*.txt')) + sorted(HERE.glob('*.inc')) + [HERE / 'ticks.cpp'] + \
         sorted(RUNTIME.glob('aot_*')) + (sorted(A64.glob('*.h')) if uses_a64(target) else [])
     for path in files:
         digest.update(path.name.encode() + b'\0' + path.read_bytes().replace(b'\r', b''))
@@ -287,12 +306,12 @@ def check_dump(dump):
     except (OSError, struct.error) as error:
         raise BuildError('The dump could not be read (%s).' % error)
     if layout['program_id'] not in RELEASES:
-        raise BuildError('This is not Super Mario 3D Land (USA): program %s.' % layout['program_id'])
-    name, expected = RELEASES[layout['program_id']]
+        raise BuildError('This is not Super Mario 3D Land (USA, Europe, Japan, Korea or Taiwan): program %s.' % layout['program_id'])
+    name, expected, revision = RELEASES[layout['program_id']]
     digest = hashlib.sha256(code).hexdigest()
     if digest != expected:
         raise BuildError('This dump\'s game code is not the version of the %s release the recompiler supports '
-                         '(SHA-256 %s...). A modified or damaged dump?' % (name, digest[:16]))
+                         '(%s; SHA-256 %s...). Another revision, or a modified or damaged dump?' % (name, revision, digest[:16]))
     log('Super Mario 3D Land, the %s release (program %s)' % (name, layout['program_id']))
     return code, exheader, layout
 
@@ -311,7 +330,8 @@ def generate_code(work, code, exheader, layout, extras, compiler):
     write_if_changed(inputs / 'exheader.bin', exheader)
     write_if_changed(inputs / 'layout.json', json.dumps(layout, indent=2).encode())
     an = analyze.Analyzer(code, layout)
-    an.extra_files = [str(p) for p in extras]
+    own = MAPS.get(layout['program_id'])   # entry points found in this build of the code, by its own addresses
+    an.extra_files = ([str(HERE / ('extra_entries_%s.txt' % own))] if own else []) + [str(p) for p in extras]
     an.translate = translator(layout['program_id'])
     log('Analyzing the code...')
     an.run()

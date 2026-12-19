@@ -40,6 +40,9 @@ void input_set_stick_deadzone(int percent);       /* the left stick's dead zone,
 int input_stick_deadzone(void);
 int input_trigger_pulled(int right, int value, int *held);   /* a trigger's axis (0..32767) -> pressed or not, with *held its state */
 void input_pad_button(int pos_button, int down); /* raw joysticks, positional: 0=south 1=east 2=west 3=north 4=L 5=R 6=select 7=start 8..11=dpad up/down/left/right */
+void input_second_sdl(int sdl_button, int down);   /* the second player's controller (two players), through the bindings */
+void input_second_sticks(int x, int y, int rx, int ry);   /* -32768..32767, y up positive */
+void input_second_release(void);
 void input_pad_release(void);                   /* the pad went away: its buttons come up */
 void input_pad_stick(int x, int y);             /* -32768..32767, y up positive */
 void input_pad_rstick(int x, int y);            /* the right stick, the same: the D-pad under the option below */
@@ -47,6 +50,12 @@ void input_set_right_stick_dpad(int on);        /* the Aeion abilities (D-pad) o
 int input_right_stick_dpad(void);
 void input_touch(int down, int x, int y);       /* bottom-screen pixel coordinates */
 void input_mouse(int fire, int aim, float x, float y);   /* the mouse in play: Shoot, and Free Aim toward (x, y) (unit, y up) */
+/* one VBlank's input as the game's HID has it: the buttons, the circle pad, a touch */
+typedef struct { uint32_t buttons; int16_t x, y; uint16_t tx, ty; uint32_t touch; } PadFrame;
+void input_sample(PadFrame *out);               /* what this computer's player holds now */
+void input_commit(const PadFrame *in);          /* given to the game */
+void input_second_sample(PadFrame *out);        /* the second player's controller */
+void input_restart(void);                       /* step mode begins: no button was held */
 void input_update(void);                        /* once per VBlank */
 void input_release_all(void);                 /* settings overlay opened: nothing stays held in the game */
 int input_stick_active(void);                   /* circle pad deflected (keys or gamepad): flying, for the auto screen layout */

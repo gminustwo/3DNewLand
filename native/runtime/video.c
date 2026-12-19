@@ -22,6 +22,7 @@
  * OpenGL (NL_OPENGL, video_gl.c) presents instead with --renderer=opengl, and with --renderer=auto (the default) where
  * Vulkan has no 1.3 device for the window: everything above but the drawing, which video_gl.c does with the same
  * shaders. The 3D then runs on the CPU (pica_sw.c). */
+#include "nl/coop_net.h"
 #include "gpu.h"
 #include "input.h"
 #include "nl/nl.h"
@@ -34,6 +35,7 @@
 #endif
 #include "nl/overlay_host.h"
 #include "vk_push.h"
+#include "vk_compile.h"
 #include "vk_rp.h"
 #include "vk_wait.h"
 #include "vk_diag.h"
@@ -94,6 +96,10 @@ static PFN_vkExportMetalObjectsEXT export_metal;
 int g_vk_attachment_none;   /* pica_vk.c: VK_ATTACHMENT_LOAD_OP_NONE and STORE_OP_NONE can be used (VK_KHR/EXT_load_store_op_none) */
 int g_vk_driver_id;         /* pica_vk.c: the device's VkDriverId (0: not known) */
 uint32_t g_vk_driver_version;   /* pica_vk.c: the device's driverVersion (Mesa's: VK_MAKE_VERSION of its release) */
+int g_vk_huawei, g_vk_serial_compile;   /* vk_compile.h (#14) */
+static pthread_mutex_t vk_compile_mutex = PTHREAD_MUTEX_INITIALIZER;
+void vk_compile_lock(void) { if (g_vk_serial_compile) pthread_mutex_lock(&vk_compile_mutex); }
+void vk_compile_unlock(void) { if (g_vk_serial_compile) pthread_mutex_unlock(&vk_compile_mutex); }
 static VkImageView sc_views[MAX_IMAGES];
 static VkDeviceMemory stage_mem;
 static VkBuffer stage;
@@ -430,7 +436,7 @@ static const uint32_t present_vert[] =
 
 static VkShaderModule shader(const uint32_t *code, size_t size) {
     VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code };
-    VkShaderModule m = VK_NULL_HANDLE; vkCreateShaderModule(dev, &ci, NULL, &m); return m;
+    VkShaderModule m = VK_NULL_HANDLE; vk_compile_lock(); vkCreateShaderModule(dev, &ci, NULL, &m); vk_compile_unlock(); return m;
 }
 
 /* the Vulkan 1.1 mode's render pass into one color image of this format (vk_rp.h): the presenter's passes keep their
@@ -482,7 +488,9 @@ static VkPipeline make_pipe_ex(const uint32_t *vs, size_t vs_size, const uint32_
             .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
             .pColorBlendState = &cb, .pDynamicState = &dy, .layout = layout };
         if (g_vk_rp) { gci.pNext = NULL; gci.renderPass = pass_for(fmt, VK_ATTACHMENT_LOAD_OP_DONT_CARE); }   /* the 1.1 mode (vk_rp.h) */
+        vk_compile_lock();
         if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gci, NULL, &p)) p = VK_NULL_HANDLE;
+        vk_compile_unlock();
     }
     if (vm) vkDestroyShaderModule(dev, vm, NULL);
     if (fm) vkDestroyShaderModule(dev, fm, NULL);
@@ -1158,6 +1166,22 @@ static int vk_open(int win_w, int win_h, int probe) {
     }
     if (!g_vk_driver_id && pp.vendorID == 0x13B5) g_vk_driver_id = VK_DRIVER_ID_ARM_PROPRIETARY;
     if (!g_vk_driver_id && pp.vendorID == 0x5143) g_vk_driver_id = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+    {   /* Huawei's own GPUs (Maleoon; Huawei's vendor ID, or the name): their driver's compiler is called one call at a
+           time (vk_compile.h, #14). Before any compile thread starts, and the same device each time this runs. */
+        static const char maleoon[] = "maleoon";
+        int named = 0;
+        for (const char *s = pp.deviceName; *s && !named; s++) {
+            size_t i = 0;
+            while (maleoon[i] && s[i] && tolower((unsigned char)s[i]) == maleoon[i]) i++;
+            named = !maleoon[i];
+        }
+        g_vk_huawei = pp.vendorID == 0x19E5 || named;
+        const char *e = getenv("PWR_VK_SERIAL_COMPILE");
+        g_vk_serial_compile = e ? atoi(e) != 0 : g_vk_huawei;
+        if (g_vk_serial_compile)
+            fprintf(stderr, "video: the GPU driver's shader compiler is called one call at a time%s\n",
+                    e ? " (PWR_VK_SERIAL_COMPILE=1)" : " (Huawei's driver, #14; PWR_VK_SERIAL_COMPILE=0 turns it off)");
+    }
     float prio = 1;
     VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qfam, .queueCount = 1, .pQueuePriorities = &prio };
     /* the hardware PICA renderer (pica_vk.c) and the GPU presenter need Vulkan 1.3 dynamic rendering + extended dynamic state and push descriptors */
@@ -1761,6 +1785,70 @@ static void test_pad_frame(void) {
     held = want;
 #endif
 }
+/* Two players (nl/coop.cpp): the second player's controller is the one that is not the first player's (the one used last
+   before the second came, gc); with a single one it is his, and the first player has the keyboard. (Online, each
+   computer's pads are its own player's.) Its events go to
+   input.c's second pad instead, out of the settings (there every pad goes through the menus). 1: the event was his.
+   PWR_TEST_PAD2=<s>:<buttons>,...: his, as PWR_TEST_PAD scripts the first's, without an SDL pad (a b x y lb rb, sright
+   sleft sup sdown). */
+static SDL_GameController *second_pad(void) {
+    SDL_GameController *only = NULL; int n = 0;
+    for (int i = 0; i < MAX_PADS; i++) if (gcs[i]) { n++; only = gcs[i]; if (gc && gcs[i] != gc) return gcs[i]; }
+    return n == 1 && !getenv("PWR_TEST_PAD2") ? only : NULL;
+}
+static int second_pad_event(const SDL_Event *e) {
+    static int trig[2];
+    static int playing;
+    const int on = !coop_net_busy() && nl_coop_playing() && nl_course_shown() && !nl_overlay_visible() && !g_input_none;   /* (in a course being played: on the maps and in the menus every pad is the game's) */
+    if (on != playing) { playing = on; input_second_release(); trig[0] = trig[1] = 0; }
+    if (!on) return 0;
+    const int button = e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_CONTROLLERBUTTONUP;
+    if (!button && e->type != SDL_CONTROLLERAXISMOTION) return 0;
+    SDL_GameController *c = pad_of(button ? e->cbutton.which : e->caxis.which);
+    if (!c || c != second_pad()) return 0;
+    if (button) {
+        if (input_pad_control(e->cbutton.button) == C_START || e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK) return 0;   /* (pause, the menus: as any pad's) */
+        input_second_sdl(e->cbutton.button, e->type == SDL_CONTROLLERBUTTONDOWN);
+        return 1;
+    }
+    const int s = pad_slot(c), a = e->caxis.axis;
+    if (s < 0 || a >= SDL_CONTROLLER_AXIS_MAX) return 1;
+    gcs_axis[s][a] = e->caxis.value;
+    if (a == SDL_CONTROLLER_AXIS_TRIGGERLEFT || a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        const int t = a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT, was = trig[t], now = input_trigger_pulled(t, e->caxis.value, &trig[t]);
+        if (now != was) input_second_sdl(t ? PAD_TRIGGER_RIGHT : PAD_TRIGGER_LEFT, now);
+        return 1;
+    }
+    input_second_sticks(pad_axis(c, SDL_CONTROLLER_AXIS_LEFTX), -pad_axis(c, SDL_CONTROLLER_AXIS_LEFTY),
+                        pad_axis(c, SDL_CONTROLLER_AXIS_RIGHTX), -pad_axis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+    return 1;
+}
+static void test_pad2_frame(void) {
+    static const char *script; static int state = -1; static double t0; static unsigned held;
+    if (state < 0) { script = getenv("PWR_TEST_PAD2"); state = script != NULL; t0 = now_s(); }
+    if (!state) return;
+    static const char *const names[] = { "a", "b", "x", "y", "lb", "rb", "sright", "sleft", "sup", "sdown" };
+    static const int buttons[] = { SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+                                   SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER };
+    extern double nl_test_clock(double t0);
+    const double t = nl_test_clock(t0); unsigned want = 0;
+    for (const char *p = script; p && *p; ) {
+        char *end; const double at = strtod(p, &end);
+        if (end == p || *end != ':' || at > t) break;
+        want = 0;
+        for (p = end + 1; *p && *p != ','; ) {
+            const size_t n = strcspn(p, "+,");
+            for (int b = 0; b < 10; b++) if (strlen(names[b]) == n && !strncmp(p, names[b], n)) want |= 1u << b;
+            p += n; if (*p == '+') p++;
+        }
+        if (*p == ',') p++;
+    }
+    if (want == held) return;
+    for (int b = 0; b < 6; b++) if ((want ^ held) >> b & 1) input_second_sdl(buttons[b], want >> b & 1);
+    input_second_sticks((want >> 6 & 1 ? 32767 : 0) - (want >> 7 & 1 ? 32767 : 0), (want >> 8 & 1 ? 32767 : 0) - (want >> 9 & 1 ? 32767 : 0), 0, 0);
+    fprintf(stderr, "native: PWR_TEST_PAD2 at %.1f s: %#x\n", t, want);
+    held = want;
+}
 static int select_in_combo(int button) {   /* the Select button is in a combo with others: it acts when it comes up */
     const unsigned bit = input_combo_bit(button);
     for (int i = 0; i < COMBO_COUNT; i++) { const unsigned m = input_combo(i); if ((m & bit) && m != bit) return 1; }
@@ -2175,7 +2263,10 @@ static void dump_write(float paper, float peak, float knee, float desat) {   /* 
         if (hold == -2) { const char *e = getenv("PWR_HDR_DUMP_HOLD"); hold = e ? atol(e) : 0; }
         if (hold > 0) {
             if (!kept) { kw = target.w; kh = target.h; kept = malloc(one * (size_t)hold); if (!kept) { hold = 0; return; } }
-            if (nk < hold && target.w == kw && target.h == kh) memcpy(kept + one * (size_t)nk++, dump_ptr, one);
+            if (nk < hold && target.w == kw && target.h == kh) {
+                if (getenv("PWR_FI_SHOW")) { extern volatile unsigned g_fi_pictures; fprintf(stderr, "video: dump %d after picture %u\n", nk, g_fi_pictures); }
+                memcpy(kept + one * (size_t)nk++, dump_ptr, one);
+            }
             if (nk == hold) {
                 for (int i = 0; i < nk; i++) {
                     char fk[64]; snprintf(fk, sizeof fk, "hdr_dump_%d_game.rgba", i);
@@ -2371,7 +2462,7 @@ static void bottom_draw(const Img *sb, uint32_t idx) {
 #endif
 
 int video_frame(void) {
-    test_pad_frame();
+    test_pad_frame(); test_pad2_frame();
     {   /* PWR_TEST_STALL=<from s>,<every s>,<ms>: the main thread held that long now and then, from that run time on, as a
            controller scan after a Bluetooth reconnect held it (292 ms on 2026-11-19): the game's next frame then measures
            all of it */
@@ -2413,6 +2504,7 @@ int video_frame(void) {
             extern int nl_touchpad_event(const SDL_Event *e, float msx, float msy);
             if (nl_touchpad_event(&e, msx, msy)) continue;
         }
+        if (second_pad_event(&e)) continue;   /* two players: the second one's controller */
         if (combo_event(&e)) continue;   /* Quick save or Quick load on a gamepad combo: its last button goes no further */
         /* the settings overlay: F1 and Select (its binding) open and close it; while it shows, or waits for a key or button to
            bind, it takes the input. In a text field Select's key is the field's (Backspace by default: it closed the menu

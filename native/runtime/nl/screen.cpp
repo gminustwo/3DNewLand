@@ -51,6 +51,7 @@ double last_now = 0.0;
 bool MapFrame();   // (below: the touch screen shows a world map)
 
 float ViewAspectWanted(float ww, float wh) {
+    if (P::coop.load(std::memory_order_relaxed)) return P::WideAspect;
     if (P::aspect_4_3.load(std::memory_order_relaxed)) return P::FourThreeAspect;
     if (!P::widescreen.load(std::memory_order_relaxed)) return P::NativeAspect;
     if (wh <= 0.f) return P::WideAspect;
@@ -111,6 +112,7 @@ extern "C" void nl_scene_note(const char* path) {
     }
     scene_area.store(area, std::memory_order_relaxed);
     scene_kind.store(kind, std::memory_order_relaxed);
+    nl_coop_scene(kind);
 }
 
 extern "C" int nl_scene(void) { return scene_kind.load(std::memory_order_relaxed); }
@@ -190,7 +192,10 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
     const float want = ViewAspectWanted(ww, wh);
     const double dt = last_now > 0.0 ? std::clamp(now_s - last_now, 0.0, 0.1) : 0.0;
     last_now = now_s;
-    if (view_aspect <= 0.f || dt <= 0.0) view_aspect = want;
+    // (two players: at once, not eased by this computer's clock. The game's camera is made from it, and online both
+    // games must have the same in the same frames: a PC at 21:9 and a Mac at 16:9 drifted apart, 2026-12-17)
+    const bool fixed = P::coop.load(std::memory_order_relaxed);
+    if (view_aspect <= 0.f || dt <= 0.0 || fixed) view_aspect = want;
     else if (view_aspect != want) {
         const float step = static_cast<float>(dt / 0.3) * std::fabs(want - view_aspect) + 0.002f;
         view_aspect = view_aspect < want ? std::min(want, view_aspect + step) : std::max(want, view_aspect - step);
@@ -199,7 +204,7 @@ extern "C" void nl_compose(const uint8_t* bottom, double now_s, unsigned buttons
     {   // a world map's zoom (MapZoom), eased as the view's aspect is; otherwise the game's own camera
         static float zoom = 1.f;
         const float want_zoom = MapZoom(view_aspect);
-        if (dt <= 0.0) zoom = want_zoom;
+        if (dt <= 0.0 || fixed) zoom = want_zoom;
         else if (zoom != want_zoom) {
             const float step = static_cast<float>(dt / 0.3) * std::fabs(want_zoom - zoom) + 0.002f;
             zoom = zoom < want_zoom ? std::min(want_zoom, zoom + step) : std::max(want_zoom, zoom - step);
@@ -806,7 +811,8 @@ extern "C" int nl_injected_touch(uint32_t* buttons, int* x, int* y) {
 namespace {
 uint32_t Deref(uint32_t a) { return a >= 0x00100000u && a < 0x20000000u ? rd32(a) : 0; }
 uint32_t PlayerRecord() {
-    uint32_t r = Deref(Deref(0x28e68c));
+    static GameAddrOnce root{0x28e68c};
+    uint32_t r = Deref(Deref(root));
     for (uint32_t off : {0x14u, 0x1cu, 0x90u, 0x1b0u, 0x20u}) {
         if (!r) return 0;
         r = Deref(r + off);
@@ -820,11 +826,11 @@ std::atomic<uint32_t> course_full_time{0};   // the course's full time (22nds of
 constexpr uint32_t TimerCap = 21978;   // (its most: 999 seconds)
 extern "C" void nl_sm3dl_cheats_reset(void) { course_full_time.store(0, std::memory_order_relaxed); }   // (a save state loaded)
 extern "C" void nl_sm3dl_cheats_install(void) {
-    constexpr uint32_t TakeTime = 0x176a98, TakeTimeFound = 0x176aa4, SetTime = 0x176af0;
-    constexpr uint32_t TakeLife = 0x138c38;
+    const uint32_t TakeTime = Rel(0x176a98), TakeTimeFound = Rel(0x176aa4), SetTime = Rel(0x176af0);
+    const uint32_t TakeLife = Rel(0x138c38), Root = Rel(0x28e680), RootNext = Rel(0x28e670);   // (the running release's: release.h)
     // push {r4, lr}; mov r4, r0; bl (the object); mov r1, r4 (each); SetTime: mov r1, #0x16 after its bl; the cap
-    if (rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u || rd32(TakeTimeFound) != 0xE1A01004u ||
-        rd32(SetTime) != 0xE92D4010u || rd32(SetTime + 0xC) != 0xE3A01016u || rd32(0x176aec) != TimerCap) {
+    if (!TakeTime || !TakeTimeFound || !SetTime || rd32(TakeTime) != 0xE92D4010u || rd32(TakeTime + 4) != 0xE1A04000u || rd32(TakeTimeFound) != 0xE1A01004u ||
+        rd32(SetTime) != 0xE92D4010u || rd32(SetTime + 0xC) != 0xE3A01016u || rd32(Rel(0x176aec)) != TimerCap) {
         std::fprintf(stderr, "[cheats] the timer's code is not where it was expected: Stop the timer is off\n");
     } else {
         rt_add_call_hook(TakeTime, [](CPU* c) {
@@ -851,8 +857,8 @@ extern "C" void nl_sm3dl_cheats_install(void) {
         });
     }
     {   // push {r4, lr}; mov r4, r0; ...; ldr r0, [r4, #4]; mov r1, #0 (the first flag); ...; mov r1, #4 (the second)
-        constexpr uint32_t Hurt = 0x18fa50;
-        if (rd32(Hurt) != 0xE92D4010u || rd32(Hurt + 4) != 0xE1A04000u || rd32(Hurt + 0x18) != 0xE5940004u ||
+        const uint32_t Hurt = Rel(0x18fa50);
+        if (!Hurt || rd32(Hurt) != 0xE92D4010u || rd32(Hurt + 4) != 0xE1A04000u || rd32(Hurt + 0x18) != 0xE5940004u ||
             rd32(Hurt + 0x1C) != 0xE3A01000u || rd32(Hurt + 0x30) != 0xE3A01004u) {
             std::fprintf(stderr, "[cheats] the damage code is not where it was expected: Invincible is off\n");
         } else {
@@ -873,8 +879,8 @@ extern "C" void nl_sm3dl_cheats_install(void) {
         }
     }
     // push {r4, lr}; ...; ldrsh r1, [r0, #0x3e]; the root's code: ldr r0, [pc, #4]; ldr r0, [r0]; ldr r0, [r0, #0x14]
-    if (rd32(TakeLife) != 0xE92D4010u || rd32(TakeLife + 0x14) != 0xE1D013FEu || rd32(0x28e680) != 0xE59F0004u ||
-        rd32(0x28e670) != 0xE5900014u) {
+    if (!TakeLife || !Root || !RootNext || rd32(TakeLife) != 0xE92D4010u || rd32(TakeLife + 0x14) != 0xE1D013FEu || rd32(Root) != 0xE59F0004u ||
+        rd32(RootNext) != 0xE5900014u) {
         std::fprintf(stderr, "[cheats] the lives' code is not where it was expected: Infinite lives is off\n");
         return;
     }
@@ -894,8 +900,8 @@ extern "C" void nl_sm3dl_cheats_install(void) {
 // with PWR_CALL_TRACE: not run when he is hurt or stomps an enemy). The life is taken (0x138c38) only at the end of the
 // death's scene, about a second later: that one is felt only if this one was not.
 extern "C" void nl_sm3dl_rumble_install(void) {
-    constexpr uint32_t DeathBegins = 0x31a1a8;
-    if (rd32(DeathBegins) != 0xE92D4030u || rd32(DeathBegins + 4) != 0xE24DD04Cu) {
+    const uint32_t DeathBegins = Rel(0x31a1a8);
+    if (!DeathBegins || rd32(DeathBegins) != 0xE92D4030u || rd32(DeathBegins + 4) != 0xE24DD04Cu) {
         std::fprintf(stderr, "[input] vibration: Mario's death is not where it was expected: it is felt when his life is taken\n");
         return;
     }
@@ -911,7 +917,10 @@ extern "C" void nl_sm3dl_rumble_install(void) {
 // first (the cut mended with the next pointer it had on entry), so the function hangs it at the end once, as a request
 // queued again would be on the 3DS, and every request behind it stays queued. Logged each time (the first 20).
 namespace {
-constexpr uint32_t QueueWithTable = 0x1fb0c8, Queue = 0x1fb0d0, QueueLocked = 0x1fb0f8;
+// The Korean and Taiwanese games have the same function compiled another way, and the list a word further on in its owner
+// (QueueList: the word after the lock says which).
+GameAddrOnce QueueWithTable{0x1fb0c8}, Queue{0x1fb0d0}, QueueLocked{0x1fb0f8};
+uint32_t QueueList = 0x2c;
 struct QueueEntry {
     uint32_t owner, node, next;
 };
@@ -933,10 +942,14 @@ extern "C" void nl_sm3dl_fixes_install(void) {
     // of that, 0x326F2C, answer yes; the save is left as it is until the button is used)
     if (std::getenv("PWR_NL_TEST_LUIGI"))
         for (const uint32_t back : {0x17C010u, 0x17C258u, 0x17C5D8u, 0x32B2F8u, 0x3693F0u})
-            rt_add_call_hook(back, [](CPU* c) { c->r[0] = 1; });
+            rt_add_call_hook(Rel(back), [](CPU* c) { c->r[0] = 1; });
     // ldr r0, [r0, #0x68]; push {r3-r7, lr}; str r0, [r1, #0x14] (r0 = 0); after the lock's bl: ldr r0, [r4, #0x2c]
-    if (rd32(QueueWithTable) != 0xE5900068u || rd32(Queue) != 0xE92D40F8u || rd32(Queue + 0xC) != 0xE5810014u ||
-        rd32(QueueLocked) != 0xE594002Cu || rd32(0x1fb114) != 0xE1A00001u) {
+    // (Korea, Taiwan: push {r4-r6, lr}; after the lock ldr r0, [r4, #0x30]; the owner in r4 and the request in r5 there too)
+    const bool later = Queue && rd32(Queue) == 0xE92D4070u;
+    if (later) QueueList = 0x30;
+    if (!QueueWithTable || !Queue || !QueueLocked || !Rel(0x1fb114) || rd32(QueueWithTable) != 0xE5900068u ||
+        (!later && rd32(Queue) != 0xE92D40F8u) || rd32(Queue + 0xC) != 0xE5810014u || (later && rd32(Queue + 0x1C) != 0xE1A05001u) ||
+        rd32(QueueLocked) != (0xE5940000u | QueueList) || rd32(Rel(0x1fb114)) != 0xE1A00001u) {
         std::fprintf(stderr, "nl: the job queue's code is not where it was expected: a request queued twice is not mended\n");
         return;
     }
@@ -949,11 +962,11 @@ extern "C" void nl_sm3dl_fixes_install(void) {
         if (!e || !e->node || e->owner != c->r[4] || e->node != c->r[5]) return;
         const QueueEntry q = *e;
         *e = QueueEntry{};
-        uint32_t prev = 0, at = rd32(q.owner + 0x2c);
+        uint32_t prev = 0, at = rd32(q.owner + QueueList);
         for (int steps = 0; at && steps < 4096; steps++) {
             if (at == q.node) {   // in the list already: out of its place, the rest of the list behind it kept
                 if (prev) wr32(prev + 0x14, q.next);
-                else wr32(q.owner + 0x2c, q.next);
+                else wr32(q.owner + QueueList, q.next);
                 static std::atomic<int> told{0};
                 if (told.fetch_add(1, std::memory_order_relaxed) < 20)
                     std::fprintf(stderr, "nl: a job request queued while still queued (%08x in %08x's list, %d ahead of it): hung at the "

@@ -741,3 +741,5 @@ void log_settings_changes(const char *before, const char *after) {
     if (at) fprintf(stderr, "settings: changed: %s\n", line);
     free(a); free(b);
 }
+
+const char *nl_version(void) { return NL_NATIVE_VERSION; }   /* (online co-op: both copies' must be the same) */

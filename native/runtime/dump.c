@@ -234,12 +234,16 @@ int dump_ncch(DumpFile *d, uint8_t h[0x200], uint64_t *ncch_offset, int *plain) 
 }
 
 int g_release = NL_USA;
-static const uint64_t programs[NL_RELEASES] = { 0x0004000000054000ull, 0x0004000000053F00ull, 0x0004000000054100ull };
+static const uint64_t programs[NL_RELEASES] = { 0x0004000000054000ull, 0x0004000000053F00ull, 0x0004000000054100ull, 0x0004000000089D00ull, 0x0004000000089E00ull };
 int dump_release_of(uint64_t program) {
     for (int r = 0; r < NL_RELEASES; r++) if (programs[r] == program) return r;
     return -1;
 }
-const char *dump_release_name(int r) { return r == NL_USA ? "USA" : r == NL_EUROPE ? "Europe" : r == NL_JAPAN ? "Japan" : "?"; }
+const char *dump_release_name(int r) {
+    static const char *const names[NL_RELEASES] = { "USA", "Europe", "Japan", "Korea", "Taiwan" };
+    return r >= 0 && r < NL_RELEASES ? names[r] : "?";
+}
+const char *dump_release_code(int r) { return r == NL_EUROPE || r == NL_JAPAN ? "europe" : r == NL_KOREA || r == NL_TAIWAN ? "korea" : "core"; }
 uint64_t dump_release_program(int r) { return r >= 0 && r < NL_RELEASES ? programs[r] : 0; }
 
 /* ---- SHA-256 (FIPS 180-4) ---- */

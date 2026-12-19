@@ -12,6 +12,8 @@
 //   file select) are chosen with the buttons, as with a controller (a tap there does not reach the game). Not over the
 //   settings or the launcher. Hidden once a controller or keyboard is used, back at the next touch. CONTROLS tab: Touch
 //   controls (on by default; Android only).
+// - CONTROLS tab: Touch buttons (#39, from the discussions): dark with the letters in the game's colors, or white with
+//   black letters.
 // - PWR_TEST_TOUCHES=<s>:<finger>:<x>,<y>|up,...: fingers put down, moved (the same finger again) and lifted at those
 //   times (from the quick load with PWR_TEST_FROM_LOAD), x and y fractions of the window (a test on any computer).
 #include <SDL.h>
@@ -310,8 +312,11 @@ extern "C" void nl_touchpad_draw(float w, float h) {
     unsigned held = 0;
     for (int i = 0; i < st.nfingers; i++) if (st.fingers[i].owner >= 0 && st.fingers[i].owner < Count) held |= 1u << st.fingers[i].owner;
     const float u = st.u, line = std::max(1.5f, u * .06f);
-    const ImU32 rim = IM_COL32(255, 247, 230, 150), rim_lit = IM_COL32(255, 156, 40, 235);
-    const ImU32 fill = IM_COL32(30, 17, 10, 95), fill_lit = IM_COL32(60, 34, 16, 185);
+    const bool white = NL::Presentation::touch_white.load(std::memory_order_relaxed);
+    const ImU32 rim = white ? IM_COL32(20, 20, 20, 120) : IM_COL32(255, 247, 230, 150), rim_lit = IM_COL32(255, 156, 40, 235);
+    const ImU32 fill = white ? IM_COL32(255, 255, 255, 150) : IM_COL32(30, 17, 10, 95);
+    const ImU32 fill_lit = white ? IM_COL32(255, 255, 255, 230) : IM_COL32(60, 34, 16, 185);
+    const ImU32 black = IM_COL32(16, 16, 16, 235);
     ImFont* font = ImGui::GetFont();
     for (int b = 0; b < Count; b++) {
         const Button& k = st.buttons[b];
@@ -327,23 +332,24 @@ extern "C" void nl_touchpad_draw(float w, float h) {
         if (k.shape == ArrowLeft || k.shape == ArrowRight) {
             const float s = k.hw * .45f, dir = k.shape == ArrowLeft ? -1.f : 1.f;
             draw->AddTriangleFilled({k.x + dir * s, k.y}, {k.x - dir * s * .7f, k.y - s}, {k.x - dir * s * .7f, k.y + s},
-                                    lit ? rim_lit : IM_COL32(255, 247, 230, 200));
+                                    lit ? rim_lit : white ? black : IM_COL32(255, 247, 230, 200));
             continue;
         }
         const float size = k.shape == Pill && std::strlen(k.label) > 1 ? k.hh * 1.05f : k.hh * 1.15f;
         const ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0.f, k.label);
         ImU32 ink = k.ink;
-        if (!lit) ink = (ink & 0x00FFFFFFu) | (215u << 24);
+        if (white) ink = black;
+        else if (!lit) ink = (ink & 0x00FFFFFFu) | (215u << 24);
         draw->AddText(font, size, {k.x - t.x * .5f, k.y - t.y * .5f}, ink, k.label);
     }
     {   // the stick: its base where its finger landed (else at rest), the knob over it
         float bx, by;
         if (st.stick_held) { bx = st.stick_x; by = st.stick_y; } else StickRest(&bx, &by);
         const float rad = StickRadius();
-        draw->AddCircleFilled({bx, by}, rad, IM_COL32(30, 17, 10, st.stick_held ? 110 : 70), 48);
+        draw->AddCircleFilled({bx, by}, rad, white ? IM_COL32(255, 255, 255, st.stick_held ? 120 : 80) : IM_COL32(30, 17, 10, st.stick_held ? 110 : 70), 48);
         draw->AddCircle({bx, by}, rad, st.stick_held ? rim_lit : rim, 48, line);
         const ImVec2 knob{bx + st.knob_x * rad, by + st.knob_y * rad};
-        draw->AddCircleFilled(knob, .9f * u, st.stick_held ? IM_COL32(255, 247, 230, 170) : IM_COL32(255, 247, 230, 110), 40);
+        draw->AddCircleFilled(knob, .9f * u, white ? IM_COL32(255, 255, 255, st.stick_held ? 240 : 190) : st.stick_held ? IM_COL32(255, 247, 230, 170) : IM_COL32(255, 247, 230, 110), 40);
         draw->AddCircle(knob, .9f * u, IM_COL32(30, 17, 10, 160), 40, line);
     }
 }

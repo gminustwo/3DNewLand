@@ -776,9 +776,13 @@ extern "C" void nl_damage_hooks_install(void) {
 
 // A save state was loaded: the objects found on the game's heaps are other ones now (or none), the calls queued meant
 // for the old ones.
+extern "C" void nl_coop_loaded(void);           // (nl/coop.cpp)
 extern "C" void nl_sm3dl_cheats_reset(void);   // (nl/screen.cpp: Super Mario 3D Land's course time)
+extern "C" void nl_camera_loaded(void);        // (nl/camera_fov.cpp: the widenings noted)
 extern "C" void nl_cheats_reset(void) {
     nl_sm3dl_cheats_reset();
+    nl_camera_loaded();
+    nl_coop_loaded();
     std::lock_guard<std::mutex> guard(lock);
     calls.clear();
     radar.object = 0;
