@@ -124,6 +124,11 @@ uint64_t __wrap_st_create_context(uint64_t api, uint64_t pipe, uint64_t visual, 
     return g_gl_last = __real_st_create_context(api, pipe, visual, share ? share : g_gl_share, options, no_error);
 }
 
+/* std::filesystem's copies give the copy the first file's permissions; the SD card has none, and the C library's "not
+   implemented" made each copy fail (the saves' backups and imports). Nothing to do, then. (--wrap=fchmod, chmod) */
+int __wrap_fchmod(int fd, mode_t mode) { (void)fd; (void)mode; return 0; }
+int __wrap_chmod(const char *path, mode_t mode) { (void)path; (void)mode; return 0; }
+
 /* rename over a file that is there, as the rest of the program takes it (the game's saves, the settings: written beside
    the old file, then put in its place): Horizon refuses it, and every save after the first failed. The old file is kept
    under another name until the new one is in its place, and put back when that fails. (--wrap=rename: std::filesystem's
