@@ -889,24 +889,29 @@ int main(int argc, char **argv) {   /* SDL_main */
 #endif
 
 #ifdef __SWITCH__
-/* The Switch (nx.c) runs one of the two in each start of the .nro, as the Android app does: the launcher (no
-   arguments), whose Play has the homebrew loader start the .nro again with the game's arguments, or the game. The game
-   ends the whole program (Quit, Restart, its end, a failure to start), back to the Switch's HOME menu: its threads
-   cannot all be stopped, and the homebrew loader would start the next .nro beside them. */
+/* The Switch (nx.c) starts no second program, so the launcher (no arguments) and the game run one after the other in this
+   one: Play closes the launcher's window (nl_nx_play keeps the game's arguments), then the game opens its own. One log
+   has both. The end of either ends the whole program (Quit, Restart, a failure to start), back to the Switch's HOME
+   menu: its threads cannot all be stopped, and the homebrew loader would start the next .nro beside them. */
 static int nl_main(int argc, char **argv);
 int main(int argc, char **argv) {
     nl_nx_start(&argc, &argv);   /* the .nro's folder (user/ beside it), nxlink's console, user/switch-args.txt */
-    if (argc > 1) {
-        mkdir("user", 0777);
-        log_start("user/logs");   /* this session's own log (log.c); the launcher's is its own */
-        video_keep_crashed_log(log_path());   /* (a start that ended while opening the graphics: video.c) */
-        user_env_file();
-        nl_nx_clocks();
+    mkdir("user", 0777);
+    log_start("user/logs");   /* this session's log (log.c), the launcher's lines in it too */
+    video_keep_crashed_log(log_path());   /* (a start that ended while opening the graphics: video.c) */
+    user_env_file();
+    nl_nx_clocks();
+    const int launcher = argc <= 1 || !strcmp(argv[1], "--launcher") || !strcmp(argv[1], "--direct");
+    int r = nl_main(argc, argv);
+    if (launcher && nl_nx_play_args(&argc, &argv)) {   /* Play: the game (it ends the program itself) */
+        extern void nl_overlay_launcher_done(void);
+        nl_overlay_launcher_done();
+        r = nl_main(argc, argv);
     }
-    const int r = nl_main(argc, argv);
+    else if (launcher) { log_finish("the launcher was closed"); nl_nx_game_end(); }
     fflush(NULL);
-    if (argc > 1) { log_finish("the game could not start"); nl_nx_game_end(); }   /* (the log says why) */
-    return r;   /* the launcher's end: back to the homebrew menu, or on to the game (Play: nl_android_relaunch) */
+    log_finish("the game could not start"); nl_nx_game_end();   /* (the log says why) */
+    return r;
 }
 #undef main
 #define main nl_main

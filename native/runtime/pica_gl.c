@@ -1194,7 +1194,13 @@ int pica_gl_init(void) {
             setup_program(prog_cpu[nd]);
             if (vs_int_sh && (prog_interp[nd] = nl_gl_link("pica_vs", vs_int_sh, fs_gen_sh[nd]))) setup_program(prog_interp[nd]);
         }
+#ifdef __SWITCH__
+        /* the vertex shaders on the CPU (pica_sw.c's NEON): as GLSL in Mesa 20.1's nouveau they drew torn shapes, and
+           compiling one held the game for seconds (2026-12-19, a course in Eden). PWR_GL_GPU_VS=1: on the GPU (A/B) */
+        gpu_vs = prog_interp[0] && prog_interp[1] && getenv("PWR_GL_GPU_VS");
+#else
         gpu_vs = prog_interp[0] && prog_interp[1] && !getenv("PWR_GL_CPU_VS");
+#endif
     }
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ubo_align); if (ubo_align < 16) ubo_align = 16;
     {   /* the draws' buffer: within the driver's texel count for its R32UI view */

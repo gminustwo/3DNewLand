@@ -28,6 +28,7 @@ body:
         - Steam Deck (the AppImage)
         - Linux desktop, x86_64 (the AppImage)
         - Android (the APK)
+        - Nintendo Switch (the .nro)
         - Built from source
     validations:
       required: true
@@ -61,6 +62,7 @@ body:
         - **Windows**: `user\logs` next to `3dnewland.exe` (or `%LOCALAPPDATA%\3dnewland\user\logs` if that folder can't be written)
         - **Steam Deck / Linux**: `user/logs` beside the AppImage (or `~/.local/share/3dnewland/user/logs` if that folder can't be written)
         - **Android**: `Android/data/io.github.gminustwo.newland/files/user/logs` (if the game didn't start at all, `launcher.log` in the `user` folder too)
+        - **Nintendo Switch**: `switch/3dnewland/user/logs` on the SD card
 
         A later start writes a newer log and never overwrites this one. It lists your settings, your PC, the frame rate every 30 seconds, the courses loaded, and what the game was doing in a freeze or a crash. Your home folder is written as `%USERPROFILE%` or `~`, so you can attach it as it is.
       placeholder: "Drop 3dnewland_<date>_<time>.log here"

@@ -73,6 +73,9 @@
 #include "android.h"
 #include "user_move.h"
 #endif
+#ifdef __SWITCH__
+#include "nx.h"
+#endif
 #include "dump.h"
 #include "ini.h"
 #include "mods.h"
@@ -108,6 +111,10 @@ SDL_Window* video_window(void);
 int video_option(const char* name, const char* value);
 void nl_overlay_start(int fullscreen, int resolution, int vsync, int volume, int aniso, int fsr, int power_saving);
 void nl_overlay_launcher(int on);
+#ifdef __SWITCH__
+void nl_overlay_launcher_done(void);
+void video_keep_open(void);
+#endif
 void nl_overlay_reload(void);
 void nl_mods_init(const char* user, const char* settings, const char* exe);
 void video_keep_crashed_log(const char* log);
@@ -875,7 +882,7 @@ void CheckCode() {
                    dump_release_name(g_release) + " one.";
         }
     }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__SWITCH__)
     // the game can start: the program that starts it without the launcher (RecompLauncher starts it its own way, and
     // its updates own the program's folder)
     if (code == Code::Ready && !UnderRecompLauncher()) WriteDirect();
@@ -1439,7 +1446,7 @@ std::string Build(const std::string& game, bool android) {
 }
 
 void StartBuild(bool android) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
     return;   // built on a PC (Build for Android there)
 #endif
     std::string game;
@@ -1496,6 +1503,8 @@ bool CanBrowse() {
     return true;
 #elif defined(__ANDROID__)
     return true;   // the system's picker (PickFiles); a game file put in the user folder is found there too (FindGame)
+#elif defined(__SWITCH__)
+    return false;   // no file dialog: the game file is found in the user folder on the SD card (FindGame)
 #else
     return std::system("command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1") == 0;
 #endif
@@ -1867,7 +1876,7 @@ std::string ImportSaves(const fs::path& from, fs::path& backup) {
 
 // The Android app has no folder dialog: its Find saves looks through the whole user folder, where a PC copies them
 // over USB (#76), leaving out the saves an import replaced (nl/save-backups).
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
 constexpr bool SavesFromUserFolder = true;
 #else
 constexpr bool SavesFromUserFolder = false;
@@ -2796,6 +2805,8 @@ bool ReportCanceled() {
 bool ReportOption() {
 #ifdef __ANDROID__
     return *NL_REPORT_CLIENT_ID != 0;
+#elif defined(__SWITCH__)
+    return false;   // nothing here to send one with: the log is copied from the SD card
 #else
     static const bool curl = !SystemTool("curl").empty();
     return *NL_REPORT_CLIENT_ID != 0 && curl;
@@ -3461,6 +3472,19 @@ bool StartGame() {
         nl_android_relaunch(static_cast<int>(argv.size()), argv.data());
     }
 #endif
+#ifdef __SWITCH__
+    {   // the game in this same program once the launcher has closed (main.c): the Switch starts no second one
+        std::fprintf(stderr, "launcher: starting the game\n");
+        setenv("NL_STARTED_BY", started_by, 1);
+        std::vector<const char*> argv;
+        for (const std::string& a : args) argv.push_back(a.c_str());
+        nl_nx_play(static_cast<int>(argv.size()), argv.data());
+        video_keep_open();   // its window is the game's next
+        std::scoped_lock lock{S.lock};
+        S.quit = true;
+        return true;
+    }
+#endif
     // The game writes its own log, one file for each session (user/logs, runtime/log.c; until 2026-11-19 this handle's
     // user/3dnewland.log, which each start wrote over), and says in it how it was started
 #ifdef _WIN32
@@ -3523,6 +3547,8 @@ void Publish() {
         s.pick_progress = S.pick_progress;
         for (int i = 0; i < 2; i++) { s.pick_note[i] = S.pick_note[i]; s.pick_bad[i] = S.pick_bad[i]; }
         if (S.place == Snapshot::Place::Moving || S.pick) s.can_play = false;
+#elif defined(__SWITCH__)
+        s.can_build = false;   // built on a PC (its Build for Android: the same code runs on the Switch)
 #else
         s.android_build = true;
         s.android_note = S.android_note;
@@ -3595,7 +3621,7 @@ std::string NlHideHome(const std::string& s) { return HideHome(s); }
 extern "C" void nl_report_game_start(const char* user_dir) {
     S.user = FromUtf8(user_dir && *user_dir ? user_dir : "user");
     game_reports = ReportOption();
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__SWITCH__)
     // Quit to the launcher wherever a launcher's process waits for the game (its window or not): since closing the game
     // ends the program (Launcher), it is the way back to the launcher's window
     if (std::getenv("NL_STARTED_BY")) game_has_launcher = true;
@@ -3627,7 +3653,7 @@ extern "C" void nl_report_stop(void) {
 
 /// AlonBorodAHub's 60 FPS patch as a game mod (StartFps60Install): offered where curl is
 extern "C" int nl_fps60_option(void) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
     return 0;
 #else
     return g_release != NL_USA || SystemTool("curl").empty() ? 0 : 1;   // (made for the USA game alone)
@@ -3662,8 +3688,12 @@ extern "C" void nl_launcher_action(int kind, const char* text) {
         if (ready) {
             nl_settings_save();
             recomp_saves_pause();   // save sync: the game's process takes over (a transfer under way finishes first)
+#ifdef __SWITCH__
+            StartGame();
+#else
             if (StartGame()) video_show(0);
             else recomp_saves_resume();
+#endif
         }
         break;
     }
@@ -3849,6 +3879,16 @@ void Setup(bool own_log = true) {
     fs::current_path(S.root, e);   // the game runs here too: its paths are user/...
     S.user = S.root / "user";
     S.settings = S.user / "nl" / "settings.ini";
+#ifdef __SWITCH__
+    {   // the first start: what the Switch can keep up with, in place of a PC's 4x and 60 FPS (the menu changes it)
+        std::error_code e;
+        if (!fs::exists(S.settings, e)) {
+            fs::create_directories(S.settings.parent_path(), e);
+            WriteText(S.settings, "[General]\nframe_rate=30\n[native]\nresolution=2\nfilter=linear\n");
+        }
+    }
+    own_log = false;   // the session's log has the launcher's lines too: the game runs in this same program (main.c)
+#endif
     if (!own_log) setvbuf(stderr, nullptr, _IONBF, 0);
     else {   // the launcher's own log (a program without a console has no stderr)
         const fs::path log = S.user / "launcher.log";
@@ -3875,7 +3915,7 @@ void Setup(bool own_log = true) {
         std::fprintf(stderr, "launcher: the folder the saves are kept in isn't there: %s\n", HideHome(KeptFolder()).c_str());
 }
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
 // A game file copied into the user folder (or its game/ folder): the first that can be the game, else the first found
 std::string FindGame() {
     std::string first;
@@ -3896,7 +3936,7 @@ std::string FindGame() {
 
 void ReadGame() {
     std::string game = Trim(ReadText(S.user / "nl" / "game-path.txt"));
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
     std::error_code e;
     if (game.empty() || !fs::is_regular_file(FromUtf8(game), e)) {   // copied in over USB: found there
         game = FindGame();
@@ -3908,6 +3948,8 @@ void ReadGame() {
     S.game_note = CheckGame(S.game);
 #ifdef __ANDROID__
     if (S.game.empty()) S.game_note = "Choose your game file with Browse...: a decrypted .3ds, .cci, .cxi or .zcci on this phone.";
+#elif defined(__SWITCH__)
+    if (S.game.empty()) S.game_note = "Copy your game file, a decrypted .3ds, .cci, .cxi or .zcci, to the SD card's switch/3dnewland/user folder, then start 3DNewLand again.";
 #endif
 }
 
@@ -3954,7 +3996,9 @@ int Launcher() {
                  : S.gpu_driver.empty() ? "the system's" : S.gpu_driver.c_str());
 #endif
     Publish();
-#ifndef __ANDROID__
+#ifdef __SWITCH__
+    // no updates of its own yet: a new 3dnewland.nro is copied over this one
+#elif !defined(__ANDROID__)
     // a newer release (the updates section); not under RecompLauncher, which brings each release itself
     if (!S.update_checker.joinable() && !UnderRecompLauncher())   // (a game started without the launcher made its own look: its result is kept)
         S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });
@@ -4103,6 +4147,11 @@ int PlayWithoutLauncher(const char* how) {
         return Launcher();
     }
     started_by = how;
+#ifdef __SWITCH__
+    (void)own_updates;
+    StartGame();   // the game follows in this same program (main.c)
+    return 0;
+#endif
 #ifndef __ANDROID__
     if (own_updates) S.update_checker = std::thread([] { CleanUpdate(); CheckForUpdate(); });
 #endif

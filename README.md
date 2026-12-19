@@ -50,7 +50,7 @@ shown: its menus are drawn over the game and its buttons are on your controller.
 1. Download the newest release for your system from
    [Releases](https://github.com/gminustwo/3DNewLand/releases/latest): the Windows zip, the
    Linux AppImage (Steam Deck too) or the macOS zip (Apple Silicon). For Android, see
-   [On Android](#on-android).
+   [On Android](#on-android); for a Switch with homebrew, [On Switch](#on-switch-homebrew).
 2. Unpack it anywhere you can write to. Your saves, settings and logs go in a `user` folder
    beside the program (beside the AppImage on Linux; on a Mac in
    `~/Library/Application Support/3dnewland`, or in a `user` folder you make beside
@@ -97,6 +97,22 @@ used). Android's Back button opens the settings. It can't build the native code 
 Both can also be put in place by hand over USB, after the app's first start: the game file in
 `Android/data/io.github.gminustwo.newland/files/user`, and the `recomp-android` folder in the
 `user/nl` folder there. The app then finds them by itself.
+
+### On Switch (homebrew)
+
+**Very experimental:** it has only been run in an emulator so far, never on a real Switch, and it was slow there in
+courses. It needs a Switch that already runs Atmosphère and the homebrew menu, and a game to start the menu from.
+
+1. Unzip `3dnewland-<version>-switch.zip` to the top of the SD card: it makes `switch/3dnewland/3dnewland.nro`.
+2. On a PC, with your game file chosen: GAME tab, **Build for Android** (a few minutes). The Switch runs the same code.
+3. Copy your game file to `switch/3dnewland/user` on the SD card, and the PC's `user/nl/recomp-android` folder to
+   `switch/3dnewland/user/nl`.
+4. Hold **R** while starting any game, until the homebrew menu opens, and choose 3DNewLand there. Started from the
+   album, the homebrew menu has too little memory for it.
+
+The first start takes a while (it compiles its shaders). It starts at 2x resolution and 30 FPS; the settings change both.
+Restart and Quit go back to the HOME menu. It has no online play, in-app updates, mod downloads or bug report sign-in:
+for a new version, copy the new `.nro` over the old one.
 
 The app has no in-app update: install a newer APK over it, and your saves and settings stay.
 If its launcher then says the native code was built for another version, build it again on
@@ -258,6 +274,7 @@ settings lists your session logs by date and time and opens the form. What to ha
   - Steam Deck / Linux: `user/logs` beside the AppImage (or
     `~/.local/share/3dnewland/user/logs` if that folder can't be written)
   - Android: `Android/data/io.github.gminustwo.newland/files/user/logs` (over USB from a PC)
+  - Switch: `switch/3dnewland/user/logs` on the SD card
 
   It lists your settings, your PC, the frame rate every 30 seconds, where you were, and what
   the game was doing in a freeze or a crash. Your home folder is written as `%USERPROFILE%`
@@ -316,6 +333,16 @@ cd native/android
 
 `NL_ANDROID_KEYSTORE`, `NL_ANDROID_KEYSTORE_PASS` and `NL_ANDROID_KEY_ALIAS` sign it with your
 key.
+
+### Switch
+
+devkitPro's devkitA64, libnx, switch-mesa, switch-sdl2, switch-libpng and switch-zstd, and the Vulkan SDK (its headers and `glslc`):
+
+```sh
+cmake -S native -B build-switch -G Ninja -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build-switch
+python tools/package/switch.py build-switch   # -> dist/3dnewland-<version>-switch.zip
+```
 
 ### The native code by hand
 

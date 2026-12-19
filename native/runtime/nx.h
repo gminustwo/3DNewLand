@@ -1,6 +1,6 @@
 /* The Switch's side of the program (nx.c): 3dnewland.nro, started from Atmosphere's homebrew menu. The launcher and
- * the game each run as a start of their own, as in the Android app: Play has the homebrew loader start the .nro again
- * with the game's arguments, and the game's end starts it again as the launcher. The user folder is beside the .nro
+ * the game run one after the other in the same program (nl_nx_play: the Switch starts no second one); the end of either
+ * goes back to the HOME menu. The user folder is beside the .nro
  * (sdmc:/switch/3dnewland/user), where a PC copies the game file and the native code (Build for Android: the same
  * AArch64 code, loaded by nx.c's own loader). The Switch also gives the functions of android.h that make sense there
  * (nl_android_root, nl_android_module, nl_android_relaunch, nl_android_open_url, nl_android_http, the performance
@@ -18,6 +18,12 @@ extern "C" {
    the start's arguments, from user/switch-args.txt when the homebrew loader gave none and that file is there (a test:
    one argument a line, as the launcher's Play would give them; the file is removed once read). */
 void nl_nx_start(int *argc, char ***argv);
+/* The launcher's Play: the game's arguments (the program's name first), copied; main.c takes them once the launcher has
+   closed (1; 0 when there was no Play) and runs the game with them */
+void nl_nx_play(int argc, const char *const *argv);
+int nl_nx_play_args(int *argc, char ***argv);
+/* OpenGL contexts made while this is on share their objects with the one made before it (video_gl.c) */
+void nl_nx_gl_share(int on);
 /* The game's start: the processor at its fastest official clock (1785 MHz, the boost the Switch's own games load
    with), the GPU at the docked clock while docked; what was set is logged. nl_nx_clocks_restore puts the system's
    back (the game's end). */

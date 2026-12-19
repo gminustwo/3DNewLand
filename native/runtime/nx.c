@@ -80,6 +80,9 @@ void nl_nx_start(int *argc, char ***argv) {
     }
     mkdir(g_root, 0777);
     if (chdir(g_root)) fprintf(stderr, "native: could not enter %s\n", g_root);
+    if (*argc < 1) {   /* a loader that gives not even the program's name (an emulator) */
+        static char *only[2]; only[0] = g_nro; only[1] = NULL; *argc = 1; *argv = only;
+    }
     /* user/switch-args.txt: a start's arguments, when the loader gave none (an emulator, a test) */
     if (*argc <= 1) {
         FILE *f = fopen("user/switch-args.txt", "r");
@@ -104,6 +107,54 @@ const char *nl_android_root_missing(void) { return ""; }
 int nl_android_sd_root(char *out, size_t n) { (void)out; (void)n; return 0; }
 int nl_android_set_root(const char *path) { (void)path; return -1; }
 const char *nl_android_module(const char *path) { return path; }
+
+/* OpenGL's lock (switch/include/nl_gl_lock.h) */
+static RMutex g_gl_lock;
+int nl_gl_lock(void) { rmutexLock(&g_gl_lock); return 1; }
+void nl_gl_unlock(const int *held) { (void)held; rmutexUnlock(&g_gl_lock); }
+
+/* OpenGL contexts that share their textures, buffers, programs and fences. devkitPro's EGL for Mesa 20.1 takes
+   eglCreateContext's share_context and then makes every context alone (switch_create_context gives Mesa's state tracker
+   no context to share with), so the GX worker's picture did not exist in the presenter's context: a black screen. Mesa's
+   own function below it does share: between nl_nx_gl_share(1) and (0), it is given the last context made. */
+static uint64_t g_gl_last, g_gl_share;
+void nl_nx_gl_share(int on) { g_gl_share = on ? g_gl_last : 0; }
+uint64_t __real_st_create_context(uint64_t api, uint64_t pipe, uint64_t visual, uint64_t share, uint64_t options, uint64_t no_error);
+uint64_t __wrap_st_create_context(uint64_t api, uint64_t pipe, uint64_t visual, uint64_t share, uint64_t options, uint64_t no_error) {
+    return g_gl_last = __real_st_create_context(api, pipe, visual, share ? share : g_gl_share, options, no_error);
+}
+
+/* rename over a file that is there, as the rest of the program takes it (the game's saves, the settings: written beside
+   the old file, then put in its place): Horizon refuses it, and every save after the first failed. The old file is kept
+   under another name until the new one is in its place, and put back when that fails. (--wrap=rename: std::filesystem's
+   comes here too) */
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to) {
+    if (!__real_rename(from, to)) return 0;
+    const int why = errno;
+    struct stat a, b; char old[1100];
+    if (!strcmp(from, to) || stat(from, &a) || stat(to, &b) || !S_ISREG(a.st_mode) || !S_ISREG(b.st_mode) ||
+        snprintf(old, sizeof old, "%s.old~", to) >= (int)sizeof old) { errno = why; return -1; }
+    remove(old);
+    if (__real_rename(to, old)) { errno = why; return -1; }
+    if (__real_rename(from, to)) { const int e = errno; __real_rename(old, to); errno = e; return -1; }
+    remove(old);
+    return 0;
+}
+
+/* The launcher's Play: the game's arguments, kept until the launcher has closed (main.c then runs the game) */
+static char **g_play_argv; static int g_play_argc;
+void nl_nx_play(int argc, const char *const *argv) {
+    char **a = calloc((size_t)argc + 1, sizeof *a);
+    if (!a) return;
+    for (int i = 0; i < argc; i++) a[i] = strdup(argv[i]);
+    g_play_argv = a; g_play_argc = argc;
+}
+int nl_nx_play_args(int *argc, char ***argv) {
+    if (!g_play_argv) return 0;
+    *argc = g_play_argc; *argv = g_play_argv; g_play_argv = NULL;
+    return 1;
+}
 
 /* The next start: the homebrew loader runs this .nro again once this one has ended, with these arguments (one string,
    each argument in double quotes, as the loader splits them). Without a loader that can (an emulator), the program
@@ -243,6 +294,28 @@ static int chunk_on(uint32_t c) { return g_committed[c >> 3] >> (c & 7) & 1; }
 int nl_nx_guest_present(uint32_t addr) { return chunk_on(addr / GUEST_CHUNK); }
 static Handle own_process(void) { Handle p = envGetOwnProcessHandle(); return p == INVALID_HANDLE ? CUR_PROCESS_HANDLE : p; }
 
+/* Memory from the heap that can be mapped as a program's own: whole pages with nothing else holding them. What the
+   graphics driver freed may still be marked as the GPU's for a while (svcMapProcessCodeMemory then refuses it, 0xd401):
+   such a block is passed over for another, and given back once one is found. */
+static void *plain_heap(size_t bytes) {
+    void *passed[64]; int n = 0; void *p = NULL;
+    while (n < (int)(sizeof passed / sizeof *passed)) {
+        if (!(p = aligned_alloc(0x1000, bytes))) break;
+        int plain = 1;
+        for (u64 at = (u64)(uintptr_t)p, end = at + bytes; at < end && plain; ) {
+            MemoryInfo mi = { 0 }; u32 page;
+            if (R_FAILED(svcQueryMemory(&mi, &page, at)) || !mi.size) break;
+            if (mi.attr || mi.perm != Perm_Rw || mi.device_refcount || mi.ipc_refcount) plain = 0;
+            at = mi.addr + mi.size;
+        }
+        if (plain) break;
+        passed[n++] = p; p = NULL;
+    }
+    if (n) fprintf(stderr, "native: %d block%s of %zu KiB still the graphics driver's passed over%s\n", n, n == 1 ? "" : "s", bytes >> 10, p ? "" : ": none left");
+    while (n) free(passed[--n]);
+    return p;
+}
+
 int nl_nx_guest_commit(uint32_t addr, size_t len) {
     if (!g_guest || !len) return 0;
     const uint64_t end = (uint64_t)addr + len > (1ull << 32) ? (1ull << 32) : (uint64_t)addr + len;
@@ -254,7 +327,7 @@ int nl_nx_guest_commit(uint32_t addr, size_t len) {
         uint32_t n = 1;
         while (c + n <= last && !chunk_on(c + n)) n++;
         const size_t bytes = (size_t)n * GUEST_CHUNK;
-        void *src = aligned_alloc(0x1000, bytes);
+        void *src = plain_heap(bytes);
         Result res = src ? 0 : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
         if (src) {
             memset(src, 0, bytes);
@@ -294,11 +367,20 @@ uint8_t *nl_nx_guest_memory(size_t *size) {
     static const struct { uint32_t at, size; } fixed[] = {
         { 0x00000000u, 0x00010000u },   /* (the first 64 KiB) */
         { 0x10000000u, 0x00400000u },   /* the shared memory blocks above the stack */
-        { 0x1F000000u, 0x00C00000u },   /* VRAM, and its shadow copies */
+        { 0x1F000000u, 0x00F00000u },   /* VRAM, its shadow copies, and what frame_interp.h puts after them (the picture made, the
+                                           vertex copies, the touch screen's two), up to the DSP's */
         { 0x1FF00000u, 0x00100000u },   /* DSP RAM, the kernel's configuration and shared pages, the threads' storage */
     };
     for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
         if (nl_nx_guest_commit(fixed[i].at, fixed[i].size)) return NULL;
+    /* With a game's whole memory (R held over a game: ~3.2 GB) all of the 3DS's first 512 MiB, as on a PC: the game reads
+       places it was never given now and then (0x02F370FF as the opening begins), zeros on a PC and a crash here. Started
+       from the album there is no room for it. */
+    u64 total, used; nl_nx_memory(&total, &used);
+    if (total >= (2048ull << 20)) {
+        if (nl_nx_guest_commit(0, 0x20000000u)) return NULL;
+    } else fprintf(stderr, "native: started from the album (%llu MiB for this program): too little memory for the game; hold R while starting a game instead\n",
+                   (unsigned long long)(total >> 20));
     return base;
 }
 
@@ -480,7 +562,7 @@ static NxLib *load_elf(const char *path) {
         if (ph[i].p_type == PT_DYNAMIC) dyn = &ph[i];
     }
     span = (span + 0xfff) & ~0xfffull;
-    uint8_t *src = span ? aligned_alloc(0x1000, span) : NULL;
+    uint8_t *src = span ? plain_heap(span) : NULL;
     if (!src || !dyn) { fclose(f); free(src); dl_fail("%s: no room (%llu MiB) or no dynamic section", path, (unsigned long long)(span >> 20)); return NULL; }
     memset(src, 0, span);
     for (int i = 0; i < eh->e_phnum; i++)

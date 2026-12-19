@@ -1437,7 +1437,24 @@ static void pad_thread_start(void) {}
 static void pad_thread_stop(void) {}
 #endif
 
+#ifdef __SWITCH__
+/* The launcher's Play: its window and OpenGL contexts stay open for the game, which runs next in the same program
+   (main.c). Closed and opened again, some of the memory given back still belonged to the graphics driver (the 3DS's
+   memory could not be mapped from it: 0xd401), and the new contexts' shaders could not be read (2026-12-19, in Eden). */
+static int handed_over;
+void video_keep_open(void) { handed_over = use_gl && win; }
+#endif
 int video_init(int scale) {
+#ifdef __SWITCH__
+    if (handed_over) {
+        handed_over = 0;
+        gl_interval();
+        if (opt_res_match) { int w, h; drawable_size(&w, &h); match_resolution(w, h); }   /* --resolution=0 */
+        fprintf(stderr, "video: the launcher's window taken over\n");
+        display_line();
+        return 0;
+    }
+#endif
 #ifndef __ANDROID__
     /* Steam's shader pre-caching layer (Fossilize, VK_LAYER_VALVE_steam_fossilize), which Steam turns on for what it
        starts: it records every pipeline made for Steam's own games' caches, of no use to a shortcut that keeps its own
@@ -3131,6 +3148,9 @@ VkResult video_queue_submit(uint32_t n, const VkCommandBuffer *cbs, VkFence f) {
 }
 
 void video_shutdown(void) {
+#ifdef __SWITCH__
+    if (handed_over) return;   /* (the game takes the window over) */
+#endif
     safe_end();
 #ifdef __ANDROID__
     if (dev) bottom_release();
