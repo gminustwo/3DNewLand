@@ -2,7 +2,7 @@
 
 [![release](https://img.shields.io/github/v/release/gminustwo/3DNewLand?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/3DNewLand/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/gminustwo/3DNewLand/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/3DNewLand/releases)
-[![Discord](https://img.shields.io/discord/1578498908102066188?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/capWGeHNm4)
+[![Discord](https://img.shields.io/discord/1576040809227227343?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/AxmxK2dmRR)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
 *Super Mario 3D Land* (Nintendo 3DS) on PC, without an emulator: the game's own code,

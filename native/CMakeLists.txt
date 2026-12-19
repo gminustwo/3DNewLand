@@ -12,7 +12,7 @@ set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose r
 # and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). Both are plain
 # variables, not cache entries, so a build folder configured before they were set (with "") still gets them.
 set(NL_DISCORD_APP_ID "1580288426840817666")
-set(NL_DISCORD_INVITE "https://discord.gg/capWGeHNm4")
+set(NL_DISCORD_INVITE "https://discord.gg/AxmxK2dmRR")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on NL_UPDATE_REPO and makes the log's gist). Empty: the
 # REPORT tab opens the repository's bug report form instead.
