@@ -81,6 +81,18 @@ Keyboard (change them in the menu's CONTROLS tab):
 The picture fills 16:10, 21:9 and 32:9 screens with more of the level; the HUD keeps its
 shape in the corners.
 
+Two players
+-----------
+Mario and Luigi can play the courses together. It is all on the menu's CO-OP tab.
+  On one computer: turn on "Two players here". The second player has the second controller;
+  with one controller, the second player has it and the first one the keyboard. It starts
+  with the next course you enter.
+  Online (Windows, Linux and macOS): open the tab in the game. "Host: a friend joins my game"
+  shows a room code; your friend types it on the same tab and chooses "Join my friend's
+  game". "Show my room in the public list" lets anyone join, and "Join any public room" finds
+  such a room. Both need the same version of 3DNewLand, the same game file and the same mods.
+Who falls, or is left behind, floats in a bubble beside the other: jump to come back.
+
 Licenses
 --------
 3DNewLand is free software under the GNU GPL version 3 or later (LICENSE-GPL-3.0.txt). The
@@ -91,5 +103,7 @@ the Windows zip: LICENSE-shaderc.txt). Dear ImGui and AMD FidelityFX FSR 1 are M
 system archives in sysdata/ (the Mii data, the bad word list, the font) are free
 replacements, described in sysdata/README.md; the font's license is
 sysdata/OFL-Montserrat.txt. The Linux AppImage also holds MHGU Recomp's second display code
-(MIT, LICENSE-MHGU-Recomp.txt).
+(MIT, LICENSE-MHGU-Recomp.txt). Online play uses libdatachannel and libjuice (MPL 2.0),
+usrsctp (BSD), plog (MIT) and Mbed TLS (Apache 2.0): the LICENSE-online files, which also
+say where their sources are.
 Super Mario 3D Land belongs to Nintendo; this program contains none of it.
