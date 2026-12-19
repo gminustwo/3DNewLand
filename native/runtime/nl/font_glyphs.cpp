@@ -11,6 +11,9 @@
 // The fonts are found in the game's memory by their CFNT headers (a scan on a worker thread every 2 s), read as the
 // game relocated them (absolute pointers), and their cells changed on the main thread (nl_font_glyphs_frame), the
 // renderer told of the writes (rt_mem_written). PWR_NL_FONTDBG=1 logs what is found.
+#ifdef __SWITCH__
+#include "nx.h"
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -161,6 +164,8 @@ bool Used(uint32_t a) {
 #ifdef _WIN32
     MEMORY_BASIC_INFORMATION mbi;
     return VirtualQuery(g_mem + a, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT;
+#elif defined(__SWITCH__)
+    return nl_nx_guest_present(a);   // (nothing is behind the parts the game was not given there: nx.c)
 #else
     (void)a;
     return true;   // (an untouched page reads as the shared zero page)

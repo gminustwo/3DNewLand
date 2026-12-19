@@ -145,7 +145,11 @@ static void bind_vao(GLuint v) { if (bound_vao != v) { glBindVertexArray(v); bou
    (a draw's data never spans two). Otherwise each draw's part is mapped without the driver's synchronization (the part
    is new to the GPU), and the storage replaced once full (orphaned: draws still reading the old one keep it). Either
    way the driver neither copies the data nor checks the GPU's use of the buffer per draw. */
+#ifdef __SWITCH__
+static GLuint dbuf; static GLsizeiptr dsize = 16 << 20, dused; static unsigned dgen;   /* (the Switch: the program's own memory) */
+#else
 static GLuint dbuf; static GLsizeiptr dsize = 64 << 20, dused; static unsigned dgen;
+#endif
 static uint8_t *dmap;   /* the mapping for good, or NULL */
 #define DSEG 4
 static GLsync dseg_fence[DSEG]; static int dseg;
@@ -1248,6 +1252,9 @@ int pica_gl_init(void) {
                  (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
     }
     state = 1;
+#ifdef __SWITCH__
+    { extern void nl_nx_memory_line(const char *when); nl_nx_memory_line("the 3D renderer made"); }
+#endif
     fprintf(stderr, "pica_gl: hardware renderer on (OpenGL %d.%d, %s depth range, vertex shaders on the %s, %s fragment shaders, program binaries %s, draw data %s)\n",
             nl_gl_version() / 10, nl_gl_version() % 10, clip_control ? "Vulkan's" : "OpenGL's", gpu_vs ? "GPU" : "CPU",
             spec_on ? "specialized" : "generic", get_program_binary && program_binary && program_parameteri ? "kept" : "unavailable",

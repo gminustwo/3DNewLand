@@ -13,6 +13,10 @@
 #include "video_gl.h"
 #include <vulkan/vulkan.h>
 #include "nl/overlay_host.h"
+#ifdef __SWITCH__
+#include <EGL/egl.h>
+static EGLDisplay egl_display;   /* (the presenter's, for the other contexts: vgl_renderer_bind) */
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -207,15 +211,27 @@ int vgl_init(SDL_Window *window, char *err, size_t err_size) {
         ctx = SDL_GL_CreateContext(win);
     }
     if (!ctx) { snprintf(err, err_size, "OpenGL 3.3: %s", SDL_GetError()); return -1; }
+#ifdef __SWITCH__
+    { extern void nl_nx_memory_line(const char *when); nl_nx_memory_line("the window and the first OpenGL context"); }
+#endif
     /* the PICA renderer's context (pica_gl.c), sharing this one's textures and buffers: current on the GX worker */
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
     pica_ctx = SDL_GL_CreateContext(win);
     if (!pica_ctx) fprintf(stderr, "video: no second OpenGL context for the 3D (%s): it is drawn on the CPU\n", SDL_GetError());
+#ifdef __SWITCH__
+    { extern void nl_nx_memory_line(const char *when); nl_nx_memory_line("the second OpenGL context"); }
+#endif
     compile_ctx = pica_ctx ? SDL_GL_CreateContext(win) : NULL;   /* its vertex shaders' compiles, on a thread of their own */
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
     SDL_GL_MakeCurrent(win, ctx);
+#ifdef __SWITCH__
+    egl_display = eglGetCurrentDisplay();
+#endif
     const char *missing = NULL;
     if (!nl_gl_load(&missing)) { snprintf(err, err_size, "OpenGL lacks %s", missing); return -1; }
+#ifdef __SWITCH__
+    { extern void nl_nx_memory_line(const char *when); nl_nx_memory_line("OpenGL's contexts made"); }
+#endif
     fprintf(stderr, "video: OpenGL %s (%s, %s), GLSL %s\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
             (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
     if (nl_gl_version() < 33) { snprintf(err, err_size, "OpenGL %d.%d (3.3 is needed)", nl_gl_version() / 10, nl_gl_version() % 10); return -1; }
@@ -244,13 +260,32 @@ int vgl_init(SDL_Window *window, char *err, size_t err_size) {
     GLenum e = glGetError();
     if (e) { snprintf(err, err_size, "OpenGL error %#x setting up", e); return -1; }
     nl_overlay_gl_init(); overlay_up = 1;
+#ifdef __SWITCH__
+    { extern void nl_nx_memory_line(const char *when); nl_nx_memory_line("OpenGL's presenter made"); }
+#endif
     return 0;
 }
 
+#ifdef __SWITCH__
+/* EGL lets a window's surface be current in one context at a time, and the presenter's holds it: the renderer's and the
+   compiles' contexts are current without a surface (EGL_KHR_surfaceless_context, which Mesa has; they draw only into
+   their own framebuffers). SDL 2's EGL contexts are EGLContexts. */
+static int bind_surfaceless(SDL_GLContext c) {
+    if (!c || !egl_display) return -1;
+    if (!eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, (EGLContext)c)) {
+        fprintf(stderr, "video: an OpenGL context without a surface could not be made current (EGL error %#x)\n", eglGetError());
+        return -1;
+    }
+    return 0;
+}
+int vgl_renderer_bind(void) { if (bind_surfaceless(pica_ctx)) return -1; pica_bound = 1; return 0; }
+int vgl_compiler_bind(void) { if (bind_surfaceless(compile_ctx)) return -1; compile_bound = 1; return 0; }
+#else
 /* pica_gl.c, on the GX worker: the renderer's context current there. 0 ok. */
 int vgl_renderer_bind(void) { if (!pica_ctx || SDL_GL_MakeCurrent(win, pica_ctx)) return -1; pica_bound = 1; return 0; }
 /* pica_gl.c's compile thread: the compiles' context current there. 0 ok. */
 int vgl_compiler_bind(void) { if (!compile_ctx || SDL_GL_MakeCurrent(win, compile_ctx)) return -1; compile_bound = 1; return 0; }
+#endif
 
 void vgl_swap_interval(int interval) {
     if (ctx && SDL_GL_SetSwapInterval(interval) && interval) fprintf(stderr, "video: OpenGL swap interval %d: %s\n", interval, SDL_GetError());

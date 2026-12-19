@@ -27,7 +27,7 @@
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(__SWITCH__)
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -135,7 +135,7 @@ Place NewPlace() {
     return place;
 }
 
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(__SWITCH__)
 
 std::string Json(const std::string& s) {
     std::string out = "\"";
@@ -469,11 +469,11 @@ void Change(const std::function<void(Wanted&)>& edit) {
     wake.notify_one();
 }
 
-#endif // !__ANDROID__
+#endif // !__ANDROID__ && !__SWITCH__
 
 } // namespace
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
 extern "C" void nl_discord_start(int) {}
 extern "C" void nl_discord_hold(int) {}
 extern "C" void nl_discord_tick(void) { NewPlace(); }

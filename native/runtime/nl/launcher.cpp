@@ -457,6 +457,9 @@ bool Spawn(const std::vector<std::string>& argv, const fs::path& cwd, bool captu
     child.process = pi.hProcess;
     child.out = read;
     return true;
+#elif defined(__SWITCH__)
+    (void)argv; (void)cwd; (void)capture; (void)log; (void)tool; (void)child;
+    return false;   // no other programs on the Switch (Play starts the .nro again: nl_android_relaunch)
 #else
     int fds[2] = {-1, -1};
     if (capture && pipe(fds)) return false;
@@ -516,6 +519,9 @@ int Poll(Child& c, bool wait) {
     DWORD code = 1;
     GetExitCodeProcess(c.process, &code);
     return static_cast<int>(code);
+#elif defined(__SWITCH__)
+    (void)c; (void)wait;
+    return -2;
 #else
     if (c.pid < 0) return -2;
     siginfo_t info{};
@@ -530,6 +536,8 @@ void Close(Child& c) {
     if (c.process) CloseHandle(c.process);
     if (c.out) CloseHandle(c.out);
     c.process = c.out = nullptr;
+#elif defined(__SWITCH__)
+    (void)c;
 #else
     if (c.pid > 0) waitpid(c.pid, nullptr, 0);
     if (c.out >= 0) close(c.out);
@@ -541,6 +549,8 @@ void Close(Child& c) {
 void Kill(Child& c) {
 #ifdef _WIN32
     if (c.process) TerminateProcess(c.process, 1);
+#elif defined(__SWITCH__)
+    (void)c;
 #else
     if (c.pid > 0) kill(c.pid, SIGTERM);
 #endif
@@ -693,7 +703,7 @@ void WriteDirect();   // the direct start section
 
 // The native code: recomp/ here, recomp-android/ in the Android app (the PC's Build for Android makes that folder,
 // which the player copies over with its module.json)
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)   // (the Switch runs the Android app's native code: the same AArch64 code)
 constexpr const char* CodeFolder = "recomp-android";
 #else
 constexpr const char* CodeFolder = "recomp";
@@ -1537,6 +1547,9 @@ std::string Browse(const std::string& current) {
     const int code = Poll(c, true);
     Close(c);
     return code == 0 ? Trim(out) : std::string{};
+#elif defined(__SWITCH__)
+    (void)current;
+    return {};   // no file dialog on the Switch: the game file is found in the user folder (FindGame)
 #else
     (void)current;
     const char* cmd = std::system("command -v zenity >/dev/null 2>&1") == 0
@@ -1593,6 +1606,9 @@ std::string BrowseFolder(const char* title) {
     const int code = Poll(c, true);
     Close(c);
     return code == 0 ? Trim(out) : std::string{};
+#elif defined(__SWITCH__)
+    (void)title;
+    return {};
 #else
     const std::string t = title;
     const std::string cmd = std::system("command -v zenity >/dev/null 2>&1") == 0
@@ -4197,6 +4213,8 @@ int Launcher() {
 #ifdef _WIN32
         Child c;
         if (Spawn({Utf8(S.restart_into), "--launcher"}, S.restart_into.parent_path(), false, {}, false, c)) Close(c);
+#elif defined(__SWITCH__)
+        std::fprintf(stderr, "launcher: no updates of its own on the Switch\n");
 #else
         unsetenv("LD_LIBRARY_PATH");   // this AppImage's libraries; the new one sets its own
         const std::string path = Utf8(S.restart_into);
