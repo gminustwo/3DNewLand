@@ -719,6 +719,7 @@ void PlayerSettings::Publish() const {
     P::stereo_swap = s.stereo_swap;
     P::fog = s.fog;
     P::touch_controls = s.touch_controls;
+    P::touch_white = s.touch_white;
     P::rumble = s.rumble;
     P::rumble_strength = s.rumble_strength;
     FrameRate::target = s.frame_rate;
@@ -2535,6 +2536,14 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     player_changed |= OnOff("##touchcontrols", &p.touch_controls);
                     Note("The 3DS's buttons and circle pad drawn over the game, to play with your fingers. They go away "
                          "while a controller is used and come back at a touch. On by default.");
+                    ImGui::BeginDisabled(!p.touch_controls);   // (#39)
+                    row("Touch buttons");
+                    int look = p.touch_white ? 1 : 0;
+                    if (ImGui::Combo("##touchlook", &look, "Dark, colored letters\0White, black letters\0")) {
+                        p.touch_white = look == 1;
+                        player_changed = true;
+                    }
+                    ImGui::EndDisabled();
                 }
                 // (#17) vibration made from the game's shakes and hits (nl/rumble.cpp)
                 row("Vibration");
@@ -2989,6 +2998,49 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
     ImGui::Spacing();
+#ifndef __ANDROID__
+    if ((l.can_browse || !l.keep_folder.empty()) && l.sync == LauncherSnapshot::Sync::Off) {   // (#38; the save server does the same)
+        Label("Saves folder", label_width);
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(0.f);
+        const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) / 2.f;
+        if (l.keep_confirm) {
+            ImGui::TextColored(accent, "%s", l.keep_detail.c_str());
+            Note("Use them to go on from there. This computer's own stay in the user folder.");
+            if (ImGui::Button("Use those saves###keep_a", {half, 0.f})) Act(OverlayAction::Kind::LauncherKeepConfirm);
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel###keep_b", {half, 0.f})) Act(OverlayAction::Kind::LauncherKeepCancel);
+        } else {
+            ImGui::TextUnformatted(l.keep_folder.empty() ? "In the user folder" : l.keep_folder.c_str());
+            if (l.keep_lost) {
+                ImGui::TextColored(bad, "This folder isn't there now, so the game waits: without it, it would start a new "
+                                        "save. Connect the drive or let the folder sync, or choose another.");
+            }
+            ImGui::BeginDisabled(l.saves == Saves::Searching);
+            if (l.can_browse && ImGui::Button(l.keep_folder.empty() ? "Keep them in another folder...###keep_a" : "Choose another...###keep_a",
+                                              {-FLT_MIN, 0.f})) {
+                Act(OverlayAction::Kind::LauncherKeepSaves);
+            }
+            if (!l.keep_folder.empty() && ImGui::Button("Back to the user folder###keep_b", {-FLT_MIN, 0.f})) {
+                Act(OverlayAction::Kind::LauncherKeepBack);
+            }
+            ImGui::EndDisabled();
+            if (!l.keep_note.empty()) ImGui::TextColored(l.keep_bad ? bad : good, "%s", l.keep_note.c_str());
+            Note("To go on from the same saves on several computers: choose, on each, a folder that Dropbox, Google Drive, "
+                 "OneDrive or Syncthing keeps the same on all of them. Quit the game and let it finish syncing before you "
+                 "play on another one.");
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        {   // what came of a choice, or its question, brought into view
+            static int shown = 0;
+            const int now = l.keep_confirm ? 2 : l.keep_note.empty() ? 0 : 1;
+            if (now != shown && now) ImGui::SetScrollHereY(1.f);
+            shown = now;
+        }
+        ImGui::Spacing();
+    }
+#endif
     DrawSaveSync(l, label_width);
 
     Note((l.version + ": the game's code runs as native code built from your own dump, on a small "

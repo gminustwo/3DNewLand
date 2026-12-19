@@ -235,6 +235,7 @@ struct CPU;
 int nl_game_hook(struct CPU *c);
 
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */
+int  nl_save_folder_apply(const char *user);   /* (#38) the folder the saves are kept in, when chosen (launcher.cpp): 1, 0 none, -1 it isn't there */
 int  nl_fps60_option(void);                    /* AlonBorodAHub's 60 FPS patch made a game mod (launcher.cpp): offered */
 int  nl_fps60_installed(void);                 /* its mod folder is there */
 int  nl_fps60_state(char *note, int size);     /* 0 none, 1 under way, 2 installed, 3 failed */

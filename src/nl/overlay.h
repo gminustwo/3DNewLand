@@ -74,6 +74,7 @@ struct PlayerSettings {
     bool stereo_swap = false;   ///< The eyes swapped: the right eye's picture on the left
     bool fog = true;              ///< (#13) The game's distance fog (off: none, the far parts of a level clear)
     bool touch_controls = true;   ///< (#1) Android: the 3DS's buttons drawn over the picture (nl/touch_controls.cpp)
+    bool touch_white = false;     ///< (#39) those buttons white with black letters (else dark, the letters in the game's colors)
     bool rumble = true;           ///< Controller vibration from the game's shakes and hits (#17, nl/rumble.cpp)
     float rumble_strength = 1.f;  ///< Its strength (RumbleStrengthMin..RumbleStrengthMax, 1 = as the game shakes)
     // Extras otherwise given by amiibo (nl/cheats.h)
@@ -357,6 +358,14 @@ struct LauncherSnapshot {
     std::string saves_detail; ///< Confirm: how many files, when last saved, other save folders there
     std::string saves_note;   ///< Searching: where; Done: where the previous saves went; Failed: why
     std::string saves_folder; ///< Where the game keeps its saves
+    /// (#38) The saves kept in a folder the player chose, one a cloud service or Syncthing keeps the same on their
+    /// computers (launcher.cpp, the saves folder section)
+    std::string keep_folder;   ///< That folder; empty: the user folder
+    bool keep_lost = false;    ///< It isn't there now: the game waits for it
+    bool keep_confirm = false; ///< The folder just chosen has saves already: use those?
+    std::string keep_detail;   ///< Confirm: the folder and its saves
+    std::string keep_note;     ///< What the last change did, or what failed
+    bool keep_bad = false;     ///< It failed
     /// 3dnewland: save sync with the player's own save server (native/runtime/nl/save_sync.cpp), the launcher's and
     /// the game's "Save sync" row; Off (no row) unless the user folder has save_server.json. recomp_saves_c.h's order.
     enum class Sync { Off, Checking, Synced, Uploading, Downloading, Conflict, Offline, Failed };
@@ -448,6 +457,10 @@ struct OverlayAction {
         LauncherImportConfirm, ///< Import the saves found
         LauncherImportCancel,  ///< Leave the saves found
         LauncherSavesFolder,   ///< Open the saves folder
+        LauncherKeepSaves,     ///< (#38) Choose the folder the saves are kept in (a folder dialog)
+        LauncherKeepConfirm,   ///< Use the saves already in the folder chosen
+        LauncherKeepCancel,    ///< Leave them
+        LauncherKeepBack,      ///< The saves in the user folder again
         LauncherGpuDriver,        ///< 3dnewland (Android): the game's GPU driver, `text` its folder name ("": the system's)
         LauncherGpuDriverInstall, ///< 3dnewland (Android): install a GPU driver package (the system's file picker)
         LauncherGpuDriverRemove,  ///< 3dnewland (Android): remove the GPU driver `text`

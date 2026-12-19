@@ -459,7 +459,12 @@ static void clear_folder(const char *dir, int deep) {   /* (the online folder's 
     }
     if (d) closedir(d);
 }
-void fs_online_saves(int on) { if (on) snprintf(online_root, sizeof online_root, "%s-online", own_root()); else online_root[0] = 0; }
+void fs_online_saves(int on) {
+    const char *at = getenv("PWR_SAVE_ONLINE");   /* (the saves in a folder the player chose, one a cloud service syncs: the host's not there) */
+    if (!on) online_root[0] = 0;
+    else if (at && *at) snprintf(online_root, sizeof online_root, "%s", at);
+    else snprintf(online_root, sizeof online_root, "%s-online", own_root());
+}
 int fs_saves_unpack(const uint8_t *d, size_t n) {
     if (!online_root[0]) return -1;
     clear_folder(online_root, 0);
