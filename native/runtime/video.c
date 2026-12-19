@@ -2249,7 +2249,10 @@ static void dump_write(float paper, float peak, float knee, float desat) {   /* 
         if (hold == -2) { const char *e = getenv("PWR_HDR_DUMP_HOLD"); hold = e ? atol(e) : 0; }
         if (hold > 0) {
             if (!kept) { kw = target.w; kh = target.h; kept = malloc(one * (size_t)hold); if (!kept) { hold = 0; return; } }
-            if (nk < hold && target.w == kw && target.h == kh) memcpy(kept + one * (size_t)nk++, dump_ptr, one);
+            if (nk < hold && target.w == kw && target.h == kh) {
+                if (getenv("PWR_FI_SHOW")) { extern volatile unsigned g_fi_pictures; fprintf(stderr, "video: dump %d after picture %u\n", nk, g_fi_pictures); }
+                memcpy(kept + one * (size_t)nk++, dump_ptr, one);
+            }
             if (nk == hold) {
                 for (int i = 0; i < nk; i++) {
                     char fk[64]; snprintf(fk, sizeof fk, "hdr_dump_%d_game.rgba", i);
