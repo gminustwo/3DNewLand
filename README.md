@@ -57,13 +57,24 @@ shown: its menus are drawn over the game and its buttons are on your controller.
    `3dnewland.app`). The Mac app is not notarized: the first time, choose **Open Anyway** in
    System Settings, Privacy & Security (or run `xattr -dr com.apple.quarantine 3dnewland.app`).
 3. Start `3dnewland.exe` (or the AppImage). In the launcher's GAME tab, choose your
-   decrypted dump of **Super Mario 3D Land (USA, revision 1)**: a `.3ds`, `.cci`, `.cxi` or
-   `.zcci` file. The launcher checks it and builds the native code (a few minutes, once).
+   decrypted dump of **Super Mario 3D Land**: a `.3ds`, `.cci`, `.cxi` or `.zcci` file, of one of
+   the releases below. The launcher checks it and builds the native code (a few minutes, once).
 4. Press **Play**. `3dnewland-direct.exe`, which the launcher writes beside the program,
    starts the game without the launcher; so does **Skip the launcher**.
 
-Other releases of the game (Europe, Japan, the first USA printing) are not supported yet:
-the launcher says so when it sees one.
+These releases of the game work, each in its own languages (**Language** on the launcher's GAME tab):
+
+| Release | Revision | Languages |
+| --- | --- | --- |
+| USA (CTR-P-AREE) | 1 | English, French, Spanish |
+| Europe (CTR-P-AREP) | 2 | English, French, German, Spanish, Italian, Dutch, Portuguese, Russian |
+| Japan (CTR-P-AREJ) | 2 | Japanese |
+| Korea (CTR-P-AREK) | the first | Korean |
+| Taiwan (CTR-P-AREW) | the first | Traditional Chinese, English |
+
+Other revisions of them (the first USA printing, for example) are not supported: the launcher says so when it builds
+the native code. A save works in every release. The native code and save states belong to the release they were made
+with: choose another game file, and the launcher asks you to build the native code again.
 
 ### On Android
 
@@ -110,7 +121,8 @@ widens as they part. With two players the picture is 16:9. In Toad Houses and on
   anyone can join it without the code. To join one, pick it under **Public rooms**, or choose **Join any public room**.
   The list shows the rooms of your own version of 3DNewLand, with the same game mods.
 
-Both players need the same version of 3DNewLand, the same game file and the same game mods (texture packs don't matter).
+Both players need the same version of 3DNewLand, the same release of the game (both USA, or both Europe...) and the same
+game mods (texture packs don't matter).
 The host's computer and the guest's play at the speed of the slower one. Save states wait until the session ends. The
 host's cheats count for both, and the camera zoom is 1.00 while you play online. Windows, Linux and macOS play online
 with each other; the Android app has no online play yet.
@@ -162,7 +174,7 @@ The settings menu (F1, Back + Start) has these tabs:
 - **GAME**: volume, 3DS mode (from the next start), **Discord Rich Presence** (on: with the Discord
   app open on the same computer, your profile shows the course or world map you're on and your
   Star Medals; not in the Android app), quick save and load, restart, quit. In the
-  launcher: the game file, the native code, the language (English, French, Spanish), saves
+  launcher: the game file, the native code, the language (the ones your release has), saves
   import, updates, **Join the Discord** (chat and news; bugs still go to GitHub Issues) and
   **Buy Me a Coffee** (support the project). The game's menu has the Discord button too.
 - **DISPLAY**: video presets, fullscreen, widescreen, ultrawide, fill 16:10, 4:3 mode (a quarter
@@ -184,7 +196,8 @@ The settings menu (F1, Back + Start) has these tabs:
 - **TEXTURES**: texture packs (in `user/mods/textures/`, each in its own folder; the first
   listed wins) and the dumping of the game's textures.
 - **CONTROLS**, **MODS** and **REPORT** (your session logs, and the bug report form). MODS lists
-  the game mods (in `user/mods/game/`) and installs AlonBorodAHub's 60 FPS patch as one: it
+  the game mods (in `user/mods/game/`) and installs AlonBorodAHub's 60 FPS patch as one (made for the USA release, and
+  offered with it only): it
   downloads the patch (3 KB) from its author's GitHub, checks it, and makes the executable
   header it needs from your game file. Turn the mod off in the list for the game's own 30.
 
@@ -210,7 +223,8 @@ with it on).
   mods (files in place of the game's, in `user/mods/game/<mod>/romfs/`) and texture packs (the
   TEXTURES tab dumps the game's textures with Azahar's names, and loads packs made from them)
   work.
-- Only the USA release, revision 1, can be built.
+- The European, Japanese, Korean and Taiwanese releases are new here, and have been played far less than the USA one. In
+  a bug report, say which one you play (the log names it too).
 
 ## Reporting a problem
 

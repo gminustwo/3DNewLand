@@ -7,8 +7,11 @@ tools/nl/recomp/ctr.py
 tools/nl/recomp/emit_arm.py
 tools/nl/recomp/emit_thumb.py
 tools/nl/recomp/extra_entries.txt
+tools/nl/recomp/extra_entries_korea.txt
 tools/nl/recomp/generate.py
 tools/nl/recomp/patchable.txt
+tools/nl/recomp/release_map_europe.inc
+tools/nl/recomp/release_map_korea.inc
 tools/nl/recomp/ticks.cpp
 src/common/common_types.h
 src/common/string_literal.h

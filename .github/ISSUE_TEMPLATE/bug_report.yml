@@ -85,7 +85,7 @@ body:
     attributes:
       label: Before you send it
       options:
-        - label: I'm playing my own decrypted dump of Super Mario 3D Land (USA, revision 1)
+        - label: I'm playing my own decrypted dump of Super Mario 3D Land (USA revision 1, Europe or Japan revision 2, Korea, or Taiwan)
           required: true
         - label: The log I attached is from the play session where the problem happened, not from a later start of the game (I checked its date and time)
           required: true

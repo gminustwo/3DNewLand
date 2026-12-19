@@ -418,7 +418,8 @@ tests). Tested on Windows with an RTX 5090 at 1x-10x internal resolution (4K = 9
   `user/native-save/savedata`.
 - Code the module lacks (reached only through pointers computed at run time): `interp_full.c` interprets it (ARMv6K
   ARM and Thumb, VFPv2) until the module's code is reached, where the emulator build uses its JIT. Each such address
-  is logged once and added to `user/nl/recomp-jit-entries-core-native.txt`, which the launcher's next build of the
+  is logged once and added to `user/nl/recomp-jit-entries-core-native.txt` (`-europe-` for the European and Japanese games, `-korea-` for the
+  Korean and Taiwanese ones: their addresses are their own), which the launcher's next build of the
   native code takes.
 - Command lists are copied as the game queues them: the runtime's hook (from Woohoo! Flight School) on Samus Returns'
   GX enqueue (0x1AE170), called by the dispatcher on entry. Run late from guest memory at a higher internal resolution,

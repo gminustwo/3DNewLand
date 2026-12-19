@@ -1,0 +1,12 @@
+# Addresses release_map.py cannot find by itself (release_map_korea.inc): the North American game's, the Korean and
+# Taiwanese games', and how many bytes from there (hex, 4 when left out).
+
+# The GX enqueue (gsp.c gsp_hook_enqueue): the same steps, compiled another way
+289464 2883FC
+
+# The job queue (nl/screen.cpp nl_sm3dl_fixes_install): its entry, and after its lock; its list is at +0x30 there
+1FB0D0 1FABC8
+1FB0F8 1FABF0
+
+# The scene's lists and the room each has (nl/coop.cpp Rooms): the same rows, told by their names
+3A9160 3A82C0 400

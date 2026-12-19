@@ -1703,7 +1703,7 @@ bool Overlay::DrawCoop(PlayerSettings& p, bool in_launcher, float label_width) {
         ImGui::SeparatorText("Public rooms");
         CoopNetRoom rooms[20];
         const int found = coop_net_rooms(rooms, 20);
-        if (!found) Note("None right now. Rooms of the same version of 3DNewLand, with the same game mods, show here.");
+        if (!found) Note("None right now. Rooms of the same version of 3DNewLand, with the same release of the game and the same game mods, show here.");
         for (int i = 0; i < found; ++i) {
             char line[96];
             std::snprintf(line, sizeof line, "%s's room    %d of %d players###room%d", rooms[i].name, rooms[i].players, rooms[i].max, i);
@@ -2034,26 +2034,24 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 });
                 // The game reads the language when it starts: in the launcher only, as in the emulator-based 1.x
                 row("Language");
-                if (g_release == NL_JAPAN) {   // (the game file's release: the launcher's CheckGame, dump.h)
-                    Note("Japanese: the Japanese release has no other.");
+                const auto languages = LanguagesOf(g_release);   // (the game file's release: the launcher's CheckGame, dump.h)
+                if (languages.size() == 1) {
+                    ImGui::TextUnformatted(languages.front().name);
+                    Note("The game's text: this release of the game has no other.");
                 } else {
-                    static constexpr auto names = [] {
-                        std::array<const char*, Languages.size()> n{};
-                        for (std::size_t i = 0; i < n.size(); ++i) n[i] = Languages[i].name;
-                        return n;
-                    }();
-                    int language = static_cast<int>(
-                        std::find_if(Languages.begin(), Languages.end(),
-                                     [&](const Language& entry) { return entry.value == p.language; }) -
-                        Languages.begin());
-                    if (ImGui::Combo("##language", &language, names.data(), static_cast<int>(names.size())) &&
-                        language < static_cast<int>(Languages.size())) {
-                        p.language = Languages[language].value;
+                    std::array<const char*, 16> names{};
+                    int language = 0;
+                    const int playing = LanguageFor(g_release, p.language);
+                    for (std::size_t i = 0; i < languages.size() && i < names.size(); ++i) {
+                        names[i] = languages[i].name;
+                        if (languages[i].value == playing) language = static_cast<int>(i);
+                    }
+                    if (ImGui::Combo("##language", &language, names.data(), static_cast<int>(languages.size())) && language >= 0 &&
+                        language < static_cast<int>(languages.size())) {
+                        p.language = languages[static_cast<std::size_t>(language)].value;
                         player_changed = true;
                     }
-                    Note(g_release == NL_EUROPE ? "The game's text."
-                                                 : "The game's text. German, Italian and Dutch set the 3DS region to Europe, "
-                                                   "which the game needs for them.");
+                    Note("The game's text.");
                 }
             }
             row("Volume");
@@ -2729,7 +2727,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     Label("Game file", label_width);
     const float browse = l.can_browse ? ImGui::CalcTextSize("Browse...").x + style.FramePadding.x * 2.f : 0.f;
     ImGui::SetNextItemWidth(l.can_browse ? -(browse + style.ItemSpacing.x) : -FLT_MIN);
-    ImGui::InputTextWithHint("##game", "Super Mario 3D Land (USA, revision 1), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
+    ImGui::InputTextWithHint("##game", "Super Mario 3D Land, a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
                              game_input.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Act(OverlayAction::Kind::LauncherGame, 0, game_input.data());
@@ -3262,7 +3260,7 @@ void Overlay::DrawReport(const LauncherSnapshot& l, float label_width, const std
     note_under("Or add them on the issue's page once it is sent.");
 
     Section("BEFORE YOU SEND IT");
-    OnOff("I'm playing my own decrypted dump of the USA release (CTR-P-A9AE)##reportdump", &report_own_dump);
+    OnOff("I'm playing my own decrypted dump of the game##reportdump", &report_own_dump);
     OnOff("The log above is from the play session where the problem happened, not from a later start of the game "
           "(I checked its date and time)##reportlogok",
           &report_log_checked);

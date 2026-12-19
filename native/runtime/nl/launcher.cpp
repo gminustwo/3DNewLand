@@ -1,6 +1,6 @@
 // 3dnewland's launcher: what the program shows when it is started on its own (no options). It is the settings menu
 // (src/nl/overlay.cpp, the same as in play) with Play, the game file and the native code on its Game tab:
-//   - the game file: the player's decrypted Super Mario 3D Land dump (USA, revision 1), typed in or chosen with the system's file dialog,
+//   - the game file: the player's decrypted Super Mario 3D Land dump (dump.h's releases), typed in or chosen with the system's file dialog,
 //     kept in user/nl/game-path.txt;
 //   - the native code: the game's code recompiled from that dump (tools/nl/recomp/build_module.py, shipped in recomp/),
 //     built once into user/nl/recomp/. The build tools (Python on Windows, or on Linux when the system has none; Zig;
@@ -753,7 +753,7 @@ std::string CheckGame(const std::string& path) {
     std::uint64_t program = 0;
     for (int i = 7; i >= 0; i--) program = program << 8 | h[0x118 + i];
     const int release = dump_release_of(program);
-    if (release < 0) return "This is another 3DS game, or another release of it: 3DNewLand takes Super Mario 3D Land (USA, revision 1).";
+    if (release < 0) return "This is another 3DS game: 3DNewLand takes Super Mario 3D Land (USA, Europe, Japan, Korea or Taiwan).";
     if (!plain) return "This game file is encrypted: decrypt it first (the readme says how).";
     g_release = release;   // (the native code must be built from this release: CheckCode)
     return {};
@@ -851,7 +851,7 @@ void CheckCode() {
         const std::string runtime = JsonValue(json, "runtime_sha256"), built = JsonValue(json, "built");
         code = runtime == NL_AOT_RUNTIME_SHA256 ? Code::Ready : Code::Outdated;
         if (!built.empty()) note = "Built " + built + (code == Code::Ready ? "." : " for another version of 3dnewland.");
-        // made from the game file's release (USA, Europe, Japan): another's code does not fit it (the game refuses it,
+        // made from the game file's release (dump.h): another's code does not fit it (the game refuses it,
         // dispatch.cpp). Built before 3dnewland knew more than one: the USA release's
         const std::string made = JsonValue(json, "program_id");
         const int made_for = made.empty() ? NL_USA : dump_release_of(std::strtoull(made.c_str(), nullptr, 16));
@@ -1399,8 +1399,8 @@ std::string Build(const std::string& game, bool android) {
     }
     for (const auto& entry : fs::directory_iterator(S.user / "nl", e)) {   // code an earlier run had to interpret
         const std::string name = Utf8(entry.path().filename());
-        if (name.rfind(g_release == NL_JAPAN ? "recomp-jit-entries-japan" : "recomp-jit-entries-core", 0) == 0 && name.size() > 4 &&
-            name.compare(name.size() - 4, 4, ".txt") == 0) {   // (the release's own: main.c)
+        if (name.rfind(std::string("recomp-jit-entries-") + dump_release_code(g_release), 0) == 0 && name.size() > 4 &&
+            name.compare(name.size() - 4, 4, ".txt") == 0) {   // (the release's own addresses: main.c)
             args.push_back("--extra");
             args.push_back(Utf8(entry.path()));
         }
@@ -1496,7 +1496,7 @@ HWND DialogOwner() {   // the launcher's window, so the dialog stays in front of
 #endif
 
 // the file dialog's title: the releases 3dnewland runs
-#define DUMP_TITLE "Super Mario 3D Land (USA, revision 1), decrypted"
+#define DUMP_TITLE "Super Mario 3D Land, decrypted"
 constexpr const char* DumpTitle = DUMP_TITLE;
 
 std::string Browse(const std::string& current) {
@@ -1638,7 +1638,7 @@ struct FoundSave {
     int files = 0;                   // the game's save files there (GameData.bin: 1)
     fs::file_time_type modified = fs::file_time_type::min();   // the newest file (libstdc++'s file_clock starts in
                                                                // 2174: today is negative, below a zero time_point)
-    bool this_game = false;          // under the game's title folder (an emulator's 00054000, Checkpoint's 0x00540; Europe 00053f00, 0x0053F; Japan 00054100, 0x00541)
+    bool this_game = false;          // under the game's title folder (an emulator's 00054000, Checkpoint's 0x00540; each release's: FindSaves)
     bool backup = false;             // in a launcher's save-backups folder: saves an import replaced
 };
 
@@ -1705,7 +1705,8 @@ std::vector<FoundSave> FindSaves(const fs::path& start) {
         if (Inside(save.folder, own)) return;
         const std::string where = Lower(Utf8(save.folder));
         save.this_game = false;
-        for (const char* id : {"00054000", "0x00540", "00053f00", "0x0053f", "00054100", "0x00541"})   // each release's
+        for (const char* id : {"00054000", "0x00540", "00053f00", "0x0053f", "00054100", "0x00541", "00089d00", "0x0089d",
+                               "00089e00", "0x0089e"})   // each release's
             save.this_game = save.this_game || where.find(id) != std::string::npos;
         save.backup = where.find("save-backups") != std::string::npos;
         found.push_back(std::move(save));
@@ -2490,8 +2491,8 @@ void OpenPage(const std::string& url) {
 }
 
 // ---- AlonBorodAHub's 60 FPS patch (github.com/AlonBorodAHub/mario-3d-land-60fps), made a game mod from the Mods tab ----
-// 2026-12-06, the user (asked whether to use it, as Okxmir's port does: "sure"). For the USA game, revision 1, the one
-// 3dnewland plays: its code.ips from the commit that added it, checked by SHA-256, and the executable header from the
+// 2026-12-06, the user (asked whether to use it, as Okxmir's port does: "sure"). For the USA game, revision 1, alone
+// (the menu offers it for that release only): its code.ips from the commit that added it, checked by SHA-256, and the executable header from the
 // player's own game file with the larger .bss the patch's added state needs (0x3C: 0x7e684), checked before and after
 // against the hashes its own installer uses (patch/manifest.json). Written as mods/game/60 FPS (AlonBorodAHub)/: the
 // mod list switches it on and off, and the game runs the patch's code on its interpreter. Nothing of it is in the
@@ -3004,7 +3005,7 @@ std::string IssueBody(const ReportFields& f, const std::vector<std::string>& lin
     body += "\n### Your setup\n\n" + or_none(f.setup) +
             "\n\n### Screenshots or video\n\n" + or_none(f.media) +
             "\n\n### Before you send it\n\n"
-            "- [x] I'm playing my own decrypted dump of the USA, European or Japanese release (CTR-P-A9AE, A9AP, A9AJ)\n"
+            "- [x] I'm playing my own decrypted dump of Super Mario 3D Land\n"
             "- [x] The log I attached is from the play session where the problem happened, not from a later start of "
             "the game (I checked its date and time)\n\n"
             "<sub>Sent from 3DNewLand's REPORT tab, in " + std::string(S.in_game ? "the game's menu" : "the launcher") +
@@ -3488,7 +3489,7 @@ extern "C" int nl_fps60_option(void) {
 #ifdef __ANDROID__
     return 0;
 #else
-    return SystemTool("curl").empty() ? 0 : 1;
+    return g_release != NL_USA || SystemTool("curl").empty() ? 0 : 1;   // (made for the USA game alone)
 #endif
 }
 extern "C" int nl_fps60_installed(void) {
@@ -4044,7 +4045,7 @@ extern "C" int nl_launcher_prepare(const char* game, const char* done) {
     };
     const std::string path = Trim(game && *game ? std::string(game) : ReadText(S.user / "nl" / "game-path.txt"));
     if (path.empty()) {
-        say("wrong-input game Choose your decrypted dump of Super Mario 3D Land (USA, revision 1).");
+        say("wrong-input game Choose your decrypted dump of Super Mario 3D Land.");
         return 1;
     }
     Status("Checking your game file");

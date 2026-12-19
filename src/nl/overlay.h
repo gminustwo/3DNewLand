@@ -13,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -20,6 +21,7 @@
 #ifndef NL_NATIVE
 #include <QString>
 #endif
+#include "dump.h"   // the game's releases (LanguagesOf)
 #include "nl/overlay_hook.h"
 
 struct ImGuiContext;
@@ -88,7 +90,7 @@ struct PlayerSettings {
     bool invincible = false;   ///< 3DNewLand: Mario is not hurt (Cheats::Invincible; #28)
     int damage_taken = 100;   ///< 3dnewland: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
     int damage_dealt = 100;   ///< 3dnewland: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
-    int language = 1; ///< The game's text: a 3DS system language, one of Languages (3dnewland)
+    int language = -1; ///< The game's text: a 3DS system language (LanguagesOf); -1: the release's own (LanguageFor)
     bool online_direct = false; ///< 3dnewland: online co-op straight when a path works (else the private relay alone)
     std::string online_name;    ///< 3dnewland: the name a hosted room has (the public list shows it; "Player" when empty)
     bool online_public = false; ///< 3dnewland: rooms hosted here are in the public list
@@ -129,18 +131,34 @@ struct PlayerSettings {
     PlayerSettings AsPlayed() const;
 };
 
-/// The languages the North American game (revision 1) has text for, by 3DS system language (cfg block 0x000A0002):
-/// English, French and Spanish (its LocalizedData: UsEnglish, UsFrench, UsSpanish).
+/// The languages each release has text for, by 3DS system language (cfg block 0x000A0002), its own first: what the game
+/// file's LocalizedData holds (UsEnglish, UsFrench, UsSpanish; EuEnglish to EuRussian; JpJapanese; KrKorean;
+/// TwTradChinese, TwEnglish). `release`: dump.h's NL_USA... (The names the menu's font has no letters for are in English.)
 struct Language {
     const char* name;
     int value;
-    bool european;
 };
-inline constexpr std::array<Language, 3> Languages{{
-    {"English", 1, false},
-    {"Fran\xC3\xA7" "ais", 2, false},
-    {"Espa\xC3\xB1" "ol", 5, false},
-}};
+inline std::span<const Language> LanguagesOf(int release) {
+    static constexpr Language Usa[] = {{"English", 1}, {"Fran\xC3\xA7" "ais", 2}, {"Espa\xC3\xB1" "ol", 5}};
+    static constexpr Language Europe[] = {{"English", 1}, {"Fran\xC3\xA7" "ais", 2}, {"Deutsch", 3}, {"Espa\xC3\xB1" "ol", 5},
+                                          {"Italiano", 4}, {"Nederlands", 8}, {"Portugu\xC3\xAA" "s", 9}, {"Russian", 10}};
+    static constexpr Language Japan[] = {{"Japanese", 0}};
+    static constexpr Language Korea[] = {{"Korean", 7}};
+    static constexpr Language Taiwan[] = {{"Traditional Chinese", 11}, {"English", 1}};
+    switch (release) {
+    case NL_EUROPE: return Europe;
+    case NL_JAPAN: return Japan;
+    case NL_KOREA: return Korea;
+    case NL_TAIWAN: return Taiwan;
+    default: return Usa;
+    }
+}
+/// The language a release plays in with that setting: the setting's when the release has it, else the release's own
+inline int LanguageFor(int release, int setting) {
+    const auto all = LanguagesOf(release);
+    for (const Language& l : all) if (l.value == setting) return setting;
+    return all.front().value;
+}
 
 /// Camera zoom range: the widest and the closest view in play (1 is the game's).
 inline constexpr float CameraZoomMin = .7f;
