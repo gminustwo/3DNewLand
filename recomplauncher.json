@@ -3,6 +3,7 @@
     "format": 1,
     "name": "3DNewLand",
     "repo": "gminustwo/3DNewLand",
+    "handles_discord_presence": true,
     "inputs": [
         {
             "id": "game",
@@ -21,7 +22,8 @@
     },
     "start": {
         "program": ["3dnewland.exe", "3dnewland.app", "3dnewland-x86_64.AppImage"],
-        "args": ["--direct", "--game={input:game}"]
+        "args": ["--direct", "--game={input:game}"],
+        "opens": "game"
     },
     "config": [
         {
@@ -132,7 +134,10 @@
         }
     ],
     "system": {
-        "linux": { "glibc": "2.38" },
-        "macos": { "version": "13" }
+        "windows": { "minimum": { "gpu": "A graphics card with Vulkan or OpenGL 3.3" } },
+        "linux": { "glibc": "2.38", "minimum": { "gpu": "A graphics card with Vulkan or OpenGL 3.3" } },
+        "macos": { "version": "13", "minimum": { "os": "macOS 13 or newer, Apple Silicon" } },
+        "minimum": { "storage": "About 1 GB of free space for the first build" },
+        "notes": "The first build needs an internet connection: it downloads the build tools (Zig, capstone and, on Windows, Python; about 105 MB)."
     }
 }
