@@ -59,6 +59,19 @@ static V4 unpack_f24x4(const uint32_t w[3]) {
 }
 
 static int getenv_sample(void) { static int on = -1; if (on < 0) on = getenv("PWR_SW_SAMPLE") != NULL; return on; }
+/* The program's words added up, each scrambled with its place: what pica_vsgen_key knows a program by that it has seen (the
+   game's programs take turns, several a frame; hashing all 4224 words each time was 5% of the GX thread's time on a phone) */
+uint64_t pica_vs_sum;
+static inline uint64_t word_part(uint32_t i, uint32_t v) {
+    uint64_t x = ((uint64_t)(i + 1) << 32 | v) * 0x9E3779B97F4A7C15ull;
+    x = (x ^ x >> 32) * 0xBF58476D1CE4E5B9ull;
+    return x ^ x >> 29;
+}
+static void prog_word(uint32_t i, uint32_t v) {   /* (the version only with a change: often the same is sent again) */
+    if (pica_vs_prog[i] == v) return;
+    pica_vs_sum += word_part(i, v) - word_part(i, pica_vs_prog[i]);
+    pica_vs_prog[i] = v; pica_vs_version++;
+}
 /* register side effects of the shader/attribute upload ports */
 void pica_sw_write(uint32_t id, uint32_t v) {
     switch (id) {
@@ -73,10 +86,10 @@ void pica_sw_write(uint32_t id, uint32_t v) {
         break;
     case 0x2CB: prog_ptr = v & 0xfff; break;
     case 0x2CC: case 0x2CD: case 0x2CE: case 0x2CF: case 0x2D0: case 0x2D1: case 0x2D2: case 0x2D3:
-        prog[prog_ptr++ & 4095] = v; pica_vs_version++; break;
+        prog_word(prog_ptr++ & 4095, v); break;
     case 0x2D5: swz_ptr = v & 0x7f; break;
     case 0x2D6: case 0x2D7: case 0x2D8: case 0x2D9: case 0x2DA: case 0x2DB: case 0x2DC: case 0x2DD:
-        swz[swz_ptr++ & 127] = v; pica_vs_version++; break;
+        prog_word(4096 + (swz_ptr++ & 127), v); break;
     case 0x1C5: lut_idx = v & 0xff; lut_type = (v >> 8) & 0x1f; break;
     case 0x1C8: case 0x1C9: case 0x1CA: case 0x1CB: case 0x1CC: case 0x1CD: case 0x1CE: case 0x1CF:
         if (lut_type < 24 && light_lut[lut_type][lut_idx & 255] != v) { light_lut[lut_type][lut_idx & 255] = v; light_lut_version++; }
@@ -2207,5 +2220,6 @@ void pica_state_load(SRd *r) {
     sr_get(r, fixed_attr, sizeof fixed_attr); fixed_idx = sr_u32(r); sr_get(r, fixed_buf, sizeof fixed_buf); fixed_n = sr_u32(r);
     sr_get(r, light_lut, sizeof light_lut); sr_get(r, fog_lut, sizeof fog_lut); lut_idx = sr_u32(r); lut_type = sr_u32(r); fog_idx = sr_u32(r);
     imm_n = 0;
+    pica_vs_sum = 0; for (uint32_t i = 0; i < 4096 + 128; i++) pica_vs_sum += word_part(i, pica_vs_prog[i]) - word_part(i, 0);
     pica_vs_version++; light_lut_version++;   /* uploaded again, and the vertex shaders looked up again */
 }

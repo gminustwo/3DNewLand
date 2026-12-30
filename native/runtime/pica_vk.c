@@ -2843,7 +2843,7 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             else { memcpy(lbuf.ptr + lo, light_lut, sizeof light_lut); memcpy(lbuf.ptr + lo + sizeof light_lut, fog_lut, sizeof fog_lut);   /* shader: lut[6144 + i] */
                    lut_off = lo; lut_uploaded_version = light_lut_version; }
         }
-        if (!full && gpu && prog_uploaded_version != pica_vs_version) {
+        if (!full && gpu && prog_uploaded_version != pica_vs_version && (!no_interp || prog_uploaded_version == UINT32_MAX)) {   /* (only the interpreter reads it; something is bound) */
             VkDeviceSize po = ring_alloc(&pbuf, sizeof pica_vs_prog, 256);
             if (po == UINT64_MAX) full = 1;
             else { memcpy(pbuf.ptr + po, pica_vs_prog, sizeof pica_vs_prog); prog_off = po; prog_uploaded_version = pica_vs_version; }

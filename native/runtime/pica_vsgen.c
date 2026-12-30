@@ -668,14 +668,29 @@ static void vs_enqueue(VkDevice dev, uint64_t key, const char *glsl, size_t len)
 static uint32_t prog_hash_version = UINT32_MAX; static uint64_t prog_hash;
 static uint64_t mix(uint64_t h, uint64_t v) { h ^= v; h *= 0x100000001B3ull; h ^= h >> 31; return h; }
 
+/* the programs' hashes, by their words' sum (pica_sw.c pica_vs_sum) */   //P
+extern uint64_t pica_vs_sum;   //P
+static struct { uint64_t sum, hash; uint32_t flags; int have; } progs[64];   //P
+static int prog_seen(void) {   //P
+    const uint32_t at = (uint32_t)(pica_vs_sum >> 40) & 63;   //P
+    if (!progs[at].have || progs[at].sum != pica_vs_sum) return 0;   //P
+    prog_hash = progs[at].hash; flags_used = progs[at].flags; prog_hash_version = pica_vs_version;   //P
+    return 1;   //P
+}   //P
+static void prog_keep(void) {   //P
+    const uint32_t at = (uint32_t)(pica_vs_sum >> 40) & 63;   //P
+    progs[at].sum = pica_vs_sum; progs[at].hash = prog_hash; progs[at].flags = flags_used; progs[at].have = 1;   //P
+}   //P
 /* the translation's key for the current registers: the program, swizzles, entry point, permutation and output map */
 uint64_t pica_vsgen_key(void) {
+    if (prog_hash_version != pica_vs_version) prog_seen();   //P
     if (prog_hash_version != pica_vs_version) {
         uint64_t h = 0xcbf29ce484222325ull;
         for (int i = 0; i < 4096 + 128; i++) h = mix(h, pica_vs_prog[i]);
         flags_used = 0;   //P
         for (int i = 0; i < 4096; i++) { const uint32_t op = pica_vs_prog[i] >> 26; if (op == 0x26 || op == 0x27 || op == 0x2d) flags_used |= 1u << ((pica_vs_prog[i] >> 22) & 15); }   //P
         prog_hash = h; prog_hash_version = pica_vs_version;
+        prog_keep();   //P
     }
     static struct { uint64_t prog; uint32_t in[13]; uint64_t key; } was[16]; uint32_t in[13];   //P
     in[0] = R(0x2BA) & 0xffff; in[1] = R(0x2BB); in[2] = R(0x2BC); in[3] = R(0x2BD); in[4] = (uint32_t)(pica_num_attrs() - 1) | (R(0x04F) & 7) << 8;   //P
