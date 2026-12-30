@@ -1066,6 +1066,7 @@ void fi_draw_pre(int indexed) {
     memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
     for (int r0 = 0; r0 < 96;) {
         float d0 = 0.f;
+        if (!memcmp(&a[r0], &b[r0], sizeof a[r0])) { r0++; continue; }   /* (most of them) */
         for (int c = 0; c < 4; c++) d0 = fmaxf(d0, fabsf((&a[r0].x)[c] - (&b[r0].x)[c]));
         if (d0 == 0.f) { r0++; continue; }
         int r1 = r0, jumps = 0, broken = 0;   /* the run [r0, r1): changed vectors side by side */

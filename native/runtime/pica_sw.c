@@ -79,11 +79,12 @@ void pica_sw_write(uint32_t id, uint32_t v) {
         swz[swz_ptr++ & 127] = v; pica_vs_version++; break;
     case 0x1C5: lut_idx = v & 0xff; lut_type = (v >> 8) & 0x1f; break;
     case 0x1C8: case 0x1C9: case 0x1CA: case 0x1CB: case 0x1CC: case 0x1CD: case 0x1CE: case 0x1CF:
-        if (lut_type < 24) light_lut[lut_type][lut_idx & 255] = v;
-        lut_idx++; light_lut_version++; break;
+        if (lut_type < 24 && light_lut[lut_type][lut_idx & 255] != v) { light_lut[lut_type][lut_idx & 255] = v; light_lut_version++; }
+        lut_idx++; break;   /* (the version only with a change: the same table sent again needs no upload, 24 KB each) */
     case 0x0E6: fog_idx = v & 0x7f; break;
     case 0x0E8: case 0x0E9: case 0x0EA: case 0x0EB: case 0x0EC: case 0x0ED: case 0x0EE: case 0x0EF:
-        fog_lut[fog_idx++ & 127] = v; light_lut_version++; break;
+        if (fog_lut[fog_idx & 127] != v) { fog_lut[fog_idx & 127] = v; light_lut_version++; }
+        fog_idx++; break;
     case 0x232: fixed_idx = v & 0xf; fixed_n = 0; if (fixed_idx == 0xf) imm_attr = 0; break;
     case 0x233: case 0x234: case 0x235:
         fixed_buf[fixed_n++] = v;
@@ -114,6 +115,16 @@ void pica_sw_uniforms(const void *words, uint32_t n) {
         uint32_t v; memcpy(&v, w, 4); w += 4; n--;
         pica_sw_write(0x2C1, v);
     }
+}
+
+/* n words for the lighting tables' port (0x1C8-0x1CF), the same */
+void pica_sw_lut_words(const void *words, uint32_t n) {
+    const uint8_t *w = words; int changed = 0;
+    for (; n; n--, w += 4, lut_idx++) {
+        uint32_t v; memcpy(&v, w, 4);
+        if (lut_type < 24 && light_lut[lut_type][lut_idx & 255] != v) { light_lut[lut_type][lut_idx & 255] = v; changed = 1; }
+    }
+    light_lut_version += (uint32_t)changed;
 }
 
 /* ---------------- vertex shader interpreter ---------------- */
