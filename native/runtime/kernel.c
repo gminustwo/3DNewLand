@@ -1321,7 +1321,22 @@ void k_background_thread(void) {
 #elif defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #elif defined(__linux__)
+#if defined(__ANDROID__)
+    {   /* any core: a thread starts with the priority and the cores of the one that made it, and the game's threads have the
+           highest and only the fastest ones (k_game_thread; #37, 2.5.5) */
+        CoreMask all = ~(CoreMask)0;
+        syscall(SYS_sched_setaffinity, 0, sizeof all, &all);
+    }
+#endif
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);   /* a thread's own nice value on Linux */
+#endif
+}
+/* A background thread's next piece of work: one that a picture waits for (soon), at an ordinary thread's priority, or not */
+void k_background_soon(int soon) {
+#ifdef __ANDROID__
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), soon ? 0 : 5);
+#else
+    (void)soon;
 #endif
 }
 /* The game's own threads (its guest threads, the GX worker and the decoders it waits for, the timers, the DSP clock), on

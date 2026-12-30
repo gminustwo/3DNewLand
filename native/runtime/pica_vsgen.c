@@ -95,6 +95,28 @@ static int shaderc_load(void) {
     return 1;
 }
 
+/* Phones (Android; PWR_VSGEN_FIXED=0|1 elsewhere, Vulkan only): a translation for the program's boolean uniforms as they   //P
+   are at the draw, not one that reads them: the paths they turn off are left out. The attributes are read and the   //P
+   multiplies made without branches (the same values). Why (2026-12-29, Adreno 740): the driver took 400 ms and more to   //P
+   compile one of the game's vertex shaders, 0.5 to 1.7 s with the other threads at it too, about 120 pipelines of them   //P
+   in the first seconds of a level; these take about 130, and its pipeline cache then has each for the other materials.   //P
+   Lines that end in P are left out of the version the other platforms' saved shaders go by (CMakeLists.txt). */   //P
+static const char *gl_clip_z;   //P
+static uint32_t flags_used;   /* the boolean uniforms the program tests */   //P
+static int vsgen_fixed(void) {   //P
+    static int on = -1;   //P
+    if (on < 0) {   //P
+        const char *e = getenv("PWR_VSGEN_FIXED");   //P
+#ifdef __ANDROID__   //P
+        on = e ? atoi(e) != 0 : 1;   //P
+#else   //P
+        on = e ? atoi(e) != 0 : 0;   //P
+#endif   //P
+    }   //P
+    return on && !gl_clip_z;   //P
+}   //P
+/* an IFU, CALLU or JMPU's flag, where it is fixed: 1 set, 0 clear, -1 not known */   //P
+static int fixed_flag(uint32_t ins) { return vsgen_fixed() ? (int)(R(0x2B0) >> ((ins >> 22) & 15) & 1) : -1; }   //P
 /* ---- text buffer ---- */
 static char *out; static size_t olen, ocap;
 static void emit(const char *fmt, ...) {
@@ -187,6 +209,34 @@ static int is_flow(uint32_t op) { return op >= 0x20 && op < 0x2e; }
 /* the GLSL before main(): uniforms, the attribute fetch, PICA arithmetic. gl_clip_z: for OpenGL (pica_vsgen_glsl), the
    body of its CLIP_Z(z, w) (pica.vert) */
 static const char *gl_clip_z;
+static void emit_fetch_fixed(void) {   //P
+    emit("vec4 fetch(uint a) {\n"   //P
+         "  uvec4 f = d.fa[a]; uint p = f.x + uint(gl_VertexIndex) * f.y, t = f.z & 3u, q = p >> 2; vec4 v;\n"   //P
+         "  if (t == 3u) v = uintBitsToFloat(uvec4(RAW(q), RAW(q + 1u), RAW(q + 2u), RAW(q + 3u)));\n"   //P
+         "  else if (t == 2u) {\n"   //P
+         "    uint s = (p & 2u) * 8u, x = RAW(q), y = RAW(q + 1u);\n"   //P
+         "    if (s != 0u) { uint z = RAW(q + 2u); x = (x >> 16) | (y << 16); y = (y >> 16) | (z << 16); }\n"   //P
+         "    v = vec4(ivec4(uvec4(x << 16, x, y << 16, y)) >> 16);\n"   //P
+         "  } else {\n"   //P
+         "    uint s = (p & 3u) * 8u, w = RAW(q) >> s; if (s != 0u) w |= RAW(q + 1u) << (32u - s);\n"   //P
+         "    uvec4 b = uvec4(w << 24, w << 16, w << 8, w); v = t == 0u ? vec4(ivec4(b) >> 24) : vec4(b >> 24);\n"   //P
+         "  }\n"   //P
+         "  v = mix(vec4(0, 0, 0, 1), v, greaterThan(uvec4((f.z >> 4) & 7u), uvec4(0u, 1u, 2u, 3u)));\n"   //P
+         "  return (f.z & 0x100u) == 0u ? d.fdef[a] : v;\n"   //P
+         "}\n");   //P
+}   //P
+static void emit_ops_fixed(void) {   /* 0 times anything is 0: chosen after the multiply, in the order pmul's || has it */   //P
+    emit("float pmul(float a, float b) { return mix(mix(a * b, 0.0, a == 0.0), 0.0, b == 0.0); }\n"   //P
+         "vec4 pmul4(vec4 a, vec4 b) { return mix(mix(a * b, vec4(0.0), equal(a, vec4(0.0))), vec4(0.0), equal(b, vec4(0.0))); }\n"   //P
+         "float dp3(vec4 a, vec4 b) { vec3 p = mix(mix(a.xyz * b.xyz, vec3(0.0), equal(a.xyz, vec3(0.0))), vec3(0.0), equal(b.xyz, vec3(0.0))); return p.x + p.y + p.z; }\n"   //P
+         "float dp4(vec4 a, vec4 b) { vec4 p = pmul4(a, b); return p.x + p.y + p.z + p.w; }\n"   //P
+         "float dph(vec4 a, vec4 b) { return dp3(a, b) + b.w; }\n"   //P
+         "vec4 dst_(vec4 a, vec4 b) { return vec4(1.0, pmul(a.y, b.y), a.z, b.w); }\n"   //P
+         "vec4 max_(vec4 a, vec4 b) { return mix(b, a, greaterThan(a, b)); }\n"   //P
+         "vec4 min_(vec4 a, vec4 b) { return mix(b, a, lessThan(a, b)); }\n"   //P
+         "vec4 cr(int i) { return (i >= 0 && i < 96) ? d.c[i] : vec4(1.0); }\n"   //P
+         "bool bu(uint i) { return ((0x%xu >> i) & 1u) != 0u; }\n", R(0x2B0) & 0xffff);   //P
+}   //P
 static void emit_header(void) {
     if (gl_clip_z)
         emit("#version 330 core\n#define CLIP_Z(z, w) %s\n#define gl_VertexIndex gl_VertexID\n"
@@ -196,6 +246,7 @@ static void emit_header(void) {
         emit("#version 450\n"
              "layout(set = 0, binding = 5, std140) uniform VsDraw { vec4 c[96]; uvec4 ib; uvec4 iu; uvec4 perm; uvec4 omap[2]; uvec4 fa[12]; vec4 fdef[12]; vec4 xf; } d;\n"
              "layout(set = 0, binding = 7, std430) readonly buffer Raw { uint raw[]; };\n#define RAW(i) raw[i]\n");
+    if (vsgen_fixed()) emit_fetch_fixed(); else   //P
     emit(/* attribute a: d.fa[a] = (byte offset of vertex 0, stride, type | count << 4 | 0x100 when read from raw); else
             the default d.fdef[a]. Types as the PICA loaders: 0 s8, 1 u8, 2 s16, 3 f32 (pica_vk.c fills these) */
          "uint rb(uint a) { return (RAW(a >> 2) >> ((a & 3u) * 8u)) & 0xffu; }\n"
@@ -212,6 +263,7 @@ static void emit_header(void) {
     if (gl_clip_z) emit("out vec4 v_col; out vec4 v_uv01; out vec3 v_uv2tw; out vec4 v_quat; out vec3 v_view;\n");
     else emit("layout(location = 0) out vec4 v_col; layout(location = 1) out vec4 v_uv01; layout(location = 2) out vec3 v_uv2tw;\n"
               "layout(location = 3) out vec4 v_quat; layout(location = 4) out vec3 v_view;\n");
+    if (vsgen_fixed()) emit_ops_fixed(); else   //P
     emit("float pmul(float a, float b) { return (a == 0.0 || b == 0.0) ? 0.0 : a * b; }\n"
          "vec4 pmul4(vec4 a, vec4 b) { return vec4(pmul(a.x, b.x), pmul(a.y, b.y), pmul(a.z, b.z), pmul(a.w, b.w)); }\n"
          "float dp3(vec4 a, vec4 b) { return pmul(a.x, b.x) + pmul(a.y, b.y) + pmul(a.z, b.z); }\n"
@@ -391,6 +443,7 @@ static int region_scan(uint32_t start, uint32_t end, int depth) {
             if (next >= end) break;
             pc = next; continue;
         }
+        if (op == 0x26 && !fixed_flag(ins)) { pc++; continue; }   //P
         if (op >= 0x24 && op <= 0x26) { if (region_scan(dst, dst + num, depth + 1)) return -1; pc++; continue; }
         if (op == 0x2c || op == 0x2d) {                       /* JMPC / JMPU */
             if (dst <= pc) { sfail = "a backward jump"; return -1; }
@@ -400,6 +453,7 @@ static int region_scan(uint32_t start, uint32_t end, int depth) {
         uint32_t over;   /* past the IF or LOOP: no jump may go inside it */
         if (op == 0x27 || op == 0x28) {
             if (dst + num <= pc) { sfail = "an IF ending before itself"; return -1; }
+            if (op == 0x27 && fixed_flag(ins) >= 0) { if (fixed_flag(ins) ? region_scan(pc + 1, dst, depth + 1) : region_scan(dst, dst + num, depth + 1)) return -1; } else   //P
             if (region_scan(pc + 1, dst, depth + 1) || region_scan(dst, dst + num, depth + 1)) return -1;
             over = dst + num;
         } else if (op == 0x29) {
@@ -429,6 +483,7 @@ static void region_body(uint32_t start, uint32_t end) {
             if (open && is_target(tg, ntg, pc)) { emit("    }\n"); open = 0; }
             if (!open) { emit("    if (jt_ <= %uu) {\n", pc); open = 1; }
         }
+        if (op == 0x26 && !fixed_flag(ins)) { pc++; continue; }   //P
         if (is_plain(op)) { if (!is_flow(op)) emit_arith(ins); pc++; continue; }
         switch (op) {
         case 0x22: case 0x20: {                                                                 /* END / BREAK */
@@ -456,6 +511,7 @@ static void region_body(uint32_t start, uint32_t end) {
         case 0x27: case 0x28:                                    /* IFU / IFC: [pc + 1, dst) or [dst, dst + num), whose END or BREAK goes up */
             if (op == 0x27) snprintf(cnd, sizeof cnd, "bu(%uu)", (ins >> 22) & 15); else cond_expr(cnd, sizeof cnd, ins);
             region_call(a, sizeof a, pc + 1, dst); region_call(b, sizeof b, dst, dst + num);
+            if (op == 0x27 && fixed_flag(ins) >= 0) { const char *taken = fixed_flag(ins) ? a : b; if (strcmp(taken, "0")) emit("    { int r_ = %s; if (r_ != 0) return r_; }\n", taken); } else   //P
             emit("    { int r_ = 0; if (%s) r_ = %s; else r_ = %s; if (r_ != 0) return r_; }\n", cnd, a, b);
             pc = dst + num; continue;
         case 0x29:                                               /* LOOP i: aL = init; count + 1 runs of [pc + 1, dst] */
@@ -526,6 +582,8 @@ int pica_vsgen_count(void) { pthread_mutex_lock(&cache_lock); int n = ncache; pt
 #ifndef NL_VSGEN_SHA256
 #define NL_VSGEN_SHA256 __DATE__ " " __TIME__
 #endif
+const char *pica_vsgen_build_fixed(void) { static char b[48]; snprintf(b, sizeof b, "vsgen %.24s O%d fixed", NL_VSGEN_PHONES_SHA256, vsgen_opt()); return b; }   //P
+int pica_vsgen_is_fixed(void) { return vsgen_fixed(); }   //P
 const char *pica_vsgen_build(void) { static char b[48]; snprintf(b, sizeof b, "vsgen %.24s O%d%s", NL_VSGEN_SHA256, vsgen_opt(), vsgen_flat() ? " flat" : ""); return b; }
 int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size) {
     int ok = 0;
@@ -610,15 +668,40 @@ static void vs_enqueue(VkDevice dev, uint64_t key, const char *glsl, size_t len)
 static uint32_t prog_hash_version = UINT32_MAX; static uint64_t prog_hash;
 static uint64_t mix(uint64_t h, uint64_t v) { h ^= v; h *= 0x100000001B3ull; h ^= h >> 31; return h; }
 
+/* the programs' hashes, by their words' sum (pica_sw.c pica_vs_sum) */   //P
+extern uint64_t pica_vs_sum;   //P
+static struct { uint64_t sum, hash; uint32_t flags; int have; } progs[64];   //P
+static int prog_seen(void) {   //P
+    const uint32_t at = (uint32_t)(pica_vs_sum >> 40) & 63;   //P
+    if (!progs[at].have || progs[at].sum != pica_vs_sum) return 0;   //P
+    prog_hash = progs[at].hash; flags_used = progs[at].flags; prog_hash_version = pica_vs_version;   //P
+    return 1;   //P
+}   //P
+static void prog_keep(void) {   //P
+    const uint32_t at = (uint32_t)(pica_vs_sum >> 40) & 63;   //P
+    progs[at].sum = pica_vs_sum; progs[at].hash = prog_hash; progs[at].flags = flags_used; progs[at].have = 1;   //P
+}   //P
 /* the translation's key for the current registers: the program, swizzles, entry point, permutation and output map */
 uint64_t pica_vsgen_key(void) {
+    if (prog_hash_version != pica_vs_version) prog_seen();   //P
     if (prog_hash_version != pica_vs_version) {
         uint64_t h = 0xcbf29ce484222325ull;
         for (int i = 0; i < 4096 + 128; i++) h = mix(h, pica_vs_prog[i]);
+        flags_used = 0;   //P
+        for (int i = 0; i < 4096; i++) { const uint32_t op = pica_vs_prog[i] >> 26; if (op == 0x26 || op == 0x27 || op == 0x2d) flags_used |= 1u << ((pica_vs_prog[i] >> 22) & 15); }   //P
         prog_hash = h; prog_hash_version = pica_vs_version;
+        prog_keep();   //P
     }
+    static struct { uint64_t prog; uint32_t in[13]; uint64_t key; } was[16]; uint32_t in[13];   //P
+    in[0] = R(0x2BA) & 0xffff; in[1] = R(0x2BB); in[2] = R(0x2BC); in[3] = R(0x2BD); in[4] = (uint32_t)(pica_num_attrs() - 1) | (R(0x04F) & 7) << 8;   //P
+    for (int i = 0; i < 7; i++) in[5 + i] = R(0x050 + i);   //P
+    in[12] = vsgen_fixed() ? 0x10000u | (R(0x2B0) & flags_used) : 0;   //P
+    const uint32_t at = (in[0] ^ in[0] >> 4 ^ in[12] ^ in[3] ^ in[1] >> 8) & 15;   //P
+    if (was[at].prog == prog_hash && !memcmp(was[at].in, in, sizeof in)) return was[at].key;   /* (asked for every draw, GX thread: the same few) */   //P
     uint64_t key = mix(mix(mix(mix(mix(prog_hash, R(0x2BA) & 0xffff), R(0x2BB)), R(0x2BC)), R(0x2BD)), (uint32_t)(pica_num_attrs() - 1) | (R(0x04F) & 7) << 8);
     for (int i = 0; i < 7; i++) key = mix(key, R(0x050 + i));
+    if (vsgen_fixed()) key = mix(key, 0x10000u | (R(0x2B0) & flags_used));   //P
+    was[at].prog = prog_hash; memcpy(was[at].in, in, sizeof in); was[at].key = key;   //P
     return key;
 }
 
@@ -635,6 +718,7 @@ int pica_vsgen_glsl(const char *clip_z, const char **text, size_t *len) {
     return 0;
 }
 
+/* (PWR_VSGEN_FIXED: also for its flags) */   //P
 /* specialized module for the current registers, VK_NULL_HANDLE when unavailable or still compiling (the caller uses
    the interpreter) */
 VkShaderModule pica_vsgen_module(VkDevice dev) {

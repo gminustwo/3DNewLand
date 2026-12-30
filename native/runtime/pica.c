@@ -21,7 +21,7 @@ uint32_t pica_regs[PICA_REG_COUNT];
 void pica_sw_write(uint32_t id, uint32_t v);
 void pica_sw_draw(int indexed);
 void pica_sw_imm_flush(void);
-void pica_sw_uniforms(const void *words, uint32_t n);
+void pica_sw_uniforms(const void *words, uint32_t n); void pica_sw_lut_words(const void *words, uint32_t n);
 static uint32_t n_lists, n_draws;
 static pthread_mutex_t P = PTHREAD_MUTEX_INITIALIZER;
 
@@ -207,11 +207,14 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
             }
             break;
         }
-        if (extra && !consec && id - 0x2C1u < 8 && mask == 15 && !g_fi_replaying && !dump_f && !reglog_n && !pica_imm_n) {
-            /* a run of float uniform words to one port: what write_reg does with each, without asking again every time */
+        const int lut = id - 0x1C8u < 8;
+        if (extra && !consec && (id - 0x2C1u < 8 || lut) && mask == 15 && !dump_f && !reglog_n && !pica_imm_n) {
+            /* a run of float uniform words, or of a lighting table's, to one port: what write_reg does with each, without asking
+               again every time (frame interpolation's runs again too: fi_remap_reg changes only addresses) */
             const uint8_t *more = buf + (p + 8 - va);
-            if (rec_on && !overlay_replaying) { pica_overlay_rec(id, param, mask); for (uint32_t i = 0; i < extra; i++) { uint32_t w; memcpy(&w, more + 4 * i, 4); pica_overlay_rec(id, w, mask); } }
-            pica_sw_uniforms(&param, 1); pica_sw_uniforms(more, extra);
+            if (!g_fi_replaying && rec_on && !overlay_replaying) { pica_overlay_rec(id, param, mask); for (uint32_t i = 0; i < extra; i++) { uint32_t w; memcpy(&w, more + 4 * i, 4); pica_overlay_rec(id, w, mask); } }
+            if (lut) { pica_sw_lut_words(&param, 1); pica_sw_lut_words(more, extra); }
+            else { pica_sw_uniforms(&param, 1); pica_sw_uniforms(more, extra); }
             memcpy(&regs[id], more + 4 * (extra - 1), 4);
             p += 8 + 4 * extra + (extra & 1 ? 4 : 0);
             continue;

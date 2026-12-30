@@ -236,7 +236,7 @@ The settings (the start screen's gear; F1 or Back + Start in the game) are rows 
 right change it (hold them for a value), LB and RB (Q and E) change the tab. The card at the right says what the row does; a
 value in yellow isn't the default. The mouse and touch work everywhere. The tabs:
 
-- **Game**: volume, 3DS mode (from the next start), **Discord Rich Presence** (on: with the Discord
+- **Game**: volume, with a meter of the sound going out, 3DS mode (from the next start), **Discord Rich Presence** (on: with the Discord
   app open on the same computer, your profile shows the course or world map you're on and your
   Star Medals; not in the Android app); in the game also quick save and load, restart and quit, on the start screen the
   language (the ones your release has) and **Skip the start screen**.

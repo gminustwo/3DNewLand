@@ -578,6 +578,23 @@ bool Text(const char* label, char* text, std::size_t size, const char* hint, con
     return true;
 }
 
+void Levels(const float level[2], const float mark[2], float lot) {
+    float w;
+    const ImVec2 p = Place(&w);
+    const float vw = ValueWidth(w, false), x0 = p.x + w - vw + 14.f * k, x1 = p.x + w - 14.f * k, bar = 5.f * k, gap = 3.f * k;
+    ImDrawList* const draw = ImGui::GetWindowDrawList();
+    for (int c = 0; c < 2; ++c) {
+        const float y = p.y - 2.f * k + static_cast<float>(c) * (bar + gap), to = x0 + (x1 - x0) * level[c], split = x0 + (x1 - x0) * lot;
+        draw->AddRectFilled({x0, y}, {x1, y + bar}, Color(RowValue), bar * .5f);
+        if (to > x0 + 1.f) draw->AddRectFilled({x0, y}, {std::min(to, split), y + bar}, Color(Yellow), bar * .5f);
+        if (to > split) draw->AddRectFilled({split, y}, {to, y + bar}, Color(Red), bar * .5f);
+        if (mark[c] > 0.f) {
+            const float mx = x0 + (x1 - x0) * mark[c], half = std::max(1.f, 1.3f * k);
+            draw->AddRectFilled({mx - half, y}, {mx + half, y + bar}, Color(mark[c] >= lot ? Red : White));
+        }
+    }
+    Placed(bar * 2.f + gap);
+}
 void Words(const std::string& text, Tone tone) {
     float w;
     const ImVec2 p = Next(&w);

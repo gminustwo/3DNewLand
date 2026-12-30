@@ -130,7 +130,9 @@ static void tests(uint32_t n) {
 int step_frame(uint32_t n) {
     pthread_mutex_lock(&M);
     static int fast = -1; if (fast < 0) fast = getenv("PWR_STEP_FAST") != NULL;
-    while (!fast && allowed <= n) pthread_cond_wait(&C, &M);
+    static long stop = -1; if (stop < 0) { const char *e = getenv("PWR_STEP_STOP"); stop = e ? atol(e) : 0; }
+    if (stop && n == (uint32_t)stop) fprintf(stderr, "[step] stopped at VBlank %u\n", n);
+    while ((stop && n >= (uint32_t)stop) || (!fast && allowed <= n)) pthread_cond_wait(&C, &M);   /* (PWR_STEP_STOP=<n>: the game stays there, for pictures of the same moment) */
     const PadFrame local = mine;
     pthread_mutex_unlock(&M);
     PadFrame both[2] = { local };

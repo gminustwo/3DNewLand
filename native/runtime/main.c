@@ -822,7 +822,8 @@ static void gx_line(unsigned frames) {
     l_list = g_prof_list_ns; l_draw = g_prof_draw_ns; l_tex = g_prof_tex_ns; l_flush = g_prof_flush_ns; l_fence = g_prof_fence_ns; l_wb = g_prof_wb_ns; l_hash = g_prof_hash_ns;
     l_vb = g_gsp_vblanks; l_held = g_gsp_vblanks_held;
 }
-/* Every 2 s, per game frame: the game's frame thread at work (the frame less its time waiting or asleep: kernel.c), the
+/* Every 2 s, per picture shown, the ones frame interpolation makes between the game's own 30 a second too (until 2026-12-30
+   the line counted the game's buffer swaps, about two a frame: "56 of 120 FPS" for 112, "57" for 60): the game's thread at work (the frame less its time waiting or asleep: kernel.c), the
    GX commands' time (the worker's, and the small ones the game's thread runs), the GPU's drawing (the 3D batches'
    timestamps, not the upscaling and HUD after them), and the processor threads the program kept busy. With the frame
    rate under the one asked for, the likeliest shortage. */
@@ -1272,7 +1273,9 @@ int main(int argc, char **argv) {
             if (every < 0) { const char *e = getenv("PWR_STATS_EVERY"); every = e && atof(e) > 0 ? atof(e) : 30; block_t0 = last_stat; block_swaps = last_swaps; }
             extern unsigned dsp_underruns(void);
             const unsigned underruns = dsp_underruns(), fails = g_vid_acquire_fail + g_vid_present_fail;
-            const double window_fps = (g_gsp_top_swaps - last_swaps) / (t - last_stat);
+            static unsigned last_presented, block_presented;
+            const double window_fps = (fps >= 60 ? g_vid_presented - last_presented : g_gsp_top_swaps - last_swaps) / (t - last_stat);
+            last_presented = g_vid_presented;
             const int dip = (g_gsp_top_swaps && window_fps < fps * 0.9) || g_frame_over[2] || underruns != told_underruns || fails != told_fails;
             dip_run = dip ? dip_run + 1 : 0;
             if (g_frame_max_ms > block_max_ms) block_max_ms = g_frame_max_ms;
@@ -1284,7 +1287,8 @@ int main(int argc, char **argv) {
                     "frame-max=%.1fms over10=%u over20=%u over50=%u (the last %.0f s%s)\n",
                     frames, lists, draws, g_vid_presented, g_vid_acquire_fail, g_vid_present_fail, g_vid_last_err, (g_gsp_top_swaps - block_swaps) / span,
                     block_max_ms, block_over[0], block_over[1], block_over[2], span, dip ? ", a dip in its last 2 s" : "");
-            load_line(span, g_gsp_top_swaps - block_swaps, block_max_ms, fps);
+            load_line(span, fps >= 60 && g_gsp_top_swaps != block_swaps ? g_vid_presented - block_presented : g_gsp_top_swaps - block_swaps, block_max_ms, fps);
+            block_presented = g_vid_presented;
             fi_stats(fi_asked, fi_missed, fi_missed_begun, fi_missed_behind); fi_asked = fi_missed = fi_missed_begun = fi_missed_behind = 0;
             missed_line();
             if (!video_gl()) gx_line(g_gsp_top_swaps - block_swaps);

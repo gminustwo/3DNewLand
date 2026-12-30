@@ -48,7 +48,9 @@ uint R(uint i) { i -= 0x40u; return u.r[i >> 2][i & 3u]; }
 // Specialization constants (pica_vk.c puts them in the pipeline key): the register words that decide control flow, masked to
 // the bits used, so each pipeline is compiled with its TEV / combiner-buffer / alpha-test / texture / lighting / fog / depth
 // configuration folded in instead of branching on uniform reads per fragment. SC_ON = 0 (PWR_VK_NOSPEC=1) reads the registers.
-#ifdef VULKAN
+// FIXED (pica_fsgen.c, phones): the same setup as plain constants, #defines the port writes in front of this text and
+// compiles itself, with FIXED_LIT when lighting is on and FIXED_STAGES the combiner stages up to the last that does anything.
+#if defined(VULKAN) && !defined(FIXED)
 layout(constant_id = 0) const uint SC_ON = 0u;
 layout(constant_id = 1) const uint SC_SRC0 = 0u;  layout(constant_id = 2) const uint SC_SRC1 = 0u;  layout(constant_id = 3) const uint SC_SRC2 = 0u;
 layout(constant_id = 4) const uint SC_SRC3 = 0u;  layout(constant_id = 5) const uint SC_SRC4 = 0u;  layout(constant_id = 6) const uint SC_SRC5 = 0u;
@@ -86,6 +88,7 @@ vec4 sample_unit(int unit, vec2 uv) {
 }
 
 // ---- lighting ----
+#if !defined(FIXED) || defined(FIXED_LIT)
 float lut_lookup(uint l, uint idx, float d) {
     uint e = LUT(l * 256u + (idx & 255u));
     int diff = int((e >> 12) & 0x7ffu); if (((e >> 23) & 1u) != 0u) diff = -diff;   // sign and magnitude (pica_sw.c lut_lookup)
@@ -225,6 +228,8 @@ void fragment_light(vec4 tex[3], out vec4 prim, out vec4 sec) {
     sec = clamp(vec4(ssum, salpha), 0.0, 1.0);
 }
 
+#endif   // lighting
+
 // ---- TEV ----
 #ifdef GENERIC_SELECTS
 // selects, not branches: the same values (the first match of each chain below; the sources and ops are distinct)
@@ -308,7 +313,9 @@ void main() {
     if ((tex_en & 2u) != 0u) tex[1] = sample_unit(1, v_uv01.zw);
     if ((tex_en & 4u) != 0u) tex[2] = sample_unit(2, ((tex_en >> 13) & 1u) != 0u ? v_uv01.zw : v_uv2tw.xy);
     vec4 lp = vec4(0), ls = vec4(0);
+#if !defined(FIXED) || defined(FIXED_LIT)
     if (SC_ON != 0u ? SC_LIGHT != 0u : (R(0x08Fu) & 1u) != 0u && (R(0x1C6u) & 1u) == 0u) fragment_light(tex, lp, ls);
+#endif
 
     const uint tev_base[6] = uint[6](0x0C0u, 0x0C8u, 0x0D0u, 0x0D8u, 0x0F0u, 0x0F8u);
     // the combiner buffer lags a stage (as Citra models the hardware): stage 0 reads 0, stage 1 the buffer color
@@ -316,7 +323,10 @@ void main() {
     // generator, from the hardware's behavior; pica_sw.c run_tev the same)
     vec4 prev = vec4(0.0), buf = vec4(0.0), next_buf = rgba8(R(0x0FDu));
     uint bufcfg = SC_ON != 0u ? SC_BUFCFG : R(0x0E0u);
-    UNROLL for (uint i = 0u; i < 6u; i++) {
+#ifndef FIXED_STAGES
+#define FIXED_STAGES 6u
+#endif
+    UNROLL for (uint i = 0u; i < FIXED_STAGES; i++) {
         uint b = tev_base[i];
         uint srcs = SC_ON != 0u ? sc6(i, SC_SRC0, SC_SRC1, SC_SRC2, SC_SRC3, SC_SRC4, SC_SRC5) : R(b);
         uint ops = SC_ON != 0u ? sc6(i, SC_OPS0, SC_OPS1, SC_OPS2, SC_OPS3, SC_OPS4, SC_OPS5) : R(b + 1u);
