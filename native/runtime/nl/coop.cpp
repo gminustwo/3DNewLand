@@ -55,8 +55,8 @@ constexpr uint32_t Stands[] = {0x127254, 0x13a478, 0x147d38, 0x14a870, 0x2f5668}
 // a running record (KeepForm notes his form as a course ends; ForgetForms, which the first of the two runs into, empties
 // the record as a course begins: filled from the file again) and in his file, where a course that was cleared puts it
 // (FileForm; FileNone: none). GiveForm gives it to him in the next course: the record's, while it says it holds (+0x20),
-// else the file's.
-GameAddrOnce KeepForm{0x257368}, NoteForm{0x176be8}, FileForm{0x25b390}, FileNone{0x25b5c8}, ForgetForms{0x25b5f8}, ForgetForms2{0x25b608};
+// else the file's. A death empties both (Miss: the record), so that he starts over big (#83: the second kept his).
+GameAddrOnce KeepForm{0x257368}, NoteForm{0x176be8}, FileForm{0x25b390}, FileNone{0x25b5c8}, ForgetForms{0x25b5f8}, ForgetForms2{0x25b608}, Miss{0x176b90};
 GameAddrOnce GiveForm{0x27380c}, SetForm{0x27381c}, FormRecord{0x25bb58};
 GameAddrOnce TakeLife{0x138c38}, FatalHitTable{0x3cd9a8};
 // A port's pad: GetPad answers with the recording the title's demo plays, and with none (0) in play, where the pad is the
@@ -981,10 +981,12 @@ void KeepFormHook(CPU* c) {   // each his own: the first's was the one's still i
 void FileFormHook(CPU*) { if (K().magic == KeptMagic) K().file = K().record; }
 void FileNoneHook(CPU*) { if (K().magic == KeptMagic) K().file = 0; }
 void ForgetFormsHook(CPU*) { if (K().magic == KeptMagic) K().record = K().file; }
+void MissHook(CPU*) { if (K().magic == KeptMagic) K().record = 0; }
 void GiveFormHook(CPU* c) {   // (the first player's follows, in the game's own call)
     if (!On() || who || K().magic != KeptMagic) return;
     const uint32_t record = Run(c, FormRecord);
     const uint32_t form = Valid(record) && rd32(record + 0x20) ? K().record : K().file;
+    std::fprintf(stderr, "[coop] the second player starts with form %u\n", form);
     if (form <= 5) GiveSecond(c, form);
 }
 
@@ -997,6 +999,29 @@ void HeapHook(CPU* c) {   // (r1: its size)
     if (!wanted.load() || c->r[14] != CourseFiles) return;
     c->r[1] += MoreFiles;
     std::fprintf(stderr, "[coop] %.1f MB for the course's files, both brothers'\n", c->r[1] / 1048576.0);
+}
+
+// A file belongs to a category, by a table of the game's: a brother's own files to "Mario" or "Luigi", of which only the
+// file's brother has one. For the other's the game read past the end of its list of categories, and used what was left
+// there: the scene's, mostly, or nothing. With nothing his files went into the scene's own memory, which a restart of the
+// course frees, and the loader still handed them out then: the game stopped (2026-12-30). They are the scene's files now.
+GameAddrOnce CreateFile{0x290b10};
+void CreateFileHook(CPU* c) {   // ResourceSystem::createResource (r0: the system, r1: the file's path, r2: its category)
+    const uint32_t system = c->r[0];
+    if (!Valid(system) || !Valid(rd32(system))) return;
+    const uint32_t list = rd32(system), capacity = rd32(system + 4), head = rd32(system + 8), size = rd32(system + 12);
+    const uint32_t current = rd32(system + 0x54);
+    const char* scene = Valid(current) ? reinterpret_cast<const char*>(g_mem + current) : "\x83\x56\x81\x5b\x83\x93";
+    if (!capacity || capacity > 64 || size > capacity) return;
+    uint32_t to = 0;
+    for (uint32_t i = 0; i < size; ++i) {
+        const uint32_t category = rd32(list + (head + i) % capacity * 4);
+        if (category == c->r[2]) return;   // (one there is)
+        const uint32_t name = Valid(category) ? rd32(category + 4) : 0;
+        if (Valid(name) && !std::strcmp(reinterpret_cast<const char*>(g_mem + name), scene)) to = category;
+    }
+    if (!to) return;
+    c->r[2] = to;
 }
 
 void RegisterHook(CPU* c) {   // a scene registers its player: in a course, a second one is made first
@@ -1124,11 +1149,11 @@ extern "C" void nl_coop_install(void) {
         wanted = false;
         return;
     }
-    bool ok = rt_add_call_hook(MakeHeap, HeapHook) && rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook) && rt_add_call_hook(ActorMovement, ActorHook);
+    bool ok = rt_add_call_hook(MakeHeap, HeapHook) && rt_add_call_hook(CreateFile, CreateFileHook) && rt_add_call_hook(Register, RegisterHook) && rt_add_call_hook(Movement, MovementHook) && rt_add_call_hook(ActorMovement, ActorHook);
     ok = ok && rt_add_call_hook(SensorPass, SensorHook) && rt_add_call_hook(SetNerve, NerveHook);
     ok = ok && rt_add_call_hook(MayHold, HoldHook) && rt_add_call_hook(BeginHold, HoldHook);
     ok = ok && rt_add_call_hook(KeepForm, KeepFormHook) && rt_add_call_hook(GiveForm, GiveFormHook) && rt_add_call_hook(FileForm, FileFormHook) && rt_add_call_hook(FileNone, FileNoneHook) &&
-         rt_add_call_hook(ForgetForms, ForgetFormsHook) && rt_add_call_hook(ForgetForms2, ForgetFormsHook);
+         rt_add_call_hook(ForgetForms, ForgetFormsHook) && rt_add_call_hook(ForgetForms2, ForgetFormsHook) && rt_add_call_hook(Miss, MissHook);
     ok = ok && rt_add_call_hook(ChangeByItem, ItemHook) && rt_add_call_hook(PuppetAction, PuppetHook) && rt_add_call_hook(PuppetSound, PuppetHook);
     ok = ok && rt_add_call_hook(LoadLuigi, VoicesHook) && rt_add_call_hook(LoadMario, VoicesHook) && rt_add_call_hook(MarioVoice, VoiceHook) && rt_add_call_hook(LuigiVoice, VoiceHook);
     for (const uint32_t f : Stands) ok = ok && Rel(f) && rt_add_call_hook(Rel(f), StandHook);
