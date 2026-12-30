@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX ASM)
-set(NL_NATIVE_VERSION "1.0.1a")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "1.0.1b")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -206,11 +206,17 @@ if (NL_OPENGL)
         list(APPEND NL_GL_SOURCES ${SHO}/${sh}.glsl.inc)
     endforeach()
     list(APPEND NL_GL_SOURCES runtime/video_gl.c runtime/gl_load.c runtime/pica_gl.c)
+else()   # pica.frag's text alone: runtime/pica_fsgen.c compiles it per material (phones)
+    add_custom_command(OUTPUT ${SHO}/pica.frag.glsl.inc
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${SHO}
+      COMMAND ${CMAKE_COMMAND} -DIN=${SH}/pica.frag -DOUT=${SHO}/pica.frag.glsl.inc -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl2inc.cmake
+      DEPENDS ${SH}/pica.frag ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl2inc.cmake)
+    set(NL_GL_SOURCES ${SHO}/pica.frag.glsl.inc)
 endif()
 
 set(NL_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
-  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
+  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/pica_fsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c runtime/step.c runtime/netrelay.cpp runtime/nl/coop_net.c
   runtime/nl/settings.cpp runtime/nl/patches.cpp runtime/nl/gx_trace.cpp runtime/nl/screen.cpp runtime/nl/font_glyphs.cpp runtime/nl/cheats.cpp runtime/nl/camera_fov.cpp runtime/nl/camera_lock.cpp runtime/nl/rumble.cpp runtime/nl/touch_controls.cpp runtime/nl/draw_lists.cpp runtime/nl/glyphs.cpp
@@ -340,9 +346,13 @@ target_include_directories(3dnewland PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # Saved vertex shaders (pwr_shaders.bin) stay valid while their generator is the same: its source's hash, not the build time
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/runtime/pica_vsgen.c NL_VSGEN_TEXT)
 string(REPLACE "\r" "" NL_VSGEN_TEXT "${NL_VSGEN_TEXT}")
+# phones' translations (PWR_VSGEN_FIXED) go by the whole text, the others' by the text without the lines that are only for
+# phones (they end in "//P"), so that a change to those leaves the others' saved shaders valid
+string(SHA256 NL_VSGEN_PHONES_SHA256 "${NL_VSGEN_TEXT}")
+string(REGEX REPLACE "[^\n]*//P\n" "" NL_VSGEN_TEXT "${NL_VSGEN_TEXT}")
 string(SHA256 NL_VSGEN_SHA256 "${NL_VSGEN_TEXT}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/runtime/pica_vsgen.c)
-set_source_files_properties(runtime/pica_vsgen.c PROPERTIES COMPILE_DEFINITIONS NL_VSGEN_SHA256="${NL_VSGEN_SHA256}")
+set_source_files_properties(runtime/pica_vsgen.c PROPERTIES COMPILE_DEFINITIONS "NL_VSGEN_SHA256=\"${NL_VSGEN_SHA256}\";NL_VSGEN_PHONES_SHA256=\"${NL_VSGEN_PHONES_SHA256}\"")
 # The USA release's game code comes from the decompiled source in decomp/: tools/nl/decomp.py compiles it into decomp.bin,
 # beside the recompiler, which builds the player's code from it (and from the player's dump, what it lacks). It needs Python
 # and a recent clang with the ARM target; a file made from the same sources on another machine is taken as it is.

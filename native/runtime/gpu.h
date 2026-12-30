@@ -72,6 +72,7 @@ void dsp_set_volume(float volume);       /* dsp.c: 0..1 */
 int  k_power_saving(void);               /* kernel.c: power-saving waits (sleep, don't spin) */
 int  k_cpu_threads(void);                /* kernel.c: the host's processor threads */
 void k_background_thread(void);          /* kernel.c: the calling thread below the game's (work no frame waits for) */
+void k_background_soon(int soon);        /* its next piece of work: a picture waits for it, or not (Android) */
 void k_game_thread(void);                /* kernel.c: the calling thread is one of the game's (a Mac: user-interactive) */
 void nl_overlay_start(int fullscreen, int resolution, int vsync, int volume, int aniso, int fsr,
                        int power_saving);   /* nl/overlay_host.cpp */   /* before video_init: above 60, frames are presented without waiting for the display (mailbox) */

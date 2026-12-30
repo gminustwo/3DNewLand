@@ -31,6 +31,7 @@
 #include "vk_compile.h"
 #include "vk_rp.h"
 #include "vk_wait.h"
+#include "pica_fsgen.h"
 #include "vk_diag.h"
 #include <stdio.h>
 #include <time.h>
@@ -101,6 +102,8 @@ enum { DBG_NONE, DBG_SCISSOR, DBG_NODRAW, DBG_HALF, DBG_SIMPLEFS, DBG_NOLIGHT, D
 static int vk_dbg;
 /* the lighting setup in the pipeline key (pica_sc_light), else read from the registers (SC_LNUM bit 31): pica_vk_init */
 static int light_spec = 1;
+/* each material's pixel shader compiled on its own, its setup plain constants (pica_fsgen.c: phones): pica_vk_init */
+static int fsgen;
 
 static VkPhysicalDevice phys; static VkDevice dev; static VkQueue queue; static uint32_t qfam;
 /* This thread's fences, whose submission video.c may still hold (video_queue_submit): a wait has it submitted first, a
@@ -276,6 +279,13 @@ static void set_free_dead(BatchSet *b) {
    gsp.c's PWR_GX_STATS lines */
 unsigned long long g_prof_hash_ns, g_prof_wb_ns, g_prof_flush_ns, g_prof_draw_ns, g_prof_list_ns, g_prof_fence_ns, g_prof_tex_ns;
 uint64_t prof_ns(void) {
+#if defined(__aarch64__) && !defined(__APPLE__)
+    /* the counter clock_gettime reads, without the rest of it (4% of the GX thread's time on a Galaxy S23+: several a draw) */
+    static uint64_t hz; uint64_t v;
+    if (!hz) __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    if (hz) return v / hz * 1000000000ull + v % hz * 1000000000ull / hz;
+#endif
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 static uint64_t hash_mem_(uint32_t addr, uint32_t size);
@@ -1110,7 +1120,12 @@ static VkImageView tex_get_(int unit, int *full) {
     { VkImageView av = alias_view(addr, w, h, fmt, levels); if (av) return av; }   /* a render target copied here, at the internal resolution */
     wb_complete_range(addr, addr + size, NULL);   /* a target drawn in an earlier batch, or a GPU copy put off: its bytes are the texture's */
     Tex *t = NULL;
-    for (int i = 0; i < ntex; i++) if (texs[i].addr == addr && texs[i].w == w && texs[i].h == h && texs[i].fmt == fmt && texs[i].levels == levels) { t = &texs[i]; break; }
+    static int last_at[1024];   /* index + 1 of the one found last for this hash (texs only grows): no search for it */
+    const uint32_t th = ((uint32_t)addr >> 7 ^ (uint32_t)addr >> 17 ^ (uint32_t)w << 3 ^ (uint32_t)h ^ (uint32_t)fmt << 6) & 1023;
+#define TEX_IS(x) ((x)->addr == addr && (x)->w == w && (x)->h == h && (x)->fmt == fmt && (x)->levels == levels)
+    if (last_at[th] && last_at[th] <= ntex && TEX_IS(&texs[last_at[th] - 1])) t = &texs[last_at[th] - 1];
+    else for (int i = 0; i < ntex; i++) if (TEX_IS(&texs[i])) { t = &texs[i]; last_at[th] = i + 1; break; }
+#undef TEX_IS
     int need = 0;
     if (!t) {
         if (ntex == cap_tex) { cap_tex = cap_tex ? cap_tex * 2 : 256; texs = realloc(texs, (size_t)cap_tex * sizeof *texs); }
@@ -1246,7 +1261,12 @@ static VkPipelineCache pcache; static atomic_int pcache_dirty; static double pca
 static int pq[PQ_N], pq_head, pq_tail; static pthread_mutex_t pq_lock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t pq_cond = PTHREAD_COND_INITIALIZER;
 static atomic_int pipes_pending;
 int pica_vk_npipes(void) { GL_FWD(pica_gl_programs()); return npipes; }
-static uint32_t pkey_hash(const PKey *k) { const uint8_t *b = (const uint8_t *)k; uint32_t h = 2166136261u; for (size_t i = 0; i < sizeof *k; i++) h = (h ^ b[i]) * 16777619u; return h; }
+static uint32_t pkey_hash(const PKey *k) {   /* (for every draw: eight bytes at a time) */
+    uint64_t w[sizeof *k / 8], h = 0x9E3779B97F4A7C15ull; _Static_assert(sizeof *k % 8 == 0, "PKey in whole words");
+    memcpy(w, k, sizeof w);
+    for (size_t i = 0; i < sizeof w / sizeof *w; i++) { h = (h ^ w[i]) * 0xBF58476D1CE4E5B9ull; h ^= h >> 29; }
+    return (uint32_t)(h ^ h >> 32);
+}
 static VkBlendFactor bf(uint32_t f) {
     static const VkBlendFactor t[15] = { VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
         VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
@@ -1266,6 +1286,11 @@ static VkPipeline make_pipeline(const PKey *kp) {
     VkSpecializationMapEntry me[NSC]; for (uint32_t i = 0; i < NSC; i++) me[i] = (VkSpecializationMapEntry){ i, i * 4, 4 };
     VkSpecializationInfo spi = { NSC, me, sizeof k.sc, k.sc };
     st[1].pSpecializationInfo = &spi;
+    if (fsgen && k.sc[0]) {   /* this setup's own shader, nothing left to specialize */
+        const VkShaderModule own = pica_fsgen_module(dev, k.nd, k.sc);
+        if (own) { st[1].module = own; st[1].pSpecializationInfo = NULL; }
+        else if (k.sc[28] && g_vk_driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) { memset(&k.sc[30], 0, 8 * sizeof k.sc[0]); k.sc[32] = 0x80000000u; }   /* (its lighting from the registers there: #37) */
+    }
     VkVertexInputBindingDescription vb = { 0, sizeof(Vtx), VK_VERTEX_INPUT_RATE_VERTEX };
     VkVertexInputAttributeDescription va[6] = {
         { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vtx, pos) }, { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vtx, col) },
@@ -1328,25 +1353,70 @@ static VkPipeline make_pipeline(const PKey *kp) {
    generic pipelines stood in for or that were left out meanwhile */
 static pthread_mutex_t pn_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned pn_done; static double pn_ms, pn_longest;
-static atomic_uint pn_generic, pn_skipped;
+static atomic_uint pn_generic, pn_skipped, pn_frames;
+/* a draw left out: counted, and the game's frames with any */
+static void pn_skip(void) {
+    extern unsigned g_gsp_top_swaps; static unsigned last; const unsigned f = g_gsp_top_swaps;
+    if (f != last) { last = f; atomic_fetch_add_explicit(&pn_frames, 1, memory_order_relaxed); }
+    atomic_fetch_add_explicit(&pn_skipped, 1, memory_order_relaxed);
+}
 void pica_vk_pipes_line(void) {
     pthread_mutex_lock(&pn_lock);
     const unsigned n = pn_done; const double ms = pn_ms, longest = pn_longest; pn_done = 0; pn_ms = pn_longest = 0;
     pthread_mutex_unlock(&pn_lock);
-    const unsigned g = atomic_exchange(&pn_generic, 0), s = atomic_exchange(&pn_skipped, 0);
+    const unsigned g = atomic_exchange(&pn_generic, 0), s = atomic_exchange(&pn_skipped, 0), sf = atomic_exchange(&pn_frames, 0);
     if (n || g || s) fprintf(stderr, "[gpu] new effects: %u pipelines compiled, %.0f ms of compiling, the longest %.0f ms; until then %u draws "
-                             "with a generic pipeline (slow on the GPU), %u left out; %d still to compile\n", n, ms, longest, g, s, atomic_load(&pipes_pending));
+                             "with a generic pipeline (slow on the GPU), %u left out in %u frames; %d still to compile\n", n, ms, longest, g, s, sf, atomic_load(&pipes_pending));
+}
+
+/* The game's own vertex shaders in the driver's compiler (fsgen, under pq_lock): the one its pipeline cache has not seen
+   is most of a pipeline's compile (Adreno 740: 419 ms with it, 175 for the next material), but only once the first
+   pipeline with it is done. So one thread compiles the first, and the others with it wait while there are others. */
+static struct { uint64_t vs; int busy, done; } vs_seen[2048];
+static int vs_slot(uint64_t vs) {
+    uint32_t h = (uint32_t)((vs * 0x9E3779B97F4A7C15ull) >> 53), n = 0;
+    while (vs_seen[h].vs && vs_seen[h].vs != vs && n++ < 2048) h = (h + 1) & 2047;
+    if (n >= 2048) return -1;
+    vs_seen[h].vs = vs; return (int)h;
+}
+/* a pipeline that is made quickly, for a draw that is left out until then */
+static int pipe_quick(const PKey *k) { return fsgen && !k->gpu_vs; }
+/* the next queued pipeline to compile, taken out of the queue: the first whose vertex shader no other thread is on, or -1.
+   quick: only such ones */
+static int pq_take(int *slot, int quick) {
+    *slot = -1;
+    for (int at = pq_head; at != pq_tail; at = (at + 1) % PQ_N) {
+        const int i = pq[at];
+        if (quick && !pipe_quick(&pipes[i].k)) continue;
+        if (fsgen && pipes[i].k.gpu_vs) {
+            const int s = vs_slot(pipes[i].k.vs);
+            if (s >= 0 && !vs_seen[s].done) { if (vs_seen[s].busy) continue; vs_seen[s].busy = 1; *slot = s; }
+        }
+        for (int k = at; k != pq_head; k = (k + PQ_N - 1) % PQ_N) pq[k] = pq[(k + PQ_N - 1) % PQ_N];   /* the ones before it move up */
+        pq_head = (pq_head + 1) % PQ_N;
+        return i;
+    }
+    return -1;
+}
+static void vs_compiled(int slot) {
+    if (slot < 0) return;
+    pthread_mutex_lock(&pq_lock); vs_seen[slot].done = 1; vs_seen[slot].busy = 0; pthread_cond_broadcast(&pq_cond); pthread_mutex_unlock(&pq_lock);
 }
 
 static void *pipe_worker(void *arg) {
-    (void)arg;
+    const int quick = arg != NULL;   /* this thread waits for the quick ones, so that none waits behind the long ones */
+#ifdef __ANDROID__
+    k_background_thread();   /* below the game's threads: made by the GX thread, these had its priority and its cores */
+#endif
     for (;;) {
+        int i, slot;
         pthread_mutex_lock(&pq_lock);
-        while (pq_head == pq_tail) pthread_cond_wait(&pq_cond, &pq_lock);
-        int i = pq[pq_head]; pq_head = (pq_head + 1) % PQ_N;
+        while ((i = pq_take(&slot, quick)) < 0) pthread_cond_wait(&pq_cond, &pq_lock);
         pthread_mutex_unlock(&pq_lock);
         const double t0 = now_ms();
+        if (fsgen) k_background_soon(pipe_quick(&pipes[i].k));
         pipes[i].p = make_pipeline(&pipes[i].k);
+        vs_compiled(slot);
         const double ms = now_ms() - t0;
         atomic_store_explicit(&pipes[i].ready, 1, memory_order_release);
         atomic_fetch_sub(&pipes_pending, 1);
@@ -1377,11 +1447,12 @@ int pica_vsgen_count(void);
 int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size);
 VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *spv, size_t size);
 const char *pica_vsgen_build(void);
+const char *pica_vsgen_build_fixed(void); int pica_vsgen_is_fixed(void);   /* (phones: PWR_VSGEN_FIXED) */
 #define SEED_MAGIC "MSRSHD01"
 /* the vertex shader generator's source: its saved SPIR-V must come from the same generator. Pipeline keys from another
    build of this file are harmless (make_pipeline builds a key with today's code; an outdated one is just never used),
    so a rebuild no longer drops the file (it did until 2026-11-02, and every effect then compiled again in play). */
-static void seed_stamp(char out[64]) { memset(out, 0, 64); snprintf(out, 64, "%s%s", pica_vsgen_build(), g_vk_rp ? " vk11" : static_ds ? " ds" : ""); }   /* (the 1.1 mode: its own SPIR-V and keys; static_ds: its own keys) */
+static void seed_stamp(char out[64]) { memset(out, 0, 64); snprintf(out, 64, "%s%s", pica_vsgen_is_fixed() ? pica_vsgen_build_fixed() : pica_vsgen_build(), g_vk_rp ? " vk11" : static_ds ? " ds" : ""); }   /* (the 1.1 mode: its own SPIR-V and keys; static_ds: its own keys) */
 
 typedef struct { uint32_t kind; uint64_t vkey; PKey k; uint64_t used; uint32_t idx; } SeedPipe;   /* (used, idx: for the order; not written) */
 static int seed_cmp(const void *a, const void *b) {
@@ -1476,6 +1547,7 @@ void pica_vk_saves_wait(void) {
     pthread_mutex_unlock(&sv_lock);
 }
 
+static int preload_first;   /* fsgen: so many at the front are each the first with its vertex shader */
 static int *preload_idx; static int preload_n; static atomic_int preload_next;   /* the pipes registered by seed_load */
 /* (#32) its progress: built of all, for the screen (pica_vk_preload_progress) and the log. A build whose shaders changed
    compiles every saved pipeline again once, on the GX thread's wait: 17 s on a GTX 650, over a minute on a Mali-G52 phone,
@@ -1488,10 +1560,15 @@ static void *preload_worker(void *arg) {
     const long delay_ms = slow ? atol(slow) : 0;
     for (int i; (i = atomic_fetch_add(&preload_next, 1)) < preload_n;) {
         Pipe *e = &pipes[preload_idx[i]];
+        if (i >= preload_first && atomic_load(&preload_done) < preload_first) {   /* the vertex shaders' first pipelines are still being built */
+            pthread_mutex_lock(&preload_lock);
+            while (atomic_load(&preload_done) < preload_first) pthread_cond_wait(&preload_cond, &preload_lock);
+            pthread_mutex_unlock(&preload_lock);
+        }
         if (delay_ms > 0) { struct timespec d = { delay_ms / 1000, (delay_ms % 1000) * 1000000L }; nanosleep(&d, NULL); }
         e->p = make_pipeline(&e->k);
         atomic_store_explicit(&e->ready, 1, memory_order_release);
-        pthread_mutex_lock(&preload_lock); atomic_fetch_add(&preload_done, 1); pthread_cond_signal(&preload_cond); pthread_mutex_unlock(&preload_lock);
+        pthread_mutex_lock(&preload_lock); atomic_fetch_add(&preload_done, 1); pthread_cond_broadcast(&preload_cond); pthread_mutex_unlock(&preload_lock);
     }
     return NULL;
 }
@@ -1565,6 +1642,8 @@ static void seed_load(void) {
             memcpy(k.sc, o.sc, sizeof o.sc); k.ds = o.ds;
         } else if (fread(&k, sizeof k, 1, f) != 1) break;
         if (!light_spec && k.sc[28] && k.sc[32] < 0x80000000u) continue;   /* (a lighting setup built in: not here) */
+        if (light_spec && k.sc[28] && k.sc[32] >= 0x80000000u) continue;   /* (one from the registers: an earlier version's on Adreno) */
+        if (fsgen && !k.sc[0]) continue;                                   /* (a generic one: not used) */
         VkShaderModule m = kind == 0 ? vs_mod : kind == 1 ? vsi_mod : pica_vsgen_preload(dev, vkey, NULL, 0);
         if (!m) continue;
         k.vs = (uint64_t)(uintptr_t)m;
@@ -1577,6 +1656,17 @@ static void seed_load(void) {
         preload_idx[preload_n++] = (int)(e - pipes);
     }
     fclose(f);
+    preload_first = 0;
+    if (fsgen) {   /* each vertex shader's first pipeline before the others with it (vs_seen, above): to the front */
+        for (int i = 0; i < preload_n; i++) {
+            const PKey *k = &pipes[preload_idx[i]].k;
+            if (!k->gpu_vs) continue;
+            const int s = vs_slot(k->vs);
+            if (s < 0 || vs_seen[s].done) continue;
+            vs_seen[s].done = 1;
+            const int t = preload_idx[preload_first]; preload_idx[preload_first++] = preload_idx[i]; preload_idx[i] = t;
+        }
+    }
     pthread_t th[16]; const int nt = preload_n > 64 ? preload_threads() : preload_n > 0 ? 1 : 0; int started = 0;
     atomic_store(&preload_next, 0); atomic_store(&preload_done, 0); atomic_store(&preload_total, preload_n);
     if (preload_n > 64) fprintf(stderr, "pica_vk: preloading %u vertex shaders and %d pipelines on %d thread%s\n", vs_ok, preload_n, nt, nt == 1 ? "" : "s");
@@ -1633,14 +1723,14 @@ static Pipe *pipe_get(const PKey *k, int sync, int urgent) {
         static pthread_t th; static int started;
         if (!started) {
             started = 1; const int nt = pipe_threads();
-            for (int t = 0; t < nt; t++) if (!pthread_create(&th, NULL, pipe_worker, NULL)) pthread_detach(th);
+            for (int t = 0; t < nt; t++) if (!pthread_create(&th, NULL, pipe_worker, fsgen && t < nt / 3 ? &th : NULL)) pthread_detach(th);
             fprintf(stderr, "pica_vk: %d pipeline compile threads\n", nt);
         }
         atomic_fetch_add(&pipes_pending, 1);
         pthread_mutex_lock(&pq_lock);
         if (urgent) { pq_head = (pq_head + PQ_N - 1) % PQ_N; pq[pq_head] = (int)(e - pipes); }
         else { pq[pq_tail] = (int)(e - pipes); pq_tail = (pq_tail + 1) % PQ_N; }
-        pthread_cond_signal(&pq_cond); pthread_mutex_unlock(&pq_lock);
+        pthread_cond_broadcast(&pq_cond); pthread_mutex_unlock(&pq_lock);   /* (any of them may not be one that takes it) */
     }
     return e;
 }
@@ -1648,7 +1738,9 @@ static Pipe *pipe_get(const PKey *k, int sync, int urgent) {
 /* must: the draw cannot be skipped */
 static VkPipeline pipeline_for(PKey k, int must) {
     static int sync_all = -1; if (sync_all < 0) sync_all = getenv("PWR_VK_SYNC_PIPES") != NULL;
-    Pipe *e = pipe_get(&k, sync_all || must, 0);
+    /* a draw whose vertices the CPU shades meanwhile (no_interp): its pipeline first. With the plain vertex shader it takes
+       about 50 ms; with the game's own, which the driver compiles anew for every material, 300 to 700 (Adreno 740) */
+    Pipe *e = pipe_get(&k, sync_all || must, fsgen && !k.gpu_vs);
     if (e && atomic_load_explicit(&e->ready, memory_order_acquire)) return e->p;
     if (e && must) {
         if (!e->sp) {
@@ -1658,10 +1750,12 @@ static VkPipeline pipeline_for(PKey k, int must) {
         return e->sp;
     }
     if (k.sc[0] == 0) return VK_NULL_HANDLE;   /* a generic pipeline that is still compiling */
+    if (fsgen) { pn_skip(); return VK_NULL_HANDLE; }   /* no generic one: it would take
+                                                         longer to compile than this one, and phones' GPUs 10 times as long to draw */
     PKey g = k; memset(g.sc, 0, sizeof g.sc);   /* not ready yet: the generic pipeline for the same fixed-function state */
     Pipe *f = pipe_get(&g, 0, 1);
     if (f && atomic_load_explicit(&f->ready, memory_order_acquire)) { atomic_fetch_add_explicit(&pn_generic, 1, memory_order_relaxed); return f->p; }
-    atomic_fetch_add_explicit(&pn_skipped, 1, memory_order_relaxed);
+    pn_skip();
     return VK_NULL_HANDLE;   /* neither: the draw is skipped */
 }
 
@@ -1761,9 +1855,18 @@ static int init(void) {
            lit draw, after a "pipeline creation failed"); there lighting reads the registers, as 2.0.8 did. Mesa's Turnip on
            the same GPUs (a GPU driver the player installed: vk_load.c) has a compiler of its own. Not with Huawei's driver
            either (3DNewLand #14: its compiler crashed at the title's first pipelines; vk_compile.h), the way that held up
-           on Adreno. PWR_VK_LIGHT_SPEC=0|1 chooses. */
-        const char *e = getenv("PWR_VK_LIGHT_SPEC");
-        light_spec = e ? atoi(e) != 0 : g_vk_driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY && !g_vk_huawei;
+           on Adreno. PWR_VK_LIGHT_SPEC=0|1 chooses. With a pixel shader compiled per material (fsgen, 2026-12-29: Android,
+           but not on Huawei's driver, where nothing of this is tried; PWR_VK_FSGEN=0|1) it is built in on Adreno too, as plain constants. */
+        const char *e = getenv("PWR_VK_FSGEN");
+#ifdef __ANDROID__
+        const int own = !g_vk_huawei;
+#else
+        const int own = 0;   /* (their drivers specialize as they should) */
+#endif
+        fsgen = (e ? atoi(e) != 0 : own) && vk_dbg != DBG_SIMPLEFS && pica_fsgen_usable();
+        if (fsgen) fprintf(stderr, "pica_vk: each material's pixel shader compiled for its setup (pica_fsgen)\n");
+        e = getenv("PWR_VK_LIGHT_SPEC");
+        light_spec = e ? atoi(e) != 0 : fsgen || (g_vk_driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY && !g_vk_huawei);
         if (!light_spec)
             fprintf(stderr, "pica_vk: lighting read from the registers, not built into each material's shader%s\n",
                     e ? " (PWR_VK_LIGHT_SPEC=0)"
@@ -2492,7 +2595,7 @@ static void draw_pkey(PKey *k, VkShaderModule vsm, int gpu) {
 static int pipe_usable(const PKey *k) {
     Pipe *e = pipe_get(k, 0, 0);
     if (e && atomic_load_explicit(&e->ready, memory_order_acquire)) return 1;
-    if (k->sc[0] == 0) return 0;
+    if (k->sc[0] == 0 || fsgen) return 0;
     PKey g = *k; memset(g.sc, 0, sizeof g.sc);
     Pipe *f = pipe_get(&g, 0, 1);
     return f && atomic_load_explicit(&f->ready, memory_order_acquire);
