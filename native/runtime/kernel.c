@@ -76,7 +76,7 @@ void k_trace(const char *fmt, ...) {
 }
 
 KThread *k_current(void) { return cur; }
-int k_abandoned(void) { return cur && cur->abandon; }
+int k_abandoned(void) { return cur && (cur->abandon || cur->exiting); }
 void k_nest(int d) { if (cur) cur->nest += d; }
 
 /* PWR_EVTRACE=<seconds>: from that run time on, the next 256 Ki events (svc in/out, token, GX) to evtrace.txt, for
@@ -620,7 +620,7 @@ static void fast_cores_place(int tid) {
 /* (#37, 2.5.6) every guest thread's host thread, not only the frame thread's: they take turns with it (one at a time),
    and 2.5.5's log from the S25+ had the late frames wait ~5.5 ms for their turn (~1.2 in the others) while the other
    guest threads ran on the slower cores. Each is placed as it starts and again every 120 frames (frame_tid_note), and
-   leaves the table as its host thread ends (a key's destructor: ExitThread ends it with pthread_exit). On Android its
+   leaves the table as its host thread ends (a key's destructor). On Android its
    performance hints move to the game's own session (android.c). */
 #define GUEST_SLOTS 64
 static volatile int guest_tids[GUEST_SLOTS];
@@ -1387,6 +1387,7 @@ void rt_svc(CPU *c, uint32_t num, uint32_t pc) {
         }
     }
     svc_body(c, num, pc);
+    if (t && t->exiting) { t->in_svc = 0; return; }   /* (with the run token, up to thread_finish: no save state meets it halfway) */
     if (frame && t->index == g_k_frame_thread) frame_svc_note(t, num, now_ns() - s0, i0, k0, x0);
     if (t) t->in_svc = 0;
     k_ev(2, num, 0);
@@ -1502,7 +1503,10 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         k_trace("CreateThread entry=%08x prio=%d cpu=%d lr=%08x -> %x", c->r[1], (int)c->r[0], (int)c->r[4], c->r[14], nt->handle);
         c->r[0] = RES_OK; c->r[1] = nt->handle; return;
     }
-    case 0x09: k_trace("ExitThread"); thread_finish(t); pthread_exit(NULL);
+    /* ExitThread: rt_run leaves (k_abandoned), nested calls too, and the host thread ends like one whose guest thread returned.
+       Not pthread_exit: glibc unwinds the stack for it with the system's libgcc_s, and the AppImage has its own C++ runtime,
+       whose half of the unwinder is not set up then: abort() at the first thread that ended (1.0.0, #86, #87). */
+    case 0x09: k_trace("ExitThread"); t->exiting = 1; return;
     case 0x0A: { /* SleepThread(r0:r1 ns) */
         int64_t ns = (int64_t)(((uint64_t)c->r[1] << 32) | c->r[0]);
         if (step_on && t) {
@@ -1763,7 +1767,9 @@ static void *main_thread(void *p) {
 #ifdef __SWITCH__
     nl_nx_sample_me("game");
 #endif
-    MainStart *m = p; k_game_thread(); guest_begin(); m->ret = k_run_main(m->entry); m->done = 1; return NULL; }
+    MainStart *m = p; k_game_thread(); guest_begin(); m->ret = k_run_main(m->entry);
+    if (!cur->exiting) m->done = 1;   /* (ExitThread ends this thread alone; the game goes on) */
+    return NULL; }
 
 /* run the guest main thread on its own host thread (recompiled code nests deeply on the host stack) */
 volatile int *k_start_main(uint32_t entry) {
@@ -1781,7 +1787,7 @@ int k_run_main(uint32_t entry) {
     t->cpu.tls = VA_TLS + 0x200u * (uint32_t)t->index;
     t->cpu.r[13] = VA_STACK_TOP; t->cpu.r[14] = EXIT_MAGIC;
     k_trace("main thread start, tls=%08x", t->cpu.tls);
-    thread_body(t);
+    if (thread_body(t) && t->exiting) thread_finish(t);
     k_trace("main thread returned r0=%08x", t->cpu.r[0]);
     return (int)t->cpu.r[0];
 }
