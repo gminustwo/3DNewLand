@@ -21,6 +21,8 @@
 #include "nl/overlay.h"
 #include "nl/presentation.h"
 
+extern "C" void dsp_levels(float peak[2], float rms[2]);   // the sound going out since the last look (native/runtime/dsp.c)
+
 namespace NL {
 namespace {
 
@@ -270,6 +272,25 @@ void Overlay::RestartRow(const char* why) {
     Rows::Indent(-1);
 }
 
+/// Under the Volume row, while the game runs: what its sound is doing now, as Polterscreen's menu shows it. The left and
+/// right channels as heard (after the volume), each a bar to its loudness (RMS: up at once, down at 1.5 of the scale a
+/// second) with a mark at its loudest of the last 1.5 s, from -48 dB at the left to 0 at the right, red
+/// from -6 dB.
+static void VolumeMeter() {
+    static float level[2], hold[2], held[2];
+    float peak[2], rms[2];
+    dsp_levels(peak, rms);
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.f, .1f);
+    const auto scale = [](float v) { return v > 1e-5f ? std::clamp(1.f + 20.f * std::log10(v) / 48.f, 0.f, 1.f) : 0.f; };
+    for (int c = 0; c < 2; c++) {
+        const float r = scale(rms[c]), p = scale(peak[c]);
+        level[c] = r >= level[c] ? r : std::max(r, level[c] - dt * 1.5f);
+        if (p >= hold[c]) { hold[c] = p; held[c] = 1.5f; }
+        else if ((held[c] -= dt) <= 0.f) hold[c] = std::max(p, hold[c] - dt * .8f);
+    }
+    Rows::Levels(level, hold, 1.f - 6.f / 48.f);
+}
+
 void Overlay::PageGame(Edit& m) {
     PlayerSettings& p = m.player;
     const LauncherSnapshot& l = m.launcher;
@@ -320,6 +341,7 @@ void Overlay::PageGame(Edit& m) {
         }
     }
     m.emulator_changed |= Rows::Number("Volume", &m.emulator.volume, 0, 100, 5, 100, "%d%%", "The game's music and sounds.");
+    if (!l.active) VolumeMeter();
     // 3dnewland's 3DS mode (PlayerSettings::original_3ds): on the start screen its setting, in the game what the game
     // started with (Presentation::original)
     m.player_changed |= Rows::Switch("3DS mode", &p.original_3ds, false,

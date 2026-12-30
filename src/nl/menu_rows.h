@@ -47,6 +47,10 @@ bool Text(const char* label, char* text, std::size_t size, const char* hint, con
 /// How far something is: 0 to 1, below 0 unknown
 void Progress(const char* label, float part, const std::string& value, const char* explained);
 
+/// Two thin bars under the row above, as wide as its value: how far each goes and a mark on it (0 to 1), and from where on
+/// it is colored as a lot
+void Levels(const float level[2], const float mark[2], float lot);
+
 /// Words among the rows: how something went
 enum class Tone { Plain, Good, Bad, Warn };
 void Words(const std::string& text, Tone tone = Tone::Plain);
