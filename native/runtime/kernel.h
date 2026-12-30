@@ -48,6 +48,7 @@ typedef struct KThread {
     uint32_t handle;      /* handle of its KO_THREAD object */
     KObject *obj;
     int finished;
+    int exiting;          /* it called ExitThread: rt_run leaves, then thread_finish */
     int prio;             /* 0 = highest, as on the 3DS */
     int beside;           /* a game mod's thread on the 3DS's other core: below every game thread (kernel.c sched_prio) */
     int ready;            /* runnable and waiting for the run token */
