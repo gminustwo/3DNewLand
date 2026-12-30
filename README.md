@@ -99,7 +99,7 @@ used). Android's Back button opens the settings. No PC is needed: the app builds
 1. Copy your game file to the device, into its Download folder for example.
 2. Install the APK (allow your browser to install apps when Android asks) and start it.
 3. **Choose the game**: the app copies your game file into its own folder.
-4. **Build the native code**: about four minutes on a Galaxy S23+, longer on slower devices, and once. It needs 1 GB of
+4. **Build the native code**: five to six minutes on a Galaxy S23+, longer on slower devices, and once. It needs 1 GB of
    free storage meanwhile. You can use other apps until it is done; a notification shows how far it is, if you allow it. Play.
 
 When a new version needs the native code built again, the app does that by itself.
