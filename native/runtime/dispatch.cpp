@@ -27,6 +27,7 @@
 #include "aot_generated.h"
 #include "nl/nl.h"
 #include "cpu.h"
+extern "C" void k_tell_stack(uint32_t sp, int most);   // (kernel.h)
 
 extern "C" void rt_mem_commit(uint32_t addr, size_t len);   // (runtime.c)
 
@@ -190,6 +191,11 @@ void NoteMissing(const CPU* c) {
     }
     std::fprintf(stderr, "native: interpreting %08x (%s): the native code lacks it (lr=%08x)\n", c->r[15],
                  c->thumb ? "Thumb" : "ARM", c->r[14]);
+    if (c->r[15] < 0x100000u) {   // (a call through an empty or broken pointer: who made it)
+        std::fprintf(stderr, "native: a call to nowhere, from:");
+        k_tell_stack(c->r[13], 32);
+        std::fputc('\n', stderr);
+    }
     if (std::getenv("PWR_NL_COOP_MEMLOG")) {   // (the registers as the jump was made: the interpreter changes them)
         for (int i = 0; i < 15; i++) std::fprintf(stderr, "%s r%d=%08x", i ? "" : "native: at the jump:", i, c->r[i]);
         std::fputc('\n', stderr);
@@ -249,6 +255,16 @@ extern "C" int rt_add_call_hook(uint32_t pc, void (*fn)(CPU*)) {
     hook_pcs[hook_count] = pc; hook_fns[hook_count] = fn; hook_count++;
     hook_bits |= 1ull << ((pc >> 2) & 63);
     return 1;
+}
+
+extern "C" uint32_t g_text_lo, g_text_hi;   // (main.c)
+extern "C" int rt_return_address(uint32_t w) {
+    if (w & 3) return 0;
+    if (w >= g_text_lo + 8 && w < g_text_hi) {   // a bl or blx in front of it, or mov lr, pc and a jump
+        const uint32_t before = rd32(w - 4);
+        return (before & 0x0F000000u) == 0x0B000000u || (before & 0xFE000000u) == 0xFA000000u || (before & 0x0FFFFFF0u) == 0x012FFF30u || rd32(w - 8) == 0xE1A0E00Fu;
+    }
+    return decomp && w >= decomp->base && w < decomp->base + decomp->size && arm_handlers[(w - module->text_base) / 4] != nullptr;
 }
 
 extern "C" void rt_quiet_range(uint32_t lo, uint32_t hi) {
@@ -416,6 +432,19 @@ extern "C" int rt_module_load(const char* path, const uint8_t text_sha256[32]) {
             c->r[1] = static_cast<uint32_t>(std::atoi(std::getenv("PWR_TEST_COURSE")));
             std::fprintf(stderr, "test: course %u-%u instead\n", c->r[1] / 8 + 1, c->r[1] % 8 + 1);
         });
+    }
+    if (std::getenv("PWR_TEST_STAGE")) {   // <name> (a test, USA): the course entered starts in that stage (KoopaLastStage: 8-Bowser's last one)
+        static uint32_t name;              // (one of the game's own texts)
+        const std::string text = std::getenv("PWR_TEST_STAGE");
+        for (uint32_t at = 0x100000; !name && at < 0x430000; at += 4)
+            if (!std::memcmp(g_mem + at, text.c_str(), text.size() + 1)) name = at;
+        std::fprintf(stderr, "test: the stage %s: its name at %08x\n", text.c_str(), name);
+        if (name)
+            rt_add_call_hook(0x32DFB4, [](CPU* c) {   // ProductStageStartParam::getStageName
+                c->r[0] = name;
+                c->r[15] = c->r[14] & ~1u;
+                c->thumb = c->r[14] & 1;
+            });
     }
     if (const char* list = std::getenv("PWR_CALL_TRACE")) {   // <hex>[,<hex>...]: each call of those ARM functions
         for (const char* p = list; *p;) {

@@ -98,6 +98,7 @@ typedef struct Service {
 
 void k_init(void);
 void k_add_region(uint32_t base, uint32_t size, uint32_t perm, uint32_t state);   /* for svcQueryMemory */
+void k_tell_stack(uint32_t sp, int most);                                          /* " stack: ..." in the log */
 uint32_t k_region_state(uint32_t addr);                                            /* 0: not in a region */
 int k_region_list(uint32_t *base, uint32_t *size, uint32_t *state, int max);
 extern int g_main_prio;                        /* from the exheader (ARM11 local caps) */

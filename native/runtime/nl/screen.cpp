@@ -19,6 +19,7 @@
 #include "nl/presentation.h"
 #include "nl/cheats.h"
 #include "cpu.h"
+extern "C" void k_tell_stack(uint32_t sp, int most);   // (kernel.h)
 
 extern "C" int nl_overlay_visible(void);   // overlay_host.cpp
 extern "C" int nl_course_shown(void);      // (below: the touch screen draws a course's HUD)
@@ -987,6 +988,79 @@ extern "C" void nl_sm3dl_fixes_install(void) {
     if (std::getenv("PWR_NL_TEST_LUIGI"))
         for (const uint32_t back : {0x17C010u, 0x17C258u, 0x17C5D8u, 0x32B2F8u, 0x3693F0u})
             rt_add_call_hook(Rel(back), [](CPU* c) { c->r[0] = 1; });
+    // The heap of the graphics' own memory (command lists, materials' buffers) is 11.3 MB, made for one player: with two, the
+    // largest scenes filled it and the game stopped (8-Bowser's last stage with a finished file, 2026-12-30). 4 MB more,
+    // from what a development 3DS's memory has over a player's (kernel.c), made as the game starts, whoever plays later.
+    if (const uint32_t manager = Rel(0x103cdc))   // GfxMemoryMgr's constructor (r1: the size)
+        rt_add_call_hook(manager, [](CPU* c) {
+            if (c->r[1] != 0xB4CCCDu) return;
+            c->r[1] += 4u << 20;
+            std::fprintf(stderr, "[memory] %.1f MB for the graphics' own memory (the game's: 11.3)\n", c->r[1] / 1048576.0);
+        });
+    // One of the game's heaps is full: the game stops there (its callback breaks), so the log says which one and for what
+    if (const uint32_t full = Rel(0x2f0b98))
+        rt_add_call_hook(full, [](CPU* c) {   // (r1: the heap, the size, the alignment)
+            const auto valid = [](uint32_t a) { return a >= 0x00100000u && a < 0x20000000u; };
+            const uint32_t heap = valid(c->r[1]) ? rd32(c->r[1]) : 0, name = valid(heap) ? rd32(heap + 0x14) : 0;
+            std::fprintf(stderr, "[memory] the game's heap %.32s (%u KB) is full: %u bytes asked for",
+                         valid(name) ? reinterpret_cast<const char*>(g_mem + name) : "?", valid(heap) ? rd32(heap + 0x1C) / 1024 : 0, rd32(c->r[1] + 4));
+            k_tell_stack(c->r[13], 32);
+            std::fputc('\n', stderr);
+        });
+    // What moves is walked from its old place to its new one in steps, until the way's share gets to 1. A step of nothing (no
+    // radius), or one that isn't a number, never gets there: the game's thread goes on forever and the picture stands still
+    // while the music plays. That is how #82 froze (Bowser's big spiked ball, held at a place read from the wrong address:
+    // mended in decomp/src/Boss/ThrowObjQueue.cpp). Should anything else get such a place, it stays where it last was, a
+    // step of nothing becomes a 256th of the way, a way that is no number (or longer than any course) is over at once, and the
+    // log says who asked.
+    if (const uint32_t collide = Rel(0x1eaf2c))   // Collider::collide(speed): the way it can go comes back
+        rt_add_call_hook(collide, [](CPU* c) {
+            const auto number = [](uint32_t a) { float v; const uint32_t w = rd32(a); std::memcpy(&v, &w, 4); return v; };
+            const auto sane = [&](uint32_t a) { for (uint32_t k = 0; k < 12; k += 4) if (!(std::fabs(number(a + k)) < 1e7f)) return false; return true; };
+            const uint32_t place = rd32(c->r[0] + 0xC), before = c->r[0] + 0x1F0, speed = c->r[1];
+            const bool good = sane(place), known = sane(before), moves = sane(speed);
+            if (good && known && moves) return;
+            static int told;
+            if (told < 20) {
+                ++told;
+                std::fprintf(stderr, "[physics] an object at %g %g %g, before at %g %g %g, with a speed of %g %g %g: not moved;", number(place), number(place + 4),
+                             number(place + 8), number(before), number(before + 4), number(before + 8), number(speed), number(speed + 4), number(speed + 8));
+                k_tell_stack(c->r[13], 24);
+                std::fputc('\n', stderr);
+            }
+            for (uint32_t k = 0; k < 12; k += 4) {
+                if (!good) wr32(place + k, known ? rd32(before + k) : 0);
+                if (!known) wr32(before + k, rd32(place + k));
+                if (!moves) wr32(speed + k, 0);
+            }
+            c->s[0] = c->s[1] = c->s[2] = 0;
+            c->thumb = c->r[14] & 1; c->r[15] = c->r[14] & ~1u;
+        });
+    if (const uint32_t start = Rel(0x25c81c))   // SphereInterpolator::startInterp(from, to, from's radius, to's radius, step)
+        rt_add_call_hook(start, [](CPU* c) {
+            const auto number = [](uint32_t w) { float v; std::memcpy(&v, &w, 4); return v; };
+            const auto word = [](float v) { uint32_t w; std::memcpy(&w, &v, 4); return w; };
+            constexpr float Least = 1.0f / 256.0f;
+            float move[3];
+            for (uint32_t k = 0; k < 3; ++k) move[k] = number(rd32(c->r[2] + 4 * k)) - number(rd32(c->r[1] + 4 * k));
+            const float from = number(c->s[0]), to = number(c->s[1]), step = number(c->s[2]);
+            const float length = std::sqrt(move[0] * move[0] + move[1] * move[1] + move[2] * move[2]) + to - from;
+            if (length <= 0.0f || (step >= length * Least && length < 1e7f)) return;
+            const uint32_t me = c->r[0];
+            const bool walked = length < 1e7f;   // (else over: both shares 1)
+            for (uint32_t k = 0; k < 3; ++k) { wr32(me + 4 * k, rd32(c->r[1] + 4 * k)); wr32(me + 0xC + 4 * k, walked ? word(move[k]) : 0); }
+            wr32(me + 0x18, c->s[0]); wr32(me + 0x1C, c->s[1]); wr32(me + 0x20, word(Least));
+            wr32(me + 0x24, walked ? 0 : word(1.0f)); wr32(me + 0x28, walked ? 0 : word(1.0f));
+            static int told;
+            if (told < 20) {
+                ++told;
+                std::fprintf(stderr, "[physics] a way of %g from %g %g %g in steps of %g, radius %g to %g: %s;", length, number(rd32(c->r[1])),
+                             number(rd32(c->r[1] + 4)), number(rd32(c->r[1] + 8)), step, from, to, walked ? "walked in 256" : "not walked");
+                k_tell_stack(c->r[13], 24);
+                std::fputc('\n', stderr);
+            }
+            c->thumb = c->r[14] & 1; c->r[15] = c->r[14] & ~1u;
+        });
     // ldr r0, [r0, #0x68]; push {r3-r7, lr}; str r0, [r1, #0x14] (r0 = 0); after the lock's bl: ldr r0, [r4, #0x2c]
     // (Korea, Taiwan: push {r4-r6, lr}; after the lock ldr r0, [r4, #0x30]; the owner in r4 and the request in r5 there too)
     const bool later = Queue && rd32(Queue) == 0xE92D4070u;
