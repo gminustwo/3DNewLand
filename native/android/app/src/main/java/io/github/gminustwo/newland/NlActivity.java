@@ -1,8 +1,11 @@
 package io.github.gminustwo.newland;
 
+import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.view.WindowManager;
@@ -162,6 +165,26 @@ public class NlActivity extends SDLActivity {
         intent.putExtra(RelaunchActivity.EXTRA_PID, android.os.Process.myPid());
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(intent);
+    }
+
+    private static final int ASK_NOTIFY = 4;
+    private static boolean askedToNotify;
+
+    /** From the launcher's build of the native code (its thread): how far it is, or text null: it is over ({@link WorkService}). */
+    public void work(String text, int percent) {
+        // Android 13 shows no notification without the player's word: asked once, as the build begins (it goes on either way)
+        if (text != null && !askedToNotify && Build.VERSION.SDK_INT >= 33) {
+            askedToNotify = true;
+            runOnUiThread(() -> {
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+            });
+        }
+        try {
+            WorkService.show(getApplicationContext(), text, percent);
+        } catch (RuntimeException e) {
+            System.err.println("nl: no service for the build: " + e);   // (begun while the app is not in front: it goes on without)
+        }
     }
 
     /** From the launcher: a page in the system's browser (the Discord invite, GitHub's sign-in page, an issue). */

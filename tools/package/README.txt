@@ -43,16 +43,13 @@ Android
 -------
 The Android app (3dnewland-<version>-android-arm64.apk: Android 10 or newer, a 64-bit
 phone or handheld with Vulkan 1.1 or newer; a controller, or the touch controls drawn over the
-game, on by default) cannot build the native code itself:
-the PC version builds it for the app.
-1. On the PC, with your game file chosen: Game files, "Build for Android" (a few minutes).
-2. Copy your game file and the PC's user/nl/recomp-android folder to the device, into its
-   Download folder for example.
-3. Install the APK and start it. On its page Game files, "Choose..." takes the game file and
-   "Choose recomp-android..." the folder (open it, then "Use this folder"). Play.
-They can also be put in place by hand over USB, as a video shows
-(https://youtu.be/MQ2ipegMHRg): the game file in
-Android/data/io.github.gminustwo.newland/files/user, the folder in user/nl there.
+game, on by default) needs no PC: it builds the native code itself.
+1. Copy your game file to the device, into its Download folder for example.
+2. Install the APK and start it. "Choose the game" takes the game file.
+3. "Build the native code": some minutes, once. You can use other apps meanwhile. Play.
+If a device can't build it, this PC version can: Game files, "Build for Android". Copy the
+user/nl/recomp-android folder to the device; the app's page Game files takes it ("Choose
+one a PC built...": open the folder, then "Use this folder").
 
 Updates
 -------

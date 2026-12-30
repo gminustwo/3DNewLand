@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(nl_native C CXX ASM)
-set(NL_NATIVE_VERSION "1.0.0")   # the launcher shows it; the native code's module.json records it
+set(NL_NATIVE_VERSION "1.0.1a")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp)
 set(NL_UPDATE_REPO "gminustwo/3DNewLand" CACHE STRING "GitHub repository whose releases the launcher offers as updates")
@@ -275,6 +275,13 @@ elseif (ANDROID OR WIN32)
     # and Windows' may be older than 1.3, where the program must still start (and render on the CPU)
     target_sources(3dnewland PRIVATE runtime/vk13_load.c)
     target_compile_definitions(3dnewland PRIVATE NL_VK13_FROM_DEVICE)
+endif()
+if (ANDROID AND NL_ANDROID_TOOLS)
+    # The app's own build tools (tools/package/android_tools.sh, native/android/app): which version of the decompiled code
+    # they build with, for the launcher (native code with another one is built again)
+    file(STRINGS ${NL_ANDROID_TOOLS}/decomp.txt NL_ANDROID_DECOMP LIMIT_COUNT 1)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NL_ANDROID_TOOLS}/decomp.txt)
+    target_compile_definitions(3dnewland PRIVATE NL_ANDROID_DECOMP="${NL_ANDROID_DECOMP}")
 endif()
 if (ANDROID)
     # libadrenotools (externals/libadrenotools, BSD 2-Clause): a GPU driver the player installed (an Adreno driver package,

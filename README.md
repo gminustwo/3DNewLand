@@ -89,24 +89,25 @@ with: choose another game file, and the launcher asks you to build the native co
 
 ### On Android
 
-**[How to install on Android (video)](https://youtu.be/MQ2ipegMHRg)**
-
 The app is `3dnewland-<version>-android-arm64.apk` on
 [Releases](https://github.com/gminustwo/3DNewLand/releases) (the newest release that has it). It
 needs Android 10 or newer on a 64-bit phone or handheld with Vulkan 1.1 or newer (1.3 is the
 best tested). Play with a controller, or with the touch controls: the 3DS's buttons and circle
 pad drawn over the game (Controls tab, on by default; they step aside while a controller is
-used). Android's Back button opens the settings. It can't build the native code itself, so the PC version builds it:
+used). Android's Back button opens the settings. No PC is needed: the app builds the native code itself.
 
-1. On the PC, with your game file chosen: **Game files**, **Build for Android** (a few minutes).
-2. Copy your game file and the PC's `user/nl/recomp-android` folder to the device, into its
-   Download folder for example (over USB, or any way you like).
-3. Install the APK (allow your browser to install apps when Android asks) and start it.
-4. On its page **Game files**, **Choose...** takes the game file and **Choose recomp-android...** the folder
-   (open it, then **Use this folder**). The app copies both into its own folder. Play.
+1. Copy your game file to the device, into its Download folder for example.
+2. Install the APK (allow your browser to install apps when Android asks) and start it.
+3. **Choose the game**: the app copies your game file into its own folder.
+4. **Build the native code**: about four minutes on a Galaxy S23+, longer on slower devices, and once. It needs 1 GB of
+   free storage meanwhile. You can use other apps until it is done; a notification shows how far it is, if you allow it. Play.
 
-Both can also be put in place by hand over USB, after the app's first start: the game file in
-`Android/data/io.github.gminustwo.newland/files/user`, and the `recomp-android` folder in the
+When a new version needs the native code built again, the app does that by itself.
+
+If a device can't build it, a PC can: there, **Game files**, **Build for Android**, then copy the PC's
+`user/nl/recomp-android` folder to the device, and on the app's page **Game files**, **Choose one a PC built...** takes it
+(open the folder, then **Use this folder**). Both can also be put in place by hand over USB, after the app's first start:
+the game file in `Android/data/io.github.gminustwo.newland/files/user`, and the `recomp-android` folder in the
 `user/nl` folder there. The app then finds them by itself.
 
 ### On Switch (homebrew)
@@ -226,7 +227,7 @@ picks.
 
 ## Settings
 
-The start screen has the game itself: **Play**, **Game files** (the game file, the native code, the build for Android, the HUD from Super Mario 3D World, saves
+The start screen has the game itself: **Play**, **Game files** (the game file, the native code, the build for a Switch or a phone, the HUD from Super Mario 3D World, saves
 import, where the saves are kept, the user folder) and **Mods**, and at its top the update when there is one, the project's
 Discord (chat and news; bugs still go to GitHub Issues), **Buy Me a Coffee** (support the project), the settings (the gear)
 and quit.
@@ -422,9 +423,14 @@ LINUXDEPLOY=<linuxdeploy AppImage> bash tools/package/appimage.sh build   # -> d
 The Android SDK with NDK 27.3.13750724, and JDK 17 or newer:
 
 ```sh
+ANDROID_NDK=<the NDK> tools/package/android_tools.sh build/android-tools
 cd native/android
-./gradlew assembleRelease -Pnl.sdl2=<SDL 2 source> -Pnl.zstd=<zstd source> -Pnl.png=<libpng source>
+./gradlew assembleRelease -Pnl.tools=../../build/android-tools -Pnl.sdl2=<SDL 2 source> -Pnl.zstd=<zstd source> -Pnl.png=<libpng source>
 ```
+
+The first line makes the build tools that the app brings to build the native code on the device: Zig, Python and Capstone
+(downloaded, pinned by their SHA-256) with the recompiler. It needs `tools/nl/recomp/decomp.bin`, which the PC version's
+build makes. Without `-Pnl.tools` the app takes only native code that a PC built.
 
 `NL_ANDROID_KEYSTORE`, `NL_ANDROID_KEYSTORE_PASS` and `NL_ANDROID_KEY_ALIAS` sign it with your
 key.
@@ -464,6 +470,10 @@ it is downloaded from its author's GitHub and is not part of 3DNewLand.
 Two players was made with RedPepper's help, too: its names showed the way. Online play uses
 [libdatachannel](https://github.com/paullouisageneau/libdatachannel) and libjuice (MPL 2.0), usrsctp (BSD), plog (MIT)
 and Mbed TLS (Apache 2.0): the `LICENSE-online-*` files in the packages.
+
+The Android app brings [Zig](https://ziglang.org) (MIT) with LLVM (Apache 2.0 with LLVM exceptions),
+[Python](https://www.python.org) (PSF license) and [Capstone](https://www.capstone-engine.org) (BSD) to build the native
+code: their licenses are in the APK's `assets/licenses`.
 
 ## License
 

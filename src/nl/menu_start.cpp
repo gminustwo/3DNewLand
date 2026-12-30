@@ -260,6 +260,9 @@ void Overlay::StartHome(Edit& m, bool appearing) {
     } else if (l.code == Code::Building) {
         next = Next::Cancel;
         status = l.code_note.empty() ? "Building the native code..." : l.code_note;
+#ifdef __ANDROID__
+        status += "\nYou can use other apps meanwhile.";
+#endif
         label = "Cancel";
         mark = Icon::Close;
         part = l.progress;
@@ -441,9 +444,16 @@ void Overlay::StartFiles(Edit& m, bool appearing) {
         card.Bar(l.progress);
         if (card.SideButton("##build", "Cancel")) Act(Action::LauncherCancel);
     } else if (l.can_build) {
+#ifdef __ANDROID__
+        card.Say("The game's code, made into native code from your game file, here on this device. Built once, in a few minutes, and again when a new "
+                 "version needs it. You can use other apps meanwhile.");
+        picked(2);
+        if (l.code != Code::Ready && card.Button("##pc", "Choose one a PC built...", l.pick == 0)) Act(Action::LauncherBrowseCode);
+#else
         card.Say("The game's code, made into native code from your game file. Built once, and again when a new version needs it.");
-        if (card.SideButton("##build", l.code == Code::Missing ? "Build" : "Rebuild", usable)) Act(Action::LauncherBuild);
-    } else {   // a phone's and the Switch's come from a PC (its Build for Android)
+#endif
+        if (card.SideButton("##build", l.code == Code::Missing ? "Build" : "Rebuild", usable && l.pick == 0)) Act(Action::LauncherBuild);
+    } else {   // the Switch's comes from a PC (its Build for Android), and a phone's when the app has no build tools
 #ifdef __SWITCH__
         if (l.code != Code::Ready) {
             card.Say("Build it on a PC: in 3DNewLand for Windows or Linux, choose the same game file and use Build for Android on this page (the Switch "
@@ -465,9 +475,9 @@ void Overlay::StartFiles(Edit& m, bool appearing) {
     card.End();
 
     if (l.android_build && l.code != Code::Building) {   // the Android app's native code, built here for it
-        card.Begin(true, Icon::Phone, "For your phone");
-        card.Say(l.android_note.empty() ? "The native code for 3DNewLand's Android app, from the same game file: a few minutes, then copied to the phone or "
-                                          "handheld."
+        card.Begin(true, Icon::Phone, "For a Switch or a phone");
+        card.Say(l.android_note.empty() ? "The Android app builds its native code itself. For 3DNewLand on a Switch, or a phone that can't build it, this one "
+                                          "does, from the same game file: a few minutes, then copied there."
                                         : l.android_note);
         if (card.SideButton("##android", "Build for Android", usable)) Act(Action::LauncherBuildAndroid);
         card.End();
