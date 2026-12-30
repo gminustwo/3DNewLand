@@ -1397,6 +1397,16 @@ void rt_svc(CPU *c, uint32_t num, uint32_t pc) {
 
 /* printed by main.c when the game stops presenting frames: each guest thread, the svc it is blocked in and the state
    of the objects it waits on (racy reads, diagnostics only) */
+/* The return addresses on a guest thread's stack, the innermost first, the decompiled code's (from 0x01000000) too. */
+void k_tell_stack(uint32_t sp, int most) {
+    int shown = 0;
+    for (uint32_t a = sp; a < sp + 0x1000 && shown < most; a += 4) {
+        if (k_region_state(a) == 0) break;
+        const uint32_t w = rd32(a);
+        if (rt_return_address(w)) { fprintf(stderr, "%s%08x", shown ? " " : " stack:", w); shown++; }
+    }
+}
+
 void k_hang_report(void) {
     static const char *tn[] = { "none", "event", "semaphore", "mutex", "arbiter", "thread", "session", "shmem", "process", "reslimit", "timer" };
     fprintf(stderr, "hang: guest threads\n");
@@ -1419,15 +1429,7 @@ void k_hang_report(void) {
                 fprintf(stderr, " [%x %s sig %d count %d%s]", hs[k], o->type < 11 ? tn[o->type] : "?", o->signaled, o->count,
                         o->type == KO_MUTEX && o->owner ? (o->owner->index == 0 ? " owner k0" : " owned") : ""); }
         }
-        {   /* the game's code addresses on its stack (return addresses, mostly): who waits, and for what */
-            extern uint32_t g_text_lo, g_text_hi;
-            const uint32_t sp = t->cpu.r[13]; int shown = 0;
-            for (uint32_t a = sp; a < sp + 0x200 && shown < 10 && g_text_hi > g_text_lo; a += 4) {
-                if (k_region_state(a) == 0) break;
-                const uint32_t w = rd32(a);
-                if (w >= g_text_lo && w < g_text_hi && (w & 3) == 0) { fprintf(stderr, "%s%08x", shown ? " " : " stack:", w); shown++; }
-            }
-        }
+        k_tell_stack(t->cpu.r[13], t->in_svc ? 12 : 32);   /* who waits, and for what; who runs, and for whom */
         fputc('\n', stderr);
     }
 }
@@ -1716,12 +1718,10 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
     }
     case 0x2C: c->r[0] = RES_OK; c->r[1] = 0; return;               /* GetThreadInfo */
     case 0x3C: fprintf(stderr, "kernel: svcBreak(%u) at %08x\n", c->r[0], pc);
-        {   /* who stopped the game: its code's addresses on the stack (return addresses, mostly) */
-            extern uint32_t g_text_lo, g_text_hi; int shown = 0;
-            fprintf(stderr, "kernel: lr %08x r0-r3 %08x %08x %08x %08x stack:", c->r[14], c->r[0], c->r[1], c->r[2], c->r[3]);
-            for (uint32_t a = c->r[13]; a < c->r[13] + 0x400 && shown < 24; a += 4) { const uint32_t w = rd32(a); if (w >= g_text_lo && w < g_text_hi && !(w & 3)) { fprintf(stderr, " %08x", w); shown++; } }
-            fputc('\n', stderr);
-        } abort();
+        fprintf(stderr, "kernel: lr %08x r0-r3 %08x %08x %08x %08x", c->r[14], c->r[0], c->r[1], c->r[2], c->r[3]);
+        k_tell_stack(c->r[13], 32);   /* who stopped the game */
+        fputc('\n', stderr);
+        abort();
     case 0x3D: { /* OutputDebugString: r0 text, r1 length */
         uint32_t n = c->r[1] > 1024 ? 1024 : c->r[1];
         fprintf(stderr, "game: %.*s\n", (int)n, (const char *)(g_mem + c->r[0]));

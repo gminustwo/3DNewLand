@@ -74,8 +74,8 @@ void CountersHook(CPU* c) {
     if (!tell) return;
     const uint32_t mario = Run(c, PlayerPos, 0), look = rd32(director + 4) + LookAt;
     const auto at = [](uint32_t a) { const uint32_t v = rd32(a); float f; std::memcpy(&f, &v, 4); return f; };
-    std::fprintf(stderr, "camera: Mario %.1f %.1f %.1f, looks at %.1f %.1f %.1f from him\n", at(mario), at(mario + 4), at(mario + 8),
-                 at(look) - at(mario), at(look + 4) - at(mario + 4), at(look + 8) - at(mario + 8));
+    std::fprintf(stderr, "camera: Mario %.1f %.1f %.1f, looks at %.1f %.1f %.1f from him, stands at %.1f %.1f %.1f\n", at(mario), at(mario + 4), at(mario + 8),
+                 at(look) - at(mario), at(look + 4) - at(mario + 4), at(look + 8) - at(mario + 8), at(look - 12), at(look - 8), at(look - 4));
 }
 
 }  // namespace
