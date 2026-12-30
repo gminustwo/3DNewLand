@@ -38,6 +38,9 @@ Options:
                    (the generated code is the same; aot_runtime.h's SSE intrinsics come from
                    src/core/arm/nl_aot/a64/ there, on AArch64's FPCR). On a Mac (Apple Silicon)
                    host is AArch64 too: libnl_aot.dylib, with the same a64/ intrinsics
+  --work DIR       where the generated code and the objects go, in place of <user>/nl/recomp-build*/
+  --ticks FILE     the timing helper (ticks.cpp) already compiled (both: the Android app, which
+                   builds its own code: tools/package/android/start.py)
 
 Output protocol for the launcher (stdout, one per line): "@step <n> <count> <text>",
 "@progress <done> <total>", "@done <json>", "@error <text>". Everything else is log.
@@ -224,7 +227,8 @@ class Compiler:
 
     def compile(self, source, obj, extra=()):
         """None when it compiled, else what went wrong."""
-        cmd = self.command + self.flags() + list(extra) + ['-c', str(source), '-o', str(obj)]
+        new = obj.with_name(obj.stem + '.new.o')   # in place only when whole: a build that is ended goes on from its objects
+        cmd = self.command + self.flags() + list(extra) + ['-c', str(source), '-o', str(new)]
         env = None
         slot = None
         if self.cache:
@@ -239,9 +243,10 @@ class Compiler:
             if slot is not None:
                 self.slots.put(slot)
         if result.returncode == 0:
+            os.replace(new, obj)
             return None
-        if obj.exists():
-            obj.unlink()
+        new.unlink(missing_ok=True)
+        obj.unlink(missing_ok=True)
         return 'exit code %d: %s' % (result.returncode, (result.stderr or result.stdout).strip()[-4000:])
 
     def link(self, objects, out, cwd):
@@ -323,7 +328,7 @@ def write_if_changed(path, data):
         path.write_bytes(data)
 
 
-def generate_code(work, code, exheader, layout, extras, compiler, args_no_decomp=False):
+def generate_code(work, code, exheader, layout, extras, compiler, args_no_decomp=False, ticks=None):
     import analyze
     import generate
     import decomp_code
@@ -344,6 +349,7 @@ def generate_code(work, code, exheader, layout, extras, compiler, args_no_decomp
     an.run()
     log('Building the timing table...')
     generate.TICKS_COMMAND = compiler.ticks_command()
+    generate.TICKS_PROGRAM = ticks
     an.ticks = generate.instruction_ticks(an, work / 'ticks')
     an.patchable = generate.patchable_instructions(an)
     regions = generate.all_regions(an)
@@ -429,6 +435,11 @@ def install(work, user, compiler, objects, stats, args, started):
         temporary.unlink()
     compiler.link(objects, temporary, work / 'obj')
     target = out_dir / library
+    if args.work:   # (maybe on another storage, from where it can't be renamed into place)
+        near = out_dir / (library + '.new')
+        shutil.copyfile(temporary, near)
+        temporary.unlink()
+        temporary = near
     try:
         os.replace(temporary, target)
     except PermissionError:
@@ -478,7 +489,7 @@ def build(args):
     started = time.time()
     raise_fd_limit()
     user = pathlib.Path(args.user).resolve()
-    work = user / 'nl' / ('recomp-build-android' if args.target == ANDROID else 'recomp-build')
+    work = pathlib.Path(args.work).resolve() if args.work else user / 'nl' / ('recomp-build-android' if args.target == ANDROID else 'recomp-build')
     compiler = Compiler(args)
     log('Compiler: %s' % ' '.join(compiler.command))
     extras = [pathlib.Path(p) for p in args.extra if pathlib.Path(p).is_file()]
@@ -488,7 +499,7 @@ def build(args):
     args.program_id = layout['program_id']   # (module.json: the launcher checks the game file is the same release)
     emit('step', 2, STEPS, 'Reading the game code')
     emit('step', 3, STEPS, 'Recompiling the game code')
-    stats = generate_code(work, code, exheader, layout, extras, compiler, args.no_decomp)
+    stats = generate_code(work, code, exheader, layout, extras, compiler, args.no_decomp, args.ticks)
     log(json.dumps({k: v for k, v in stats.items() if k != 'interpreted_by_reason'}))
     emit('step', 4, STEPS, 'Compiling')
     objects = compile_all(work, compiler, args.jobs)
@@ -575,6 +586,8 @@ def main():
     parser.add_argument('--no-decomp', action='store_true')
     parser.add_argument('--keep-work', action='store_true')
     parser.add_argument('--target', choices=['host', ANDROID], default='host')
+    parser.add_argument('--work')
+    parser.add_argument('--ticks')
     parser.add_argument('--setup-kit')
     parser.add_argument('--zig-archive')
     parser.add_argument('--wheel')
