@@ -43,7 +43,7 @@ void ThrowObjQueue::throwNextFromJoint(const sead::Vector3f& velocity)
         objs = &objs[first];
     }
     IThrowObj* iThrowObj = objs->unk0;
-    iThrowObj->sf0C_60();
+    iThrowObj->startThrow(velocity);
     s32 num = mNum;
     if (num > 0) {
         num--;
@@ -72,5 +72,5 @@ void ThrowObjQueue::attachNextToJoint(sead::Matrix34f* jointMtx, sead::Vector3f*
         objs = &objs[first];
     }
     IThrowObj* iThrowObj = objs->unk0;
-    iThrowObj->sf08_60();
+    iThrowObj->hold(jointMtx, offset);
 }

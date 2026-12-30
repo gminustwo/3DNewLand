@@ -53,8 +53,8 @@ class IThrowObj
 public:
     virtual bool isEnableThrow() = 0; // v00
     virtual void startThrow(const sead::Vector3f& trans, const sead::Quatf& quat, const sead::Vector3f& velocity) = 0; // v04
-    virtual void sf08_60() {} // v08
-    virtual void sf0C_60() {} // v0C
+    virtual void hold(sead::Matrix34f* holdMtx, sead::Vector3f* holdOffset) {} // v08
+    virtual void startThrow(const sead::Vector3f& velocity) {} // v0C
 
 };
 
